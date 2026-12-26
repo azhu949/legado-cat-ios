@@ -1739,12 +1739,28 @@ export async function tracedEvaluateContent(
   field: string,
   context: RuleEvaluationContext,
 ): Promise<string> {
+  return (await tracedEvaluateContentResult(content, rule, field, context)).text;
+}
+
+interface ContentRuleResult {
+  text: string;
+  /** 选择器命中条目或脚本直接返回对象。脚本返回的 JSON 字符串仍是整页文本。 */
+  isItem: boolean;
+}
+
+export async function tracedEvaluateContentResult(
+  content: string,
+  rule: string,
+  field: string,
+  context: RuleEvaluationContext,
+): Promise<ContentRuleResult> {
   const startedAt = Date.now();
   consumeRunnerErrors(context.runner);
   resetJsonPathErrors(context);
 
   try {
-    const output = await evaluateContentAsync(content, rule, context);
+    const result = await evaluateContentResult(content, rule, context);
+    const output = result.text;
     const scriptErrors = consumeRunnerErrors(context.runner);
     const jsonPath = summarizeJsonPathErrors(
       consumeJsonPathErrors(context),
@@ -1762,7 +1778,7 @@ export async function tracedEvaluateContent(
       note: jsonPath.note,
       elapsedMs: Date.now() - startedAt,
     });
-    return output;
+    return result;
   } catch (error) {
     traceRuleFailure(context, error, { field, rule, startedAt });
     throw error;
@@ -1891,10 +1907,18 @@ export async function evaluateContentAsync(
   rule: string,
   context: RuleEvaluationContext,
 ): Promise<string> {
+  return (await evaluateContentResult(content, rule, context)).text;
+}
+
+async function evaluateContentResult(
+  content: string,
+  rule: string,
+  context: RuleEvaluationContext,
+): Promise<ContentRuleResult> {
   const trimmed = rule.trim();
 
   if (!trimmed) {
-    return content;
+    return { text: content, isItem: false };
   }
 
   const put = extractPutRules(trimmed);
@@ -1906,7 +1930,7 @@ export async function evaluateContentAsync(
   const withoutPut = put.rule.trim();
 
   if (!withoutPut) {
-    return content;
+    return { text: content, isItem: false };
   }
 
   const webJs = parseWebJsRule(withoutPut);
@@ -1921,7 +1945,7 @@ export async function evaluateContentAsync(
         ) ?? '')
       : content;
 
-    return runWebJsRule(webJs, content, prefixResult, context);
+    return { text: await runWebJsRule(webJs, content, prefixResult, context), isItem: false };
   }
 
   const script = parseScriptChain(withoutPut);
@@ -1935,7 +1959,7 @@ export async function evaluateContentAsync(
     );
 
     // 整段规则无匹配时返回空串（不回落原始内容），由调用方判断解析失败或保留原页面
-    return value ?? '';
+    return { text: value ?? '', isItem: value !== null };
   }
 
   const scriptContext = withRuleContent(context, content);
@@ -1944,9 +1968,10 @@ export async function evaluateContentAsync(
     : content;
   const result = await runScriptChain(script, input, scriptContext);
   const text = scriptValueToText(result);
+  const scriptOutput = { text, isItem: result !== null && typeof result === 'object' };
 
   if (!script.rest) {
-    return text;
+    return scriptOutput;
   }
 
   try {
@@ -1957,14 +1982,14 @@ export async function evaluateContentAsync(
       CONTENT_FIELD_OPTIONS,
     );
 
-    return extracted ?? text;
+    return extracted === null ? scriptOutput : { text: extracted, isItem: true };
   } catch (error) {
     if (isScriptAbortError(error)) {
       throw error;
     }
 
     // 初始化脚本返回的不是可解析内容（例如服务端错误页），保留原文继续
-    return text;
+    return scriptOutput;
   }
 }
 

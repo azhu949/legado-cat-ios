@@ -1,44 +1,35 @@
-import { Image } from 'expo-image';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { BookOpen, ChevronLeft, FileText, Trash2 } from 'lucide-react-native';
+import { Button, ContentUnavailableView, Host, List, Section, Text } from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  buttonStyle,
+  font,
+  foregroundStyle,
+  listStyle,
+  scrollContentBackground,
+} from '@expo/ui/swift-ui/modifiers';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Platform, StyleSheet, View } from 'react-native';
 
-import { AppText } from '@/components/ui/AppText';
-import { Card } from '@/components/ui/Card';
-import { EmptyState } from '@/components/ui/EmptyState';
-import { IconButton } from '@/components/ui/IconButton';
 import { Screen } from '@/components/ui/Screen';
+import { Spinner } from '@/components/ui/Spinner';
 import type { BookWithProgress } from '@/domain';
+import { LocalBookRow } from '@/features/local-books/components/LocalBookRow';
+import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
+import { SourceIconButton } from '@/features/source/components/SourceIconButton';
+import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { deleteBook } from '@/services/bookshelf';
 import { loadLocalBookList, type LocalBookListItem } from '@/services/localBooks';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
-import { formatFileSize } from '@/utils/format';
 
 /**
  * 本地书籍管理。
  *
  * 只列出 TXT / EPUB 导入的书籍，展示文件规模与阅读进度，
  * 支持进入详情与删除（删除会同时清理导入文件、封面与正文缓存）。
+ * 页面动作与列表行使用 @expo/ui 的 SwiftUI 原生控件，保持 iOS 的按钮反馈、符号和排版。
  */
-
-function formatWordCount(count: number | null): string {
-  if (!count || count <= 0) {
-    return '字数未知';
-  }
-
-  return count >= 10000 ? `${(count / 10000).toFixed(1)} 万字` : `${count} 字`;
-}
-
-function formatProgress(book: BookWithProgress): string {
-  if (book.percent <= 0) {
-    return '未开始';
-  }
-
-  return `已读 ${Math.round(book.percent * 100)}%`;
-}
-
 export default function LocalBooksScreen() {
   const theme = useAppTheme();
   const router = useRouter();
@@ -81,149 +72,127 @@ export default function LocalBooksScreen() {
     ]);
   };
 
-  return (
-    <Screen scroll>
-      <View style={[styles.header, { marginTop: theme.spacing.sm }]}>
-        <IconButton icon={ChevronLeft} label="返回" onPress={() => router.back()} />
-
-        <AppText variant="title3" style={{ marginLeft: theme.spacing.xs }}>
-          本地书籍
-        </AppText>
-
-        <View style={styles.headerSpacer} />
-
-        <IconButton
-          icon={FileText}
-          label="TXT 目录规则"
-          onPress={() => router.push('/txt-toc-rules')}
-        />
-      </View>
-
-      {books === null ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.colors.secondaryLabel} />
-        </View>
-      ) : books.length === 0 ? (
-        <EmptyState
-          icon={BookOpen}
-          title="还没有本地书籍"
-          description={error ?? '在书架导入 TXT 或 EPUB 后，这里可以统一管理。'}
-        />
+  const renderEmptyState = (title: string, description: string, retry = false) => (
+    <View style={styles.emptyState}>
+      {Platform.OS === 'ios' && Number.parseInt(String(Platform.Version), 10) >= 17 ? (
+        <Host style={styles.emptyHost} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+          <ContentUnavailableView
+            title={title}
+            systemImage={retry ? 'exclamationmark.triangle' : 'books.vertical'}
+            description={description}
+            actions={
+              retry ? (
+                <Button
+                  label="重试"
+                  onPress={() => void loadBooks()}
+                  modifiers={[buttonStyle('bordered'), accessibilityLabel('重试读取本地书籍')]}
+                />
+              ) : undefined
+            }
+          />
+        </Host>
       ) : (
-        <Card padded={false} style={{ marginTop: theme.spacing.lg }}>
-          {books.map((item, index) => {
-            const book = item.book;
-            const subtitle = [
-              book.format === 'epub' ? 'EPUB' : 'TXT',
-              `${book.totalChapters} 章`,
-              formatWordCount(book.wordCount),
-            ].join(' · ');
-            const fileLine =
-              item.fileName || item.fileSize !== null
-                ? [
-                    item.fileName ?? '原始文件名未知',
-                    item.fileSize !== null ? formatFileSize(item.fileSize) : '',
-                  ]
-                    .filter((value) => value.length > 0)
-                    .join(' · ')
-                : null;
+        <SourceEmptyState
+          symbol={retry ? 'exclamationmark.triangle' : 'books.vertical'}
+          title={title}
+          description={description}
+          actionLabel={retry ? '重试' : undefined}
+          onAction={retry ? () => void loadBooks() : undefined}
+        />
+      )}
+    </View>
+  );
 
-            return (
-              <Pressable
-                key={book.id}
-                onPress={() => router.push(`/book/${book.id}`)}
-                accessibilityRole="button"
-                accessibilityLabel={`打开 ${book.title}`}
-                style={({ pressed }) => [
-                  styles.row,
-                  {
-                    backgroundColor: pressed ? theme.colors.fill : 'transparent',
-                    borderBottomColor: theme.colors.separator,
-                    borderBottomWidth: index === books.length - 1 ? 0 : StyleSheet.hairlineWidth,
-                  },
-                ]}
-              >
-                {book.coverUrl ? (
-                  <Image
-                    source={{ uri: book.coverUrl }}
-                    style={[styles.cover, { borderRadius: theme.radius.sm }]}
-                    contentFit="cover"
-                  />
-                ) : (
-                  <View
-                    style={[
-                      styles.cover,
-                      styles.coverPlaceholder,
-                      { backgroundColor: theme.colors.fill, borderRadius: theme.radius.sm },
+  return (
+    <>
+      <Stack.Screen
+        options={{
+          headerShown: true,
+          title: '本地书籍',
+          headerBackButtonDisplayMode: 'minimal',
+          headerTintColor: theme.colors.label,
+          headerStyle: { backgroundColor: theme.colors.background },
+          headerShadowVisible: false,
+          headerLeft: router.canGoBack()
+            ? undefined
+            : () => (
+                <SourceNavButton
+                  symbol="chevron.left"
+                  label="返回我的页面"
+                  onPress={() => router.replace('/(tabs)/profile')}
+                />
+              ),
+          headerRight: () => (
+            <SourceIconButton
+              symbol="doc.text"
+              label="TXT 目录规则"
+              onPress={() => router.push('/txt-toc-rules')}
+            />
+          ),
+        }}
+      />
+
+      <Screen topInset={false} contentStyle={styles.content}>
+        {books === null ? (
+          <View style={styles.centered}>
+            <Spinner />
+          </View>
+        ) : error ? (
+          renderEmptyState('无法读取本地书籍', error, true)
+        ) : books.length === 0 ? (
+          renderEmptyState('还没有本地书籍', '在书架导入 TXT 或 EPUB 后，这里可以统一管理。')
+        ) : (
+          <Host style={styles.listHost} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+            <List modifiers={[listStyle('insetGrouped'), scrollContentBackground('hidden')]}>
+              <Section
+                header={
+                  <Text
+                    modifiers={[
+                      font({ size: theme.typography.footnote.fontSize }),
+                      foregroundStyle(theme.colors.secondaryLabel),
                     ]}
                   >
-                    <BookOpen size={20} color={theme.colors.tertiaryLabel} strokeWidth={1.6} />
-                  </View>
-                )}
-
-                <View style={styles.info}>
-                  <AppText variant="body" numberOfLines={1}>
-                    {book.title}
-                  </AppText>
-                  <AppText variant="caption1" color="tertiaryLabel" numberOfLines={1}>
-                    {subtitle}
-                  </AppText>
-                  {fileLine ? (
-                    <AppText variant="caption1" color="tertiaryLabel" numberOfLines={1}>
-                      {fileLine}
-                    </AppText>
-                  ) : null}
-                  <AppText variant="caption1" color="secondaryLabel">
-                    {formatProgress(book)}
-                  </AppText>
-                </View>
-
-                <Pressable
-                  onPress={() => handleRemove(item)}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel={`删除 ${book.title}`}
-                >
-                  <Trash2 size={18} color={theme.colors.tertiaryLabel} strokeWidth={1.8} />
-                </Pressable>
-              </Pressable>
-            );
-          })}
-        </Card>
-      )}
-    </Screen>
+                    {`已导入 · ${books.length} 本`}
+                  </Text>
+                }
+              >
+                <List.ForEach data={books} keyExtractor={(item) => item.book.id}>
+                  {({ item }) => (
+                    <LocalBookRow
+                      item={item}
+                      onOpen={(book: BookWithProgress) => router.push(`/book/${book.id}`)}
+                      onRemove={handleRemove}
+                    />
+                  )}
+                </List.ForEach>
+              </Section>
+            </List>
+          </Host>
+        )}
+      </Screen>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerSpacer: {
-    flex: 1,
+  content: {
+    paddingHorizontal: 0,
   },
   centered: {
-    paddingVertical: 48,
-    alignItems: 'center',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  cover: {
-    width: 40,
-    height: 56,
-  },
-  coverPlaceholder: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  info: {
+  emptyState: {
     flex: 1,
-    gap: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyHost: {
+    flex: 1,
+    alignSelf: 'stretch',
+  },
+  listHost: {
+    flex: 1,
   },
 });

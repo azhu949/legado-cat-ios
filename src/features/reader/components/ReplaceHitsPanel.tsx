@@ -5,10 +5,18 @@
  * 面板不持有规则数据，替换与停用都交给阅读页和规则 store。
  */
 
-import { X } from 'lucide-react-native';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
+import {
+  SettingsGroup,
+  SettingsRow,
+  useReaderPanelColors,
+} from '@/features/reader/components/ReaderSettingsControls';
+import {
+  ReaderSettingsSheet,
+  useReaderSettingsPages,
+} from '@/features/reader/components/ReaderSettingsSheet';
 import type { ReplaceRule, ReplaceRuleHit } from '@/services/replaceRules';
 import type { ReaderPalette } from '@/theme/readerTheme';
 
@@ -42,192 +50,126 @@ export function ReplaceHitsPanel({
   onManage,
   onClose,
 }: ReplaceHitsPanelProps) {
-  const labelStyle = { color: palette.mutedText, fontSize: 13 };
+  const colors = useReaderPanelColors(palette);
+  const { navigation } = useReaderSettingsPages(visible, 'main');
+
+  const renderRuleAction = (ruleId: string, name: string, action: 'disable' | 'restore') => {
+    const disable = action === 'disable';
+
+    return (
+      <Pressable
+        onPress={() => onToggleDisabled(ruleId, disable)}
+        hitSlop={8}
+        accessibilityRole="button"
+        accessibilityLabel={`本书${disable ? '停用' : '恢复'}规则 ${name}`}
+        style={({ pressed }) => [styles.ruleAction, pressed && styles.pressed]}
+      >
+        <AppText variant="subheadline" style={{ color: colors.accent }}>
+          {disable ? '本书停用' : '恢复'}
+        </AppText>
+      </Pressable>
+    );
+  };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.overlay, { backgroundColor: palette.scrim }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+    <ReaderSettingsSheet
+      visible={visible}
+      palette={palette}
+      colors={colors}
+      bottomInset={bottomInset}
+      title="替换净化"
+      closeLabel="关闭替换净化面板"
+      pageKey="replace-hits"
+      layout="main"
+      navigation={navigation}
+      onClose={onClose}
+    >
+      {hits.length > 0 ? (
+        <SettingsGroup colors={colors} header={`本章按规则替换 ${totalHits} 处`}>
+          {hits.map((hit) => (
+            <View key={hit.ruleId}>
+              <SettingsRow
+                colors={colors}
+                label={compact(hit.ruleName, 40)}
+                accessory={renderRuleAction(hit.ruleId, hit.ruleName, 'disable')}
+              />
 
-        <View
-          style={[
-            styles.panel,
-            {
-              backgroundColor: palette.background,
-              borderTopColor: palette.separator,
-              paddingBottom: bottomInset + 20,
-            },
-          ]}
-        >
-          <View style={styles.header}>
-            <AppText style={{ color: palette.text, fontSize: 16, fontWeight: '600' }}>
-              替换净化
-            </AppText>
-
-            <Pressable
-              onPress={onClose}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="关闭替换净化面板"
-            >
-              <X size={20} color={palette.text} strokeWidth={2} />
-            </Pressable>
-          </View>
-
-          <ScrollView showsVerticalScrollIndicator={false}>
-            <AppText style={[styles.summary, { color: palette.text, fontSize: 14 }]}>
-              {totalHits > 0 ? `本章按规则替换 ${totalHits} 处。` : '本章没有命中任何规则。'}
-            </AppText>
-
-            {hits.length > 0 ? (
-              <View style={{ marginTop: 12 }}>
-                {hits.map((hit, index) => (
-                  <View
-                    key={hit.ruleId}
-                    style={[
-                      styles.hitRow,
-                      {
-                        borderTopWidth: index === 0 ? 0 : StyleSheet.hairlineWidth,
-                        borderTopColor: palette.separator,
-                        paddingVertical: 10,
-                      },
-                    ]}
+              <View style={styles.details}>
+                <AppText variant="footnote" style={{ color: colors.secondary }}>
+                  命中 {hit.count} 处
+                </AppText>
+                {hit.samples.map((sample, index) => (
+                  <AppText
+                    key={index}
+                    variant="footnote"
+                    style={{ color: colors.secondary }}
+                    numberOfLines={2}
                   >
-                    <View style={styles.hitMain}>
-                      <AppText style={{ color: palette.text, fontSize: 14 }} numberOfLines={1}>
-                        {compact(hit.ruleName, 40)}
-                      </AppText>
-
-                      <AppText style={[labelStyle, { marginTop: 2 }]}>命中 {hit.count} 处</AppText>
-
-                      {hit.samples.map((sample, sampleIndex) => (
-                        <AppText
-                          key={`${hit.ruleId}-${sampleIndex}`}
-                          style={[labelStyle, { marginTop: 4 }]}
-                          numberOfLines={2}
-                        >
-                          {compact(sample.before, 40)} →{' '}
-                          {sample.after.length > 0 ? compact(sample.after, 30) : '删除'}
-                        </AppText>
-                      ))}
-                    </View>
-
-                    <Pressable
-                      onPress={() => onToggleDisabled(hit.ruleId, true)}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={`本书停用规则 ${hit.ruleName}`}
-                    >
-                      <AppText style={{ color: palette.mutedText, fontSize: 13 }}>本书停用</AppText>
-                    </Pressable>
-                  </View>
+                    {compact(sample.before, 40)} →{' '}
+                    {sample.after.length > 0 ? compact(sample.after, 30) : '删除'}
+                  </AppText>
                 ))}
               </View>
-            ) : null}
+            </View>
+          ))}
+        </SettingsGroup>
+      ) : (
+        <AppText variant="subheadline" style={[styles.empty, { color: colors.secondary }]}>
+          本章没有命中任何规则。
+        </AppText>
+      )}
 
-            {disabledRules.length > 0 ? (
-              <>
-                <AppText style={[styles.sectionLabel, labelStyle]}>
-                  本书已停用 {disabledRules.length} 条
-                </AppText>
+      {disabledRules.length > 0 ? (
+        <SettingsGroup colors={colors} header={`本书已停用 ${disabledRules.length} 条`}>
+          {disabledRules.map((rule) => {
+            const name = rule.name || rule.pattern;
 
-                {disabledRules.map((rule) => (
-                  <View key={rule.id} style={styles.disabledRow}>
-                    <AppText
-                      style={{ color: palette.mutedText, fontSize: 13, flex: 1 }}
-                      numberOfLines={1}
-                    >
-                      {compact(rule.name || rule.pattern, 40)}
-                      {rule.enabled ? '' : ' · 规则已关闭'}
-                    </AppText>
+            return (
+              <SettingsRow
+                key={rule.id}
+                colors={colors}
+                label={compact(name, 40)}
+                value={rule.enabled ? undefined : '规则已关闭'}
+                accessory={renderRuleAction(rule.id, name, 'restore')}
+              />
+            );
+          })}
+        </SettingsGroup>
+      ) : null}
 
-                    <Pressable
-                      onPress={() => onToggleDisabled(rule.id, false)}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={`本书恢复规则 ${rule.name || rule.pattern}`}
-                    >
-                      <AppText style={{ color: palette.text, fontSize: 13 }}>恢复</AppText>
-                    </Pressable>
-                  </View>
-                ))}
-              </>
-            ) : null}
-
-            <Pressable
-              onPress={onManage}
-              accessibilityRole="button"
-              accessibilityLabel="管理替换规则"
-              style={[
-                styles.manageButton,
-                { borderColor: palette.separator, borderWidth: StyleSheet.hairlineWidth },
-              ]}
-            >
-              <AppText style={{ color: palette.text, fontSize: 15, fontWeight: '600' }}>
-                管理替换规则
-              </AppText>
-            </Pressable>
-
-            <AppText style={[styles.hint, labelStyle]}>
-              替换只影响阅读显示，不改动缓存正文；在管理页可以新建、排序与在线导入规则。
-            </AppText>
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+      <SettingsGroup
+        colors={colors}
+        footer="替换只影响阅读显示，不改动缓存正文。可在管理页新建、排序或在线导入规则。"
+      >
+        <SettingsRow
+          colors={colors}
+          label="管理替换规则"
+          tone="accent"
+          chevron
+          onPress={onManage}
+        />
+      </SettingsGroup>
+    </ReaderSettingsSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  panel: {
-    maxHeight: '82%',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  summary: {
-    marginTop: 12,
-    lineHeight: 20,
-  },
-  hitRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  hitMain: {
-    flex: 1,
-  },
-  sectionLabel: {
-    marginTop: 18,
-    marginBottom: 6,
-  },
-  disabledRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
+  empty: {
     paddingVertical: 8,
+    textAlign: 'center',
   },
-  manageButton: {
-    marginTop: 18,
-    height: 44,
-    alignItems: 'center',
+  details: {
+    gap: 4,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  ruleAction: {
+    minWidth: 44,
+    minHeight: 28,
+    alignItems: 'flex-end',
     justifyContent: 'center',
-    borderRadius: 12,
   },
-  hint: {
-    marginTop: 12,
-    lineHeight: 18,
+  pressed: {
+    opacity: 0.6,
   },
 });

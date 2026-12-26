@@ -18,7 +18,7 @@ import {
   type SourceDebugLog,
 } from '@/domain';
 import type { SqlParams } from '../sqlite';
-import type { BookSourceOption } from './types';
+import type { BookSourceOption, BookSourceOrderItem, BookSourceSummary } from './types';
 
 export interface BookRow {
   id: string;
@@ -70,6 +70,23 @@ export interface BookSourceOptionRow {
   url: string;
   enabled: number;
 }
+
+export type BookSourceOrderRow = Pick<
+  BookSourceRow,
+  'id' | 'name' | 'enabled' | 'group_id' | 'weight'
+>;
+
+export type BookSourceSummaryRow = Pick<
+  BookSourceRow,
+  | 'id'
+  | 'name'
+  | 'url'
+  | 'enabled'
+  | 'group_id'
+  | 'last_error'
+  | 'respond_time'
+  | 'book_source_comment'
+>;
 
 export interface BookSourceGroupRow {
   id: string;
@@ -201,6 +218,26 @@ export function mapBookSourceOptionRow(row: BookSourceOptionRow): BookSourceOpti
     name: row.name,
     url: row.url,
     enabled: row.enabled === 1,
+  };
+}
+
+export function mapBookSourceOrderRow(row: BookSourceOrderRow): BookSourceOrderItem {
+  return {
+    id: row.id,
+    name: row.name,
+    enabled: row.enabled === 1,
+    groupId: row.group_id,
+    weight: row.weight,
+  };
+}
+
+export function mapBookSourceSummaryRow(row: BookSourceSummaryRow): BookSourceSummary {
+  return {
+    ...mapBookSourceOptionRow(row),
+    groupId: row.group_id,
+    lastError: row.last_error,
+    respondTime: row.respond_time,
+    bookSourceComment: row.book_source_comment,
   };
 }
 

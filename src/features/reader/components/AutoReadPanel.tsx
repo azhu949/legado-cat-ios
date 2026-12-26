@@ -1,16 +1,25 @@
 /**
- * 自动阅读面板：启停、翻页方式、翻页间隔与睡眠定时。
+ * 自动阅读设置面板：启停、翻页方式、翻页间隔与睡眠定时。
  *
- * 面板本身不持有定时器，状态与倒计时都交给阅读页，
+ * 面板本身不持有自动阅读定时器，状态与倒计时都交给阅读页；
  * 关闭面板后自动阅读与睡眠定时继续生效。
  */
 
-import { X } from 'lucide-react-native';
+import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
-import { RateSlider } from '@/features/reader/components/RateSlider';
+import {
+  ReaderSegmentedControl,
+  SettingsGroup,
+  SettingsSliderRow,
+  useReaderPanelColors,
+} from '@/features/reader/components/ReaderSettingsControls';
+import {
+  ReaderSettingsSheet,
+  useReaderSettingsPages,
+} from '@/features/reader/components/ReaderSettingsSheet';
 import {
   AUTO_READ_MODE_LABELS,
   AUTO_READ_MODE_ORDER,
@@ -40,59 +49,28 @@ interface AutoReadPanelProps {
   onClose: () => void;
 }
 
-interface ChipProps {
-  label: string;
-  selected: boolean;
-  palette: ReaderPalette;
-  onPress: () => void;
-}
+const MODE_SEGMENTS = AUTO_READ_MODE_ORDER.map((value) => ({
+  value,
+  label: AUTO_READ_MODE_LABELS[value],
+}));
 
-function Chip({ label, selected, palette, onPress }: ChipProps) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      style={[
-        styles.chip,
-        {
-          borderColor: selected ? palette.text : palette.separator,
-          backgroundColor: selected ? palette.separator : 'transparent',
-        },
-      ]}
-    >
-      <AppText
-        style={{
-          color: selected ? palette.text : palette.mutedText,
-          fontSize: 13,
-          fontWeight: selected ? '600' : '400',
-        }}
-      >
-        {label}
-      </AppText>
-    </Pressable>
-  );
-}
+const TIMER_SEGMENTS = [
+  { value: 0, label: '关闭' },
+  ...SLEEP_TIMER_OPTIONS.map((value) => ({ value, label: `${value} 分钟` })),
+];
 
-export function AutoReadPanel({
+/** 只在面板可见且定时器开启时刷新，避免关闭面板后产生无意义的渲染。 */
+function AutoReadSleepTimer({
   visible,
-  palette,
-  bottomInset,
-  accent,
-  active,
-  mode,
-  seconds,
+  colors,
   sleepMinutes,
   sleepUntil,
-  onToggle,
-  onModeChange,
-  onSecondsChange,
   onSleepChange,
-  onClose,
-}: AutoReadPanelProps) {
+}: Pick<AutoReadPanelProps, 'visible' | 'sleepMinutes' | 'sleepUntil' | 'onSleepChange'> & {
+  colors: ReturnType<typeof useReaderPanelColors>;
+}) {
   const [now, setNow] = useState(() => Date.now());
 
-  // 面板打开期间刷新倒计时；关闭后停掉，避免无意义的重渲染
   useEffect(() => {
     if (!visible || sleepUntil === null) {
       return;
@@ -104,187 +82,128 @@ export function AutoReadPanel({
 
   const remainingMinutes =
     sleepUntil === null ? 0 : Math.max(0, Math.ceil((sleepUntil - now) / 60_000));
-  const labelStyle = { color: palette.mutedText, fontSize: 13 };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={[styles.overlay, { backgroundColor: palette.scrim }]}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+    <SettingsGroup
+      colors={colors}
+      inset={false}
+      header="自动停止"
+      footer={
+        sleepUntil === null
+          ? '到时间后会停止自动阅读与朗读。'
+          : `剩余约 ${remainingMinutes} 分钟，到时间后停止自动阅读与朗读。`
+      }
+    >
+      <ReaderSegmentedControl
+        colors={colors}
+        options={TIMER_SEGMENTS}
+        value={sleepMinutes}
+        onChange={onSleepChange}
+        accessibilityLabel="自动阅读定时"
+      />
+    </SettingsGroup>
+  );
+}
 
-        <View
-          style={[
-            styles.panel,
-            {
-              backgroundColor: palette.background,
-              borderTopColor: palette.separator,
-              paddingBottom: bottomInset + 20,
-            },
-          ]}
-        >
-          <View style={styles.header}>
-            <AppText style={{ color: palette.text, fontSize: 16, fontWeight: '600' }}>
-              自动阅读
-            </AppText>
+export function AutoReadPanel({
+  visible,
+  palette,
+  bottomInset,
+  active,
+  mode,
+  seconds,
+  sleepMinutes,
+  sleepUntil,
+  onToggle,
+  onModeChange,
+  onSecondsChange,
+  onSleepChange,
+  onClose,
+}: AutoReadPanelProps) {
+  const colors = useReaderPanelColors(palette);
+  const { navigation } = useReaderSettingsPages(visible, 'main');
+  const modeDescription =
+    mode === 'scroll'
+      ? `约 ${seconds} 秒滚完一屏，读到章末自动进入下一章。`
+      : `每 ${seconds} 秒翻一页，翻页前会显示进度；读到章末自动进入下一章。`;
 
-            <Pressable
-              onPress={onClose}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="关闭自动阅读面板"
-            >
-              <X size={20} color={palette.text} strokeWidth={2} />
-            </Pressable>
-          </View>
+  return (
+    <ReaderSettingsSheet
+      visible={visible}
+      palette={palette}
+      colors={colors}
+      bottomInset={bottomInset}
+      title="自动阅读"
+      closeLabel="关闭自动阅读设置"
+      pageKey="auto-read"
+      layout="main"
+      navigation={navigation}
+      onClose={onClose}
+    >
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityLabel={active ? '停止自动阅读' : '开始自动阅读'}
+        style={({ pressed }) => [
+          styles.playback,
+          { backgroundColor: active ? colors.control : colors.text },
+          pressed && styles.pressed,
+        ]}
+      >
+        <SymbolView
+          name={active ? 'stop.fill' : 'play.fill'}
+          size={16}
+          tintColor={active ? colors.danger : palette.background}
+        />
+        <AppText variant="headline" style={{ color: active ? colors.text : palette.background }}>
+          {active ? '停止自动阅读' : '开始自动阅读'}
+        </AppText>
+      </Pressable>
 
-          <ScrollView showsVerticalScrollIndicator={false}>
-            <Pressable
-              onPress={onToggle}
-              accessibilityRole="button"
-              accessibilityLabel={active ? '停止自动阅读' : '开始自动阅读'}
-              style={[
-                styles.primaryButton,
-                {
-                  backgroundColor: active ? palette.separator : palette.text,
-                  borderColor: palette.separator,
-                },
-              ]}
-            >
-              <AppText
-                style={{
-                  color: active ? palette.text : palette.background,
-                  fontSize: 15,
-                  fontWeight: '600',
-                }}
-              >
-                {active ? '停止自动阅读' : '开始自动阅读'}
-              </AppText>
-            </Pressable>
+      <SettingsGroup colors={colors} header="翻页方式" footer={modeDescription} inset={false}>
+        <ReaderSegmentedControl
+          colors={colors}
+          options={MODE_SEGMENTS}
+          value={mode}
+          onChange={onModeChange}
+          accessibilityLabel="自动阅读方式"
+        />
+      </SettingsGroup>
 
-            <AppText style={[styles.sectionLabel, labelStyle]}>翻页方式</AppText>
+      <SettingsGroup colors={colors} inset={false} header="翻页间隔">
+        <SettingsSliderRow
+          colors={colors}
+          label={mode === 'scroll' ? '滚动一屏' : '翻页间隔'}
+          value={seconds}
+          valueText={`${seconds} 秒`}
+          {...AUTO_READ_SECONDS_RANGE}
+          onPreview={onSecondsChange}
+          onCommit={onSecondsChange}
+        />
+      </SettingsGroup>
 
-            <View style={styles.chipRow}>
-              {AUTO_READ_MODE_ORDER.map((key) => (
-                <Chip
-                  key={key}
-                  label={AUTO_READ_MODE_LABELS[key]}
-                  selected={mode === key}
-                  palette={palette}
-                  onPress={() => onModeChange(key)}
-                />
-              ))}
-            </View>
-
-            <AppText style={[styles.sectionLabel, labelStyle]}>翻页间隔</AppText>
-
-            <View style={styles.sliderRow}>
-              <RateSlider
-                value={seconds}
-                min={AUTO_READ_SECONDS_RANGE.min}
-                max={AUTO_READ_SECONDS_RANGE.max}
-                step={AUTO_READ_SECONDS_RANGE.step}
-                accent={accent}
-                trackColor={palette.separator}
-                onPreview={onSecondsChange}
-                onCommit={onSecondsChange}
-              />
-              <AppText
-                style={{ color: palette.text, fontSize: 13, minWidth: 44, textAlign: 'right' }}
-              >
-                {seconds} 秒
-              </AppText>
-            </View>
-
-            <AppText style={[styles.hint, labelStyle]}>
-              {mode === 'scroll'
-                ? `约 ${seconds} 秒滚完一屏，读到章末自动进入下一章。`
-                : `每 ${seconds} 秒翻一页，翻页前页脚上方显示倒计时进度；读到章末自动进入下一章。`}
-            </AppText>
-
-            <AppText style={[styles.sectionLabel, labelStyle]}>睡眠定时</AppText>
-
-            <View style={styles.chipRow}>
-              <Chip
-                label="关闭"
-                selected={sleepMinutes <= 0}
-                palette={palette}
-                onPress={() => onSleepChange(0)}
-              />
-
-              {SLEEP_TIMER_OPTIONS.map((minutes) => (
-                <Chip
-                  key={minutes}
-                  label={`${minutes} 分钟`}
-                  selected={sleepMinutes === minutes}
-                  palette={palette}
-                  onPress={() => onSleepChange(minutes)}
-                />
-              ))}
-            </View>
-
-            {sleepUntil === null ? (
-              <AppText style={[styles.hint, labelStyle]}>到时间后会停止自动阅读与朗读。</AppText>
-            ) : (
-              <AppText style={[styles.hint, { color: palette.text, fontSize: 13 }]}>
-                剩余约 {remainingMinutes} 分钟，到时间后停止自动阅读与朗读。
-              </AppText>
-            )}
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+      <AutoReadSleepTimer
+        key={sleepUntil}
+        visible={visible}
+        colors={colors}
+        sleepMinutes={sleepMinutes}
+        sleepUntil={sleepUntil}
+        onSleepChange={onSleepChange}
+      />
+    </ReaderSettingsSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  panel: {
-    maxHeight: '82%',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  header: {
+  playback: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  primaryButton: {
-    marginTop: 16,
-    height: 44,
+    gap: 8,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
   },
-  sectionLabel: {
-    marginTop: 16,
-    marginBottom: 8,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  sliderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 4,
-  },
-  hint: {
-    marginTop: 12,
-    lineHeight: 18,
+  pressed: {
+    opacity: 0.6,
   },
 });

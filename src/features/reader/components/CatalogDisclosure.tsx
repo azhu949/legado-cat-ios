@@ -8,11 +8,14 @@ export function CatalogDisclosure({
   item,
   collapsed,
   color,
+  trailing = false,
   onToggle,
 }: {
   item: CatalogListItem;
   collapsed: boolean;
   color: string;
+  /** 阅读目录把箭头放在行尾，让标题缩进只取决于章节层级。 */
+  trailing?: boolean;
   onToggle: () => void;
 }) {
   const group = item.kind === 'volume';
@@ -23,7 +26,8 @@ export function CatalogDisclosure({
       accessibilityLabel={`${collapsed ? '展开' : '收起'}${item.title}`}
       onPress={onToggle}
       style={({ pressed }) => ({
-        flexDirection: 'row',
+        flexDirection: trailing ? 'row-reverse' : 'row',
+        gap: 8,
         alignItems: 'center',
         justifyContent: group ? 'flex-start' : 'center',
         minWidth: 44,
@@ -38,10 +42,7 @@ export function CatalogDisclosure({
         style={{ transform: [{ rotate: collapsed ? '0deg' : '90deg' }] }}
       />
       {group ? (
-        <Text
-          numberOfLines={1}
-          style={{ flex: 1, marginLeft: 8, color, fontSize: 14, fontWeight: '600' }}
-        >
+        <Text numberOfLines={1} style={{ flex: 1, color, fontSize: 14, fontWeight: '600' }}>
           {item.title}
         </Text>
       ) : null}

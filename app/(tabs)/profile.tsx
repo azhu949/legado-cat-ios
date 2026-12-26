@@ -1,21 +1,41 @@
+import { Button, Grid, HStack, Host, Image, ScrollView, Text, VStack } from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  buttonStyle,
+  contentShape,
+  font,
+  foregroundStyle,
+  frame,
+  lineLimit,
+  minimumScaleFactor,
+  padding,
+  shapes,
+} from '@expo/ui/swift-ui/modifiers';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useState, type ComponentProps } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { Screen } from '@/components/ui/Screen';
-import { BookCover } from '@/features/bookshelf/components/BookCover';
-import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
-import { getGreeting, pickDailyQuote } from '@/features/profile/dailyGreeting';
+import { BookshelfGlass } from '@/features/bookshelf/components/BookshelfGlass';
+import { ProfileBackdrop } from '@/features/profile/components/ProfileBackdrop';
+import { ReadingHistoryCover } from '@/features/profile/components/ReadingHistoryCover';
+import {
+  getGreeting,
+  nextReadingQuote,
+  pickDailyQuote,
+  type ReadingQuote,
+} from '@/features/profile/dailyGreeting';
+import { SourceIconButton } from '@/features/source/components/SourceIconButton';
 import { loadReadingHistory, type ReadingHistoryEntry } from '@/services/readingHistory';
 import { useAppStore } from '@/stores/appStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { useAppTheme } from '@/theme';
 
 /** SF Symbols 名称（iOS 原生图标） */
-type SymbolName = Extract<ComponentProps<typeof SymbolView>['name'], string>;
+type SymbolName = NonNullable<ComponentProps<typeof Image>['systemName']>;
 
 interface FeatureItem {
   label: string;
@@ -27,11 +47,13 @@ interface FeatureItem {
 const RECENT_BOOK_LIMIT = 10;
 const RECENT_COVER_WIDTH = 76;
 const RECENT_COVER_HEIGHT = 106;
+const GRID_COLUMNS = 4;
+const GRID_ICON_SIZE = 24;
 
 /**
  * 我的。
  *
- * 只放内容与功能入口：资料卡、常用宫格、最近阅读、更多功能；
+ * 只放内容与功能入口：每日问候、常用宫格、最近阅读、更多功能；
  * 带取值的设置项都在右上角齿轮进入的「设置」页。
  */
 export default function ProfileScreen() {
@@ -42,7 +64,18 @@ export default function ProfileScreen() {
   const bootstrapStatus = useAppStore((state) => state.bootstrapStatus);
 
   const [recentBooks, setRecentBooks] = useState<ReadingHistoryEntry[] | null>(null);
-  const [focusedAt, setFocusedAt] = useState<number | null>(null);
+  const [visit, setVisit] = useState<{ focusedAt: number; quote: ReadingQuote } | null>(null);
+
+  // 仅在进入页面时换一句，数据库就绪或阅读记录更新时保留当前语录。
+  useFocusEffect(
+    useCallback(() => {
+      const focusedAt = Date.now();
+      setVisit((previous) => ({
+        focusedAt,
+        quote: previous ? nextReadingQuote(previous.quote) : pickDailyQuote(focusedAt),
+      }));
+    }, []),
+  );
 
   const loadRecentBooks = useCallback(async () => {
     try {
@@ -54,9 +87,7 @@ export default function ProfileScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      // 每次回到本页都刷新问候语与最近阅读；数据库就绪前不读，避免把读取失败当成没有记录
-      setFocusedAt(Date.now());
-
+      // 数据库就绪前不读，避免把读取失败当成没有记录。
       if (bootstrapStatus !== 'ready') {
         return;
       }
@@ -66,8 +97,8 @@ export default function ProfileScreen() {
   );
 
   const isDark = theme.scheme === 'dark';
-  const greeting = getGreeting(focusedAt);
-  const quote = pickDailyQuote(focusedAt);
+  const greeting = getGreeting(visit?.focusedAt ?? null);
+  const quote = visit?.quote ?? pickDailyQuote(null);
   // 加载中先占住与书封列表相同的高度，避免下方卡片跳动
   const recentListHeight =
     theme.spacing.md +
@@ -120,74 +151,46 @@ export default function ProfileScreen() {
   ];
 
   return (
-    <Screen scroll automaticInsets>
-      <View style={[styles.header, { paddingTop: theme.spacing.md }]}>
-        <AppText variant="largeTitle">我的</AppText>
+    <Screen scroll automaticInsets topInset={false}>
+      <View style={{ paddingVertical: theme.spacing.xxxl, gap: theme.spacing.sm }}>
+        <ProfileBackdrop />
+        <View style={styles.header}>
+          <AppText variant="largeTitle" accessibilityRole="header" style={styles.title}>
+            我的
+          </AppText>
 
-        <View
-          style={[
-            styles.capsule,
-            {
-              paddingHorizontal: theme.spacing.xs,
-              borderRadius: theme.radius.pill,
-              borderWidth: theme.layout.hairline,
-              borderColor: theme.colors.separator,
-              backgroundColor: theme.colors.surface,
-            },
-          ]}
-        >
-          <CapsuleButton
-            symbol={isDark ? 'moon.fill' : 'sun.max.fill'}
-            label={isDark ? '切换到浅色外观' : '切换到深色外观'}
-            onPress={() => setThemeMode(isDark ? 'light' : 'dark')}
-          />
-          <CapsuleButton
-            symbol="gearshape.fill"
-            label="设置"
-            onPress={() => router.push('/settings')}
-          />
+          <BookshelfGlass style={[styles.capsule, { borderRadius: theme.radius.pill }]}>
+            <SourceIconButton
+              symbol={isDark ? 'moon.fill' : 'sun.max.fill'}
+              size={theme.typography.title3.fontSize}
+              label={isDark ? '切换到浅色外观' : '切换到深色外观'}
+              onPress={() => setThemeMode(isDark ? 'light' : 'dark')}
+            />
+            <SourceIconButton
+              symbol="gearshape.fill"
+              size={theme.typography.title3.fontSize}
+              label="设置"
+              onPress={() => router.push('/settings')}
+            />
+          </BookshelfGlass>
         </View>
+        <AppText variant="subheadline" style={styles.greeting}>
+          {`${greeting}，今天想读点什么？`}
+        </AppText>
       </View>
 
-      <Card style={{ marginTop: theme.spacing.lg }}>
-        <View style={styles.profileRow}>
-          <View
-            style={[
-              styles.appBadge,
-              { backgroundColor: theme.colors.accent, borderRadius: theme.radius.md },
-            ]}
-          >
-            <SymbolView name="book.fill" size={26} tintColor={theme.colors.onAccent} />
-          </View>
-
-          <View style={[styles.profileInfo, { marginLeft: theme.spacing.md }]}>
-            <AppText variant="title3">{greeting}</AppText>
-            <AppText variant="footnote" color="secondaryLabel">
-              ReadFlow · 本地优先的阅读空间
-            </AppText>
-          </View>
-        </View>
-
-        <View
-          style={{
-            marginTop: theme.spacing.lg,
-            padding: theme.spacing.lg,
-            borderRadius: theme.radius.md,
-            backgroundColor: theme.colors.accentSoft,
-          }}
+      <Card>
+        <SymbolView name="quote.opening" size={18} tintColor={theme.colors.accent} />
+        <AppText variant="callout" style={{ marginTop: theme.spacing.sm }}>
+          {quote.text}
+        </AppText>
+        <AppText
+          variant="footnote"
+          color="secondaryLabel"
+          style={[styles.quoteSource, { marginTop: theme.spacing.sm }]}
         >
-          <SymbolView name="quote.opening" size={18} tintColor={theme.colors.accent} />
-          <AppText variant="callout" style={{ marginTop: theme.spacing.sm }}>
-            {quote.text}
-          </AppText>
-          <AppText
-            variant="footnote"
-            color="secondaryLabel"
-            style={[styles.quoteSource, { marginTop: theme.spacing.sm }]}
-          >
-            {`—— ${quote.source}`}
-          </AppText>
-        </View>
+          {`—— ${quote.source}`}
+        </AppText>
       </Card>
 
       <Card
@@ -215,45 +218,61 @@ export default function ProfileScreen() {
             开始阅读后，读过的书会出现在这里
           </AppText>
         ) : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{
-              gap: theme.spacing.md,
-              paddingHorizontal: theme.layout.cardPadding,
-              paddingTop: theme.spacing.md,
-              paddingBottom: theme.layout.cardPadding,
-            }}
+          <Host
+            ignoreSafeArea="container"
+            colorScheme={theme.scheme}
+            style={{ height: recentListHeight }}
           >
-            {recentBooks.map((entry) => (
-              <Pressable
-                key={entry.id}
-                onPress={() =>
-                  router.push({ pathname: '/reader/[id]', params: { id: entry.bookId } })
-                }
-                accessibilityRole="button"
-                accessibilityLabel={`继续阅读 ${entry.bookTitle}`}
-                style={({ pressed }) => [styles.recentItem, { opacity: pressed ? 0.6 : 1 }]}
+            <ScrollView axes="horizontal" showsIndicators={false}>
+              <HStack
+                spacing={theme.spacing.md}
+                modifiers={[
+                  padding({
+                    horizontal: theme.layout.cardPadding,
+                    top: theme.spacing.md,
+                    bottom: theme.layout.cardPadding,
+                  }),
+                ]}
               >
-                <BookCover
-                  title={entry.bookTitle}
-                  author={entry.bookAuthor ?? undefined}
-                  coverUrl={entry.bookCoverUrl}
-                  toneIndex={coverToneIndex(entry.bookId, theme.coverTones.length)}
-                  width={RECENT_COVER_WIDTH}
-                  height={RECENT_COVER_HEIGHT}
-                  borderRadius={theme.radius.xs}
-                />
-                <AppText
-                  variant="footnote"
-                  numberOfLines={1}
-                  style={{ marginTop: theme.spacing.sm }}
-                >
-                  {entry.bookTitle}
-                </AppText>
-              </Pressable>
-            ))}
-          </ScrollView>
+                {recentBooks.map((entry) => (
+                  <Button
+                    key={entry.id}
+                    onPress={() =>
+                      router.push({ pathname: '/reader/[id]', params: { id: entry.bookId } })
+                    }
+                    modifiers={[
+                      buttonStyle('plain'),
+                      accessibilityLabel(`继续阅读 ${entry.bookTitle}`),
+                    ]}
+                  >
+                    <VStack
+                      spacing={theme.spacing.sm}
+                      modifiers={[
+                        frame({ width: RECENT_COVER_WIDTH }),
+                        contentShape(shapes.rectangle()),
+                      ]}
+                    >
+                      <ReadingHistoryCover
+                        entry={entry}
+                        width={RECENT_COVER_WIDTH}
+                        height={RECENT_COVER_HEIGHT}
+                        borderRadius={theme.radius.xs}
+                      />
+                      <Text
+                        modifiers={[
+                          font({ size: theme.typography.footnote.fontSize }),
+                          foregroundStyle(theme.colors.label),
+                          lineLimit(1),
+                        ]}
+                      >
+                        {entry.bookTitle}
+                      </Text>
+                    </VStack>
+                  </Button>
+                ))}
+              </HStack>
+            </ScrollView>
+          </Host>
         )}
       </Card>
 
@@ -262,28 +281,6 @@ export default function ProfileScreen() {
         <FeatureGrid items={toolItems} />
       </Card>
     </Screen>
-  );
-}
-
-interface CapsuleButtonProps {
-  symbol: SymbolName;
-  label: string;
-  onPress: () => void;
-}
-
-/** 标题右侧胶囊里的图标按钮 */
-function CapsuleButton({ symbol, label, onPress }: CapsuleButtonProps) {
-  const theme = useAppTheme();
-
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      style={({ pressed }) => [styles.capsuleButton, { opacity: pressed ? 0.5 : 1 }]}
-    >
-      <SymbolView name={symbol} size={20} tintColor={theme.colors.label} />
-    </Pressable>
   );
 }
 
@@ -314,25 +311,52 @@ function FeatureGrid({ items }: FeatureGridProps) {
   const theme = useAppTheme();
 
   return (
-    <View style={styles.grid}>
-      {items.map((item) => (
-        <Pressable
-          key={item.label}
-          onPress={item.onPress}
-          accessibilityRole="button"
-          accessibilityLabel={item.label}
-          style={({ pressed }) => [
-            styles.gridItem,
-            { paddingVertical: theme.spacing.md, opacity: pressed ? 0.5 : 1 },
-          ]}
-        >
-          <SymbolView name={item.symbol} size={24} weight="medium" tintColor={theme.colors.label} />
-          <AppText variant="footnote" numberOfLines={1} style={{ marginTop: theme.spacing.sm }}>
-            {item.label}
-          </AppText>
-        </Pressable>
-      ))}
-    </View>
+    <Host matchContents={{ vertical: true }} ignoreSafeArea="container" colorScheme={theme.scheme}>
+      <Grid horizontalSpacing={0} verticalSpacing={0}>
+        {Array.from({ length: Math.ceil(items.length / GRID_COLUMNS) }, (_, row) => {
+          const start = row * GRID_COLUMNS;
+          return (
+            <Grid.Row key={row}>
+              {items.slice(start, start + GRID_COLUMNS).map((item) => (
+                <Button
+                  key={item.label}
+                  onPress={item.onPress}
+                  modifiers={[buttonStyle('plain'), accessibilityLabel(item.label)]}
+                >
+                  <VStack
+                    spacing={theme.spacing.sm}
+                    modifiers={[
+                      frame({ minWidth: 0, maxWidth: theme.layout.maxContentWidth }),
+                      padding({ vertical: theme.spacing.md }),
+                      contentShape(shapes.rectangle()),
+                    ]}
+                  >
+                    <Image
+                      systemName={item.symbol}
+                      color={theme.colors.label}
+                      modifiers={[
+                        font({ size: GRID_ICON_SIZE, weight: 'medium' }),
+                        frame({ height: GRID_ICON_SIZE }),
+                      ]}
+                    />
+                    <Text
+                      modifiers={[
+                        font({ textStyle: 'footnote' }),
+                        foregroundStyle(theme.colors.label),
+                        lineLimit(1),
+                        minimumScaleFactor(0.8),
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </VStack>
+                </Button>
+              ))}
+            </Grid.Row>
+          );
+        })}
+      </Grid>
+    </Host>
   );
 }
 
@@ -342,42 +366,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  title: {
+    flexShrink: 1,
+  },
   capsule: {
     flexDirection: 'row',
-    alignItems: 'center',
   },
-  capsuleButton: {
-    width: 44,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  appBadge: {
-    width: 52,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  profileInfo: {
-    flex: 1,
-    gap: 2,
+  greeting: {
+    maxWidth: '66%',
+    opacity: 0.75,
   },
   quoteSource: {
     textAlign: 'right',
-  },
-  recentItem: {
-    width: RECENT_COVER_WIDTH,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
-  gridItem: {
-    width: '25%',
-    alignItems: 'center',
   },
 });

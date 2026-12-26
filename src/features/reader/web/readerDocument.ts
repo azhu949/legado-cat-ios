@@ -1159,14 +1159,19 @@ body {
   var autoScrollFrame = 0;
   var autoScrollLastTs = 0;
 
-  /** 停掉平滑自动滚动；notify 为 true 时通知 RN 自动阅读已结束 */
-  function endAutoScroll(notify) {
+  /** 等待判定轻点、长按或拖动时，保留速度并停在按下的位置。 */
+  function pauseAutoScrollFrame() {
     if (autoScrollFrame) {
       cancelAnimationFrame(autoScrollFrame);
       autoScrollFrame = 0;
     }
 
     autoScrollLastTs = 0;
+  }
+
+  /** 停掉平滑自动滚动；notify 为 true 时通知 RN 自动阅读已结束 */
+  function endAutoScroll(notify) {
+    pauseAutoScrollFrame();
 
     if (state.autoScrollSpeed > 0) {
       state.autoScrollSpeed = 0;
@@ -2440,6 +2445,10 @@ body {
         return;
       }
 
+      if (state.autoScrollSpeed > 0) {
+        endAutoScroll(true);
+      }
+
       if (state.longPressAction === 'selection') {
         beginSelection(touch.clientX, touch.clientY);
         return;
@@ -2465,8 +2474,13 @@ body {
       state.ignoreScrollTouch = false;
       // 用户主动开始滚动后不再钉住换章时的位置
       state.pinRatio = null;
-      // 用户接管滚动：停止自动阅读
-      endAutoScroll(true);
+      if (state.autoScrollSpeed > 0) {
+        if (isImageTarget(touch.target) || findBubbleTarget(touch.target)) {
+          endAutoScroll(true);
+        } else {
+          pauseAutoScrollFrame();
+        }
+      }
       return;
     }
 
@@ -2496,6 +2510,9 @@ body {
     var dy = event.touches[0].clientY - state.startY;
 
     if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+      if (state.autoScrollSpeed > 0) {
+        endAutoScroll(true);
+      }
       state.moved = true;
       clearPendingTap();
 
@@ -2834,10 +2851,17 @@ body {
 
     if (isScrollLayout()) {
       if (state.moved || Date.now() - state.startTime >= 360) {
+        if (state.autoScrollSpeed > 0) {
+          endAutoScroll(true);
+        }
         clearPendingTap();
         return;
       }
 
+      // 轻点只切换工具栏，松手后按原速继续，不补偿按住期间的位移。
+      if (state.autoScrollSpeed > 0 && !autoScrollFrame) {
+        autoScrollFrame = requestAnimationFrame(autoScrollTick);
+      }
       handleTapCandidate(state.startX, state.startY);
       return;
     }
@@ -2915,8 +2939,16 @@ body {
     'touchcancel',
     function () {
       state.ignoreTouch = false;
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
       clearPendingTap();
-      cancelTurn();
+      if (isScrollLayout()) {
+        endAutoScroll(true);
+      } else {
+        cancelTurn();
+      }
     },
     { passive: true }
   );

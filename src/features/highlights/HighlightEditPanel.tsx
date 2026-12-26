@@ -1,19 +1,23 @@
-import { Check, Trash2 } from 'lucide-react-native';
-import { useState } from 'react';
+import { Button, HStack, Host, Image, Picker, Text } from '@expo/ui/swift-ui';
 import {
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+  accessibilityAddTraits,
+  accessibilityLabel,
+  buttonStyle,
+  contentShape,
+  disabled,
+  font,
+  frame,
+  pickerStyle,
+  shapes,
+  tag,
+} from '@expo/ui/swift-ui/modifiers';
+import { useState } from 'react';
+import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { FormField } from '@/components/ui/FormField';
+import { TextButton } from '@/components/ui/TextButton';
 import type { HighlightColor, HighlightStyle } from '@/domain';
 import {
   HIGHLIGHT_COLOR_OPTIONS,
@@ -45,8 +49,8 @@ interface HighlightEditPanelProps {
 /**
  * 划线编辑面板：选择颜色与样式、填写备注，或删除已有划线。
  *
- * 以绝对定位覆盖层渲染，不新建原生 Modal，便于直接嵌在阅读器目录弹层内，
- * 也用于阅读器选区操作与跨书划线列表页。调用方按划线 id 设置 key，切换时重置草稿。
+ * 面板本身可以嵌入阅读器目录，跨书划线列表由系统 Modal 承载。
+ * 颜色、样式、输入框与操作按钮使用 @expo/ui 的原生控件。
  */
 export function HighlightEditPanel({
   title,
@@ -110,6 +114,7 @@ export function HighlightEditPanel({
 
   return (
     <KeyboardAvoidingView
+      accessibilityViewIsModal
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={[StyleSheet.absoluteFill, styles.root, { backgroundColor: theme.colors.background }]}
     >
@@ -123,35 +128,32 @@ export function HighlightEditPanel({
           },
         ]}
       >
-        <Pressable
-          onPress={onClose}
-          disabled={saving}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="取消编辑划线"
-          style={styles.headerAction}
-        >
-          <AppText variant="body" color="accent">
-            取消
-          </AppText>
-        </Pressable>
+        <View style={{ width: theme.layout.minTouchTarget * 2 }}>
+          <TextButton
+            label="取消"
+            onPress={onClose}
+            disabled={saving}
+            accessibilityLabel="取消编辑划线"
+            size="body"
+            fullWidth
+          />
+        </View>
 
         <AppText variant="headline" numberOfLines={1} style={styles.headerTitle}>
           {title}
         </AppText>
 
-        <Pressable
-          onPress={() => void handleSave()}
-          disabled={saving}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="保存划线"
-          style={[styles.headerAction, styles.headerActionEnd]}
-        >
-          <AppText variant="body" color="accent" style={styles.saveLabel}>
-            {saving ? '保存中' : '保存'}
-          </AppText>
-        </Pressable>
+        <View style={{ width: theme.layout.minTouchTarget * 2 }}>
+          <TextButton
+            label="保存"
+            onPress={() => void handleSave()}
+            busy={saving}
+            accessibilityLabel={saving ? '正在保存划线' : '保存划线'}
+            size="body"
+            weight="semibold"
+            fullWidth
+          />
+        </View>
       </View>
 
       <ScrollView
@@ -176,16 +178,14 @@ export function HighlightEditPanel({
             划线原文
           </AppText>
           <View
-            style={[
-              styles.excerptBox,
-              {
-                backgroundColor: theme.colors.fill,
-                borderLeftColor: getHighlightColorValue(draftColor),
-                borderRadius: theme.radius.sm,
-                padding: theme.spacing.md,
-                marginTop: theme.spacing.xs,
-              },
-            ]}
+            style={{
+              backgroundColor: theme.colors.fill,
+              borderLeftColor: getHighlightColorValue(draftColor),
+              borderLeftWidth: 3,
+              borderRadius: theme.radius.sm,
+              padding: theme.spacing.md,
+              marginTop: theme.spacing.xs,
+            }}
           >
             <AppText variant="subheadline" color="secondaryLabel" numberOfLines={6}>
               {excerpt}
@@ -198,38 +198,44 @@ export function HighlightEditPanel({
             颜色
           </AppText>
 
-          <View style={styles.colorRow}>
-            {HIGHLIGHT_COLOR_OPTIONS.map((option) => {
-              const selected = draftColor === option.value;
+          <Host
+            matchContents={{ vertical: true }}
+            ignoreSafeArea="container"
+            colorScheme={theme.scheme}
+            seedColor={theme.colors.accent}
+            style={{ marginTop: theme.spacing.sm }}
+          >
+            <HStack spacing={0} modifiers={[disabled(saving)]}>
+              {HIGHLIGHT_COLOR_OPTIONS.map((option) => {
+                const selected = draftColor === option.value;
 
-              return (
-                <Pressable
-                  key={option.value}
-                  onPress={() => setDraftColor(option.value)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${option.label}划线颜色`}
-                  accessibilityState={{ selected }}
-                  hitSlop={4}
-                  style={[
-                    styles.colorOption,
-                    {
-                      borderColor: selected ? theme.colors.label : 'transparent',
-                      borderRadius: theme.radius.pill,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.colorSwatch,
-                      { backgroundColor: option.color, borderRadius: theme.radius.pill },
+                return (
+                  <Button
+                    key={option.value}
+                    onPress={() => setDraftColor(option.value)}
+                    modifiers={[
+                      buttonStyle('plain'),
+                      accessibilityLabel(`${option.label}划线颜色`),
+                      ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
                     ]}
                   >
-                    {selected ? <Check size={16} color="#FFFFFF" strokeWidth={3} /> : null}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <Image
+                      systemName={selected ? 'checkmark.circle.fill' : 'circle.fill'}
+                      color={option.color}
+                      modifiers={[
+                        font({ size: theme.typography.largeTitle.fontSize }),
+                        frame({
+                          width: theme.layout.minTouchTarget,
+                          height: theme.layout.minTouchTarget,
+                        }),
+                        contentShape(shapes.rectangle()),
+                      ]}
+                    />
+                  </Button>
+                );
+              })}
+            </HStack>
+          </Host>
         </View>
 
         <View>
@@ -237,37 +243,29 @@ export function HighlightEditPanel({
             样式
           </AppText>
 
-          <View style={styles.styleRow}>
-            {HIGHLIGHT_STYLE_OPTIONS.map((option) => {
-              const selected = draftStyle === option.value;
-
-              return (
-                <Pressable
-                  key={option.value}
-                  onPress={() => setDraftStyle(option.value)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${option.label}划线样式`}
-                  accessibilityState={{ selected }}
-                  style={[
-                    styles.styleOption,
-                    {
-                      backgroundColor: selected ? theme.colors.accentSoft : theme.colors.fill,
-                      borderColor: selected ? theme.colors.accent : theme.colors.separator,
-                      borderRadius: theme.radius.sm,
-                    },
-                  ]}
-                >
-                  <AppText
-                    variant="caption1"
-                    color={selected ? 'accent' : 'secondaryLabel'}
-                    style={styles.styleLabel}
-                  >
-                    {option.label}
-                  </AppText>
-                </Pressable>
-              );
-            })}
-          </View>
+          <Host
+            matchContents={{ vertical: true }}
+            ignoreSafeArea="container"
+            colorScheme={theme.scheme}
+            seedColor={theme.colors.accent}
+            style={{ marginTop: theme.spacing.sm, width: '100%' }}
+          >
+            <Picker
+              selection={draftStyle}
+              onSelectionChange={(selection) => {
+                if (typeof selection === 'string') {
+                  setDraftStyle(selection as HighlightStyle);
+                }
+              }}
+              modifiers={[pickerStyle('segmented')]}
+            >
+              {HIGHLIGHT_STYLE_OPTIONS.map((option) => (
+                <Text key={option.value} modifiers={[tag(option.value)]}>
+                  {option.label}
+                </Text>
+              ))}
+            </Picker>
+          </Host>
 
           <AppText variant="caption1" color="tertiaryLabel" style={{ marginTop: theme.spacing.xs }}>
             颜色与样式作用于正文划线显示，备注会出现在目录划线与跨书汇总列表
@@ -285,12 +283,14 @@ export function HighlightEditPanel({
 
         {onDelete ? (
           <View style={{ marginTop: theme.spacing.sm }}>
-            <AppButton
+            <TextButton
               label="删除划线"
-              variant="danger"
-              icon={Trash2}
+              color="danger"
+              symbol="trash"
+              size="body"
               onPress={handleDelete}
               disabled={saving}
+              fullWidth
             />
           </View>
         ) : null}
@@ -309,56 +309,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerAction: {
-    minWidth: 56,
-  },
-  headerActionEnd: {
-    alignItems: 'flex-end',
   },
   headerTitle: {
     flex: 1,
     textAlign: 'center',
-  },
-  saveLabel: {
-    fontWeight: '600',
-  },
-  excerptBox: {
-    borderLeftWidth: 3,
-  },
-  colorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 12,
-    marginTop: 8,
-  },
-  colorOption: {
-    padding: 3,
-    borderWidth: 2,
-  },
-  colorSwatch: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  styleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 8,
-  },
-  styleOption: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  styleLabel: {
-    fontWeight: '500',
   },
 });

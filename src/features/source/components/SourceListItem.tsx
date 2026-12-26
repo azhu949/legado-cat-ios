@@ -1,4 +1,11 @@
-import { Pressable, StyleSheet, Switch, View } from 'react-native';
+import { Host, HStack, Toggle } from '@expo/ui/swift-ui';
+import {
+  disabled as disabledModifier,
+  labelsHidden,
+  toggleStyle,
+} from '@expo/ui/swift-ui/modifiers';
+import type { ReactNode } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import type { BookSource } from '@/domain';
@@ -27,9 +34,12 @@ interface SourceListItemProps {
   health?: SourceHealthRecord | null;
   groupName: string | null;
   showDivider?: boolean;
+  disabled?: boolean;
   onPress?: () => void;
   onToggle?: (enabled: boolean) => void;
-  /** 选择模式下显示勾选标记并隐藏启用开关 */
+  /** 与系统开关并排显示的 SwiftUI 菜单。 */
+  trailingAction?: ReactNode;
+  /** 选择模式下显示勾选标记并隐藏单行操作 */
   selectable?: boolean;
   selected?: boolean;
 }
@@ -40,7 +50,7 @@ function stripScheme(url: string): string {
 
 /**
  * 书源列表项，版式对齐书架的列表项：
- * 第一行书源名称，第二行地址与分组，异常状态用小胶囊标出；普通模式右侧为启用开关，选择模式行首为勾选标记。
+ * 书源信息、启用开关和行尾菜单各自响应点击，选择模式下整行用于勾选。
  * 自带左右内边距，放在无内边距的卡片里可直接铺满整行。
  */
 export function SourceListItem({
@@ -48,8 +58,10 @@ export function SourceListItem({
   health = null,
   groupName,
   showDivider = false,
+  disabled = false,
   onPress,
   onToggle,
+  trailingAction,
   selectable = false,
   selected = false,
 }: SourceListItemProps) {
@@ -72,79 +84,92 @@ export function SourceListItem({
   const dividerInset = theme.layout.cardPadding + markInset;
 
   return (
-    <Pressable
-      disabled={!onPress}
-      onPress={onPress}
-      accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={`${source.name}，${source.enabled ? '已启用' : '已停用'}${
-        healthLabel ? `，状态${healthLabel}` : ''
-      }${isAutoDisabled ? '，已自动停用' : ''}`}
-      accessibilityState={selectable ? { selected } : undefined}
-      style={({ pressed }) => [
-        styles.container,
-        {
-          paddingHorizontal: theme.layout.cardPadding,
-          paddingVertical: theme.spacing.md,
-          backgroundColor: pressed && onPress ? theme.colors.fill : 'transparent',
-        },
-      ]}
-    >
-      {selectable ? (
-        <View style={{ marginRight: theme.spacing.md }}>
-          <BookSelectionMark selected={selected} />
-        </View>
-      ) : null}
+    <View style={styles.container}>
+      <Pressable
+        disabled={disabled || !onPress}
+        onPress={onPress}
+        accessibilityRole={onPress ? 'button' : undefined}
+        accessibilityLabel={`${source.name}，${source.enabled ? '已启用' : '已停用'}${
+          healthLabel ? `，状态${healthLabel}` : ''
+        }${isAutoDisabled ? '，已自动停用' : ''}`}
+        accessibilityState={selectable ? { selected } : undefined}
+        style={({ pressed }) => [
+          styles.rowMain,
+          {
+            gap: theme.spacing.md,
+            paddingHorizontal: theme.layout.cardPadding,
+            paddingVertical: theme.spacing.md,
+            backgroundColor: pressed && onPress ? theme.colors.fill : 'transparent',
+          },
+        ]}
+      >
+        {selectable ? <BookSelectionMark selected={selected} /> : null}
 
-      <View style={styles.info}>
-        <View style={styles.nameRow}>
-          <AppText variant="headline" numberOfLines={1} style={styles.name}>
-            {source.name}
+        <View style={styles.info}>
+          <View style={styles.nameRow}>
+            <AppText variant="headline" numberOfLines={1} style={styles.name}>
+              {source.name}
+            </AppText>
+
+            {healthLabel ? (
+              <View
+                style={[
+                  styles.healthTag,
+                  {
+                    backgroundColor: withReaderColorAlpha(theme.colors[healthColor], 0.14),
+                    borderRadius: theme.radius.pill,
+                  },
+                ]}
+              >
+                <AppText variant="caption2" color={healthColor}>
+                  {healthLabel}
+                </AppText>
+              </View>
+            ) : null}
+          </View>
+
+          <AppText
+            variant="subheadline"
+            color="secondaryLabel"
+            numberOfLines={1}
+            style={styles.meta}
+          >
+            {subtitle}
           </AppText>
 
-          {healthLabel ? (
-            <View
-              style={[
-                styles.healthTag,
-                {
-                  backgroundColor: withReaderColorAlpha(theme.colors[healthColor], 0.14),
-                  borderRadius: theme.radius.pill,
-                },
-              ]}
-            >
-              <AppText variant="caption2" color={healthColor}>
-                {healthLabel}
-              </AppText>
-            </View>
+          {comment ? (
+            <AppText variant="footnote" color="tertiaryLabel" numberOfLines={1} style={styles.meta}>
+              {comment}
+            </AppText>
+          ) : null}
+
+          {isAutoDisabled ? (
+            <AppText variant="footnote" color="danger" numberOfLines={1} style={styles.meta}>
+              已自动停用，可手动重新启用
+            </AppText>
           ) : null}
         </View>
+      </Pressable>
 
-        <AppText variant="subheadline" color="secondaryLabel" numberOfLines={1} style={styles.meta}>
-          {subtitle}
-        </AppText>
-
-        {comment ? (
-          <AppText variant="footnote" color="tertiaryLabel" numberOfLines={1} style={styles.meta}>
-            {comment}
-          </AppText>
-        ) : null}
-
-        {isAutoDisabled ? (
-          <AppText variant="footnote" color="danger" numberOfLines={1} style={styles.meta}>
-            已自动停用，可手动重新启用
-          </AppText>
-        ) : null}
-      </View>
-
-      {selectable ? null : (
-        <Switch
-          value={source.enabled}
-          onValueChange={onToggle}
-          disabled={!onToggle}
-          trackColor={{ false: theme.colors.fill, true: theme.colors.accent }}
-          ios_backgroundColor={theme.colors.fill}
-          accessibilityLabel={`${source.name} 启用开关`}
-        />
-      )}
+      {!selectable ? (
+        <Host
+          matchContents
+          ignoreSafeArea="container"
+          colorScheme={theme.scheme}
+          alignment="trailing"
+          style={{ marginRight: trailingAction ? theme.spacing.xs : theme.layout.cardPadding }}
+        >
+          <HStack spacing={theme.spacing.xs} modifiers={[disabledModifier(disabled)]}>
+            <Toggle
+              label={`${source.name} 启用开关`}
+              isOn={source.enabled}
+              onIsOnChange={onToggle}
+              modifiers={[toggleStyle('switch'), labelsHidden(), disabledModifier(!onToggle)]}
+            />
+            {trailingAction}
+          </HStack>
+        </Host>
+      ) : null}
 
       {showDivider ? (
         <View
@@ -159,7 +184,7 @@ export function SourceListItem({
           ]}
         />
       ) : null}
-    </Pressable>
+    </View>
   );
 }
 
@@ -167,7 +192,11 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+  },
+  rowMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   info: {
     flex: 1,

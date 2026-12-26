@@ -4,8 +4,9 @@
  */
 
 export type ReaderToolbarGroup = 'top' | 'bottom';
-export type ReaderTopToolbarAction = 'refresh' | 'switchSource' | 'favorite' | 'bookmark';
-export type ReaderBottomToolbarAction = 'catalog' | 'tts' | 'typesetting' | 'autoRead' | 'replace';
+export type ReaderTopToolbarAction =
+  'refresh' | 'switchSource' | 'favorite' | 'bookmark' | 'replace';
+export type ReaderBottomToolbarAction = 'catalog' | 'tts' | 'typesetting' | 'autoRead';
 export type ReaderToolbarAction = ReaderTopToolbarAction | ReaderBottomToolbarAction;
 
 export const READER_TOP_TOOLBAR_ACTIONS: readonly ReaderTopToolbarAction[] = [
@@ -13,6 +14,7 @@ export const READER_TOP_TOOLBAR_ACTIONS: readonly ReaderTopToolbarAction[] = [
   'switchSource',
   'favorite',
   'bookmark',
+  'replace',
 ];
 
 export const READER_BOTTOM_TOOLBAR_ACTIONS: readonly ReaderBottomToolbarAction[] = [
@@ -20,7 +22,6 @@ export const READER_BOTTOM_TOOLBAR_ACTIONS: readonly ReaderBottomToolbarAction[]
   'tts',
   'typesetting',
   'autoRead',
-  'replace',
 ];
 
 export const READER_TOOLBAR_ACTION_LABELS: Record<ReaderToolbarAction, string> = {
@@ -109,4 +110,31 @@ export function normalizeReaderBottomToolbarActions(value: unknown): ReaderBotto
   }
 
   return result;
+}
+
+/**
+ * 归一化顶栏与底栏布局，并把旧版本底栏中的净化按钮迁移到顶栏书签之后。
+ * 旧设置里净化按钮属于底栏，升级后需要保留用户原本的显示状态。
+ */
+export function normalizeReaderToolbarLayout(
+  topValue: unknown,
+  bottomValue: unknown,
+): { top: ReaderTopToolbarAction[]; bottom: ReaderBottomToolbarAction[] } {
+  const top = normalizeReaderTopToolbarActions(topValue);
+  const legacyReplaceInBottom = Array.isArray(bottomValue) && bottomValue.includes('replace');
+
+  if (legacyReplaceInBottom && !top.includes('replace')) {
+    const bookmarkIndex = top.indexOf('bookmark');
+
+    if (bookmarkIndex >= 0) {
+      top.splice(bookmarkIndex + 1, 0, 'replace');
+    } else {
+      top.push('replace');
+    }
+  }
+
+  return {
+    top,
+    bottom: normalizeReaderBottomToolbarActions(bottomValue),
+  };
 }

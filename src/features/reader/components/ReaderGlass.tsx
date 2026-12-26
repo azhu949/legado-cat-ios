@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Pressable,
   StyleSheet,
+  Text,
   View,
   type StyleProp,
   type ViewStyle,
@@ -81,7 +82,9 @@ interface ReaderGlassButtonProps {
   color: string;
   /** 按钮名称，供读屏朗读；工具栏上只显示图标 */
   label: string;
+  accessibilityHint?: string;
   onPress: () => void;
+  onLongPress?: () => void;
   /** 图标边长 */
   size?: number;
   weight?: SymbolWeight;
@@ -98,7 +101,9 @@ export function ReaderGlassButton({
   symbol,
   color,
   label,
+  accessibilityHint,
   onPress,
+  onLongPress,
   size = 20,
   weight = 'medium',
   disabled = false,
@@ -109,10 +114,12 @@ export function ReaderGlassButton({
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
       disabled={disabled}
       hitSlop={6}
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={selected === undefined ? undefined : { selected }}
       style={({ pressed }) => [styles.button, style, pressed && styles.pressed]}
     >
@@ -121,6 +128,60 @@ export function ReaderGlassButton({
       ) : (
         <SymbolView name={symbol} size={size} weight={weight} tintColor={color} />
       )}
+    </Pressable>
+  );
+}
+
+interface ReaderToolbarButtonProps {
+  symbol: SymbolName;
+  color: string;
+  label: string;
+  accessibilityHint?: string;
+  onPress: () => void;
+  onLongPress?: () => void;
+  disabled?: boolean;
+  selected?: boolean;
+  selectedColor?: string;
+  selectedBackgroundColor?: string;
+}
+
+/** 底部工具栏按钮：用短标签补足图标语义，选中态保留清晰的形状差异。 */
+export function ReaderToolbarButton({
+  symbol,
+  color,
+  label,
+  accessibilityHint,
+  onPress,
+  onLongPress,
+  disabled = false,
+  selected = false,
+  selectedColor,
+  selectedBackgroundColor,
+}: ReaderToolbarButtonProps) {
+  const tintColor = selected && selectedColor ? selectedColor : color;
+
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ selected }}
+      style={({ pressed }) => [
+        styles.toolbarButton,
+        selected && selectedBackgroundColor
+          ? { backgroundColor: selectedBackgroundColor }
+          : undefined,
+        disabled && styles.disabled,
+        pressed && styles.pressed,
+      ]}
+    >
+      <SymbolView name={symbol} size={21} weight="medium" tintColor={tintColor} />
+      <Text numberOfLines={1} style={[styles.toolbarButtonLabel, { color: tintColor }]}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -160,7 +221,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  toolbarButton: {
+    flex: 1,
+    minWidth: READER_GLASS_CONTROL_SIZE,
+    minHeight: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    borderRadius: 16,
+  },
+  toolbarButtonLabel: {
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '600',
+  },
   pressed: {
     opacity: 0.45,
+  },
+  disabled: {
+    opacity: 0.38,
   },
 });

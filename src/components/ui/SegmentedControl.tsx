@@ -27,9 +27,11 @@ export function SegmentedControl<T extends string>({
 }: SegmentedControlProps<T>) {
   const theme = useAppTheme();
 
+  // 外层页面已处理安全区，避免分段控件滚出屏幕后被额外的顶部留白挤偏。
   return (
     <Host
       matchContents={{ vertical: true }}
+      ignoreSafeArea="container"
       colorScheme={theme.scheme}
       seedColor={theme.colors.accent}
       style={styles.host}

@@ -29,8 +29,8 @@ import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Screen } from '@/components/ui/Screen';
+import { SearchInput } from '@/components/ui/SearchInput';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
-import { BookstoreSearchField } from '@/features/bookstore/components/BookstoreSearchField';
 import { BookshelfGlass } from '@/features/bookshelf/components/BookshelfGlass';
 import { SourceGlassIconButton } from '@/features/source/components/SourceGlassIconButton';
 import { SourceListItem } from '@/features/source/components/SourceListItem';
@@ -242,7 +242,8 @@ export default function SourceBatchTestScreen() {
         const available = new Set(data.map((source) => source.id));
         setSelectedIds(new Set(presetIds.filter((id) => available.has(id))));
       } else {
-        setSelectedIds(new Set(data.filter((source) => source.enabled).map((source) => source.id)));
+        // 批量测源页面默认不预选书源，用户点击右上角「全选」后再开始批量测试。
+        setSelectedIds(new Set());
       }
     } catch (error) {
       Alert.alert('读取书源失败', getErrorMessage(error));
@@ -626,8 +627,14 @@ export default function SourceBatchTestScreen() {
       <View style={[styles.headerRow, { paddingTop: theme.spacing.md }]}>
         <SourceGlassIconButton symbol="chevron.left" label="返回" onPress={goBack} />
 
-        <BookshelfGlass style={[styles.selectionCapsule, { paddingHorizontal: theme.spacing.lg }]}>
-          <Host matchContents colorScheme={theme.scheme}>
+        <BookshelfGlass style={styles.selectionCapsule}>
+          <Host
+            matchContents={{ horizontal: true }}
+            style={{ height: theme.layout.minTouchTarget }}
+            ignoreSafeArea="container"
+            alignment="center"
+            colorScheme={theme.scheme}
+          >
             <Button
               onPress={toggleSelectAll}
               modifiers={[
@@ -644,6 +651,9 @@ export default function SourceBatchTestScreen() {
                       ? theme.colors.tertiaryLabel
                       : theme.colors.label,
                   ),
+                  padding({ horizontal: theme.spacing.lg }),
+                  frame({ height: theme.layout.minTouchTarget }),
+                  contentShape(shapes.capsule()),
                 ]}
               >
                 {allSelected ? '取消全选' : '全选'}
@@ -667,11 +677,10 @@ export default function SourceBatchTestScreen() {
       </AppText>
 
       <Card style={{ marginTop: theme.spacing.lg, gap: theme.spacing.md }}>
-        <BookstoreSearchField
+        <SearchInput
           value={keyword}
           placeholder="输入用于测试的关键词（可留空）"
           onChangeText={setKeyword}
-          accessibilityLabel="输入用于测试的关键词"
         />
 
         <View style={{ gap: theme.spacing.xs }}>
@@ -887,9 +896,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   selectionCapsule: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    height: 44,
     borderRadius: 22,
   },
   sectionHeader: {

@@ -186,7 +186,11 @@ export function SettingsRow({
 
       {leading}
 
-      <AppText variant="callout" numberOfLines={1} style={[styles.rowLabel, { color: labelColor }]}>
+      <AppText
+        variant="callout"
+        numberOfLines={1}
+        style={[value ? styles.rowLabelWithValue : styles.rowLabel, { color: labelColor }]}
+      >
         {label}
       </AppText>
 
@@ -612,9 +616,12 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     flexShrink: 1,
   },
+  // 长曲目名等取值只占剩余空间，避免在小屏上挤掉设置项名称。
+  rowLabelWithValue: {
+    maxWidth: '50%',
+  },
   rowValue: {
-    flexShrink: 1,
-    maxWidth: '60%',
+    flex: 1,
     textAlign: 'right',
   },
   numericValue: {

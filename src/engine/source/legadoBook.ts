@@ -31,6 +31,7 @@ import {
   scriptValueToText,
   selectItemsAsync,
   tracedEvaluateContent,
+  tracedEvaluateContentResult,
   tracedEvaluateContentValues,
   tracedExtractField,
   tracedExtractFieldValues,
@@ -620,22 +621,25 @@ export async function parseBookDetail(
 ): Promise<SourceBookDetail> {
   const rules = config.ruleBookInfo;
   const initRule = rules.init;
-  let pageContent = content;
+  let initializedItem: RuleItem | undefined;
 
   if (initRule) {
-    const initOutput = await tracedEvaluateContent(content, initRule, 'ruleBookInfo.init', {
+    const init = await tracedEvaluateContentResult(content, initRule, 'ruleBookInfo.init', {
       ...context,
       baseUrl,
     });
 
-    // 整段规则无匹配时 evaluateContentAsync 返回空串；init 语义保留原响应，
-    // 因此仅在输出非空时替换后续字段的解析对象
-    if (initOutput.trim()) {
-      pageContent = initOutput;
+    // init 选出的 JSON 是详情条目。若保留整页 raw，字段脚本收到的 result
+    // 会是字符串，无法通过 result.book_id 等属性生成目录地址。
+    if (init.text.trim()) {
+      const page = createPageItem(init.text);
+      initializedItem =
+        init.isItem && page.kind === 'json' ? { kind: 'json', value: page.value } : page;
     }
   }
 
-  const item = createPageItem(pageContent);
+  // 未配置 init 或未命中时，整页脚本仍可用 JSON.parse(result) 读取原文。
+  const item = initializedItem ?? createPageItem(content);
   const itemContext: RuleEvaluationContext = { ...context, baseUrl };
   const field = (name: string, rule: string, fieldOptions?: RuleFieldOptions) =>
     tracedExtractField(item, rule, `ruleBookInfo.${name}`, itemContext, undefined, fieldOptions);

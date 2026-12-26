@@ -1,23 +1,19 @@
-import { useFocusEffect, useRouter } from 'expo-router';
-import { Bookmark as BookmarkIcon, ChevronLeft, Pencil } from 'lucide-react-native';
-import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { Button, ContentUnavailableView, Host } from '@expo/ui/swift-ui';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { Modal, Platform, StyleSheet, View } from 'react-native';
+import type { SearchBarCommands } from 'react-native-screens';
 
-import { AppText } from '@/components/ui/AppText';
-import { Card } from '@/components/ui/Card';
-import { EmptyState } from '@/components/ui/EmptyState';
-import { IconButton } from '@/components/ui/IconButton';
 import { Screen } from '@/components/ui/Screen';
-import { SearchInput } from '@/components/ui/SearchInput';
+import { Spinner } from '@/components/ui/Spinner';
 import type { Bookmark } from '@/domain';
-import { BookCover } from '@/features/bookshelf/components/BookCover';
-import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { BookmarkEditPanel } from '@/features/bookmarks/BookmarkEditPanel';
-import { getBookmarkStyleColor } from '@/features/bookmarks/bookmarkStyles';
+import { BookmarkList, type BookmarkGroup } from '@/features/bookmarks/BookmarkList';
+import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
+import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { loadAllBookmarks, type BookmarkWithBook } from '@/services/bookmarks';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
-import { formatRelativeTime } from '@/utils/format';
 
 /**
  * 跨书书签列表。
@@ -26,18 +22,10 @@ import { formatRelativeTime } from '@/utils/format';
  * 支持搜索书名 / 作者 / 章节 / 摘录 / 备注，点按跳转到对应章节，
  * 右侧可编辑备注与样式或删除书签。
  */
-
-interface BookmarkGroup {
-  bookId: string;
-  bookTitle: string;
-  bookAuthor: string | null;
-  bookCoverUrl: string | null;
-  items: BookmarkWithBook[];
-}
-
 export default function BookmarksScreen() {
   const theme = useAppTheme();
   const router = useRouter();
+  const searchBar = useRef<SearchBarCommands>(null);
   const [entries, setEntries] = useState<BookmarkWithBook[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
@@ -47,9 +35,11 @@ export default function BookmarksScreen() {
     try {
       const data = await loadAllBookmarks();
       setEntries(data);
+      if (data.length === 0) setKeyword('');
       setError(null);
     } catch (loadError) {
       setEntries([]);
+      setKeyword('');
       setError(getErrorMessage(loadError));
     }
   }, []);
@@ -109,21 +99,21 @@ export default function BookmarksScreen() {
     [groups],
   );
 
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
+  const openBookmark = useCallback(
+    (entry: BookmarkWithBook) => {
+      searchBar.current?.blur();
+      router.push({
+        pathname: '/reader/[id]',
+        params: { id: entry.bookId, chapter: String(entry.chapterIndex) },
+      });
+    },
+    [router],
+  );
 
-    router.replace('/(tabs)/profile');
-  };
-
-  const openBookmark = (entry: BookmarkWithBook) => {
-    router.push({
-      pathname: '/reader/[id]',
-      params: { id: entry.bookId, chapter: String(entry.chapterIndex) },
-    });
-  };
+  const editBookmark = useCallback((entry: BookmarkWithBook) => {
+    searchBar.current?.blur();
+    setEditing(entry);
+  }, []);
 
   const handleSaved = (updated: Bookmark) => {
     setEntries((previous) =>
@@ -135,233 +125,132 @@ export default function BookmarksScreen() {
   };
 
   const handleDeleted = (bookmark: Bookmark) => {
-    setEntries((previous) =>
-      previous ? previous.filter((item) => item.id !== bookmark.id) : previous,
-    );
+    setEntries((previous) => previous?.filter((item) => item.id !== bookmark.id) ?? null);
+    if (totalCount === 1) setKeyword('');
     setEditing(null);
   };
 
+  const summary = keywordText
+    ? `匹配 ${matchedCount} 条 / 共 ${totalCount} 条`
+    : `共 ${totalCount} 条书签 · ${groups.length} 本书`;
+  const emptyTitle = error ? '书签加载失败' : totalCount ? '没有匹配的书签' : '还没有书签';
+  const emptySymbol = error
+    ? 'exclamationmark.triangle'
+    : totalCount
+      ? 'magnifyingglass'
+      : 'bookmark';
+  const emptyDescription =
+    error ??
+    (totalCount
+      ? `${summary}，换个关键词试试`
+      : '阅读时点右上角的书签图标，可在这里查看全部书籍的书签与备注。');
+  const retry = () => {
+    setEntries(null);
+    void loadBookmarks();
+  };
+
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <Screen scroll>
-        <View style={[styles.header, { marginTop: theme.spacing.sm }]}>
-          <IconButton icon={ChevronLeft} label="返回" onPress={goBack} />
+    <>
+      <Stack.Screen
+        options={{
+          headerShown: true,
+          title: '书签',
+          headerBackButtonDisplayMode: 'minimal',
+          headerTintColor: theme.colors.label,
+          headerStyle: { backgroundColor: theme.colors.background },
+          headerShadowVisible: false,
+          headerTransparent: false,
+          headerLeft: router.canGoBack()
+            ? undefined
+            : () => (
+                <SourceNavButton
+                  symbol="chevron.left"
+                  label="返回"
+                  onPress={() => router.replace('/(tabs)/profile')}
+                />
+              ),
+          headerSearchBarOptions:
+            totalCount > 0
+              ? {
+                  ref: searchBar,
+                  placeholder: '搜索书名、作者、章节、摘录或备注',
+                  placement: 'stacked',
+                  autoCapitalize: 'none',
+                  tintColor: theme.colors.accent,
+                  hideWhenScrolling: false,
+                  obscureBackground: false,
+                  onChangeText: (event) => setKeyword(event.nativeEvent.text),
+                  onSearchButtonPress: () => searchBar.current?.blur(),
+                  onCancelButtonPress: () => setKeyword(''),
+                }
+              : undefined,
+        }}
+      />
 
-          <AppText variant="title3" style={{ marginLeft: theme.spacing.xs }}>
-            书签
-          </AppText>
-
-          <View style={styles.headerSpacer} />
-        </View>
-
+      <Screen topInset={false} contentStyle={styles.content}>
         {entries === null ? (
           <View style={styles.centered}>
-            <ActivityIndicator color={theme.colors.secondaryLabel} />
+            <Spinner color={theme.colors.secondaryLabel} />
           </View>
-        ) : totalCount === 0 ? (
-          <EmptyState
-            icon={BookmarkIcon}
-            title="还没有书签"
-            description={error ?? '阅读时点右上角的书签图标，可在这里查看全部书籍的书签与备注。'}
-            actionLabel={error ? '重试' : undefined}
-            onActionPress={error ? () => void loadBookmarks() : undefined}
+        ) : groups.length > 0 ? (
+          <BookmarkList
+            groups={groups}
+            summary={summary}
+            onOpen={openBookmark}
+            onEdit={editBookmark}
           />
+        ) : Platform.OS === 'ios' && Number.parseInt(Platform.Version, 10) >= 17 ? (
+          <Host style={styles.host} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+            <ContentUnavailableView
+              systemImage={emptySymbol}
+              title={emptyTitle}
+              description={emptyDescription}
+              actions={error ? <Button label="重试" onPress={retry} /> : undefined}
+            />
+          </Host>
         ) : (
-          <>
-            <View style={{ marginTop: theme.spacing.md }}>
-              <SearchInput
-                value={keyword}
-                placeholder="搜索书名、章节、摘录或备注"
-                onChangeText={setKeyword}
-              />
-            </View>
-
-            <AppText
-              variant="footnote"
-              color="secondaryLabel"
-              style={{ marginTop: theme.spacing.md, marginLeft: theme.spacing.xs }}
-            >
-              {keywordText
-                ? `匹配 ${matchedCount} 条 / 共 ${totalCount} 条`
-                : `共 ${totalCount} 条书签 · ${groups.length} 本书`}
-            </AppText>
-
-            {groups.length === 0 ? (
-              <EmptyState icon={BookmarkIcon} title="没有匹配的书签" description="换个关键词试试" />
-            ) : (
-              groups.map((group) => (
-                <Card key={group.bookId} padded={false} style={{ marginTop: theme.spacing.md }}>
-                  <View
-                    style={[
-                      styles.groupHeader,
-                      {
-                        paddingHorizontal: 14,
-                        borderBottomColor: theme.colors.separator,
-                      },
-                    ]}
-                  >
-                    <BookCover
-                      title={group.bookTitle}
-                      author={group.bookAuthor ?? undefined}
-                      coverUrl={group.bookCoverUrl}
-                      toneIndex={coverToneIndex(group.bookId, theme.coverTones.length)}
-                      width={32}
-                      height={44}
-                      borderRadius={theme.radius.sm}
-                    />
-
-                    <View style={styles.groupInfo}>
-                      <AppText variant="subheadline" numberOfLines={1}>
-                        {group.bookTitle}
-                      </AppText>
-                      <AppText variant="caption1" color="tertiaryLabel" numberOfLines={1}>
-                        {group.bookAuthor ?? '未知作者'}
-                      </AppText>
-                    </View>
-
-                    <AppText variant="caption1" color="tertiaryLabel">
-                      {`${group.items.length} 条`}
-                    </AppText>
-                  </View>
-
-                  {group.items.map((entry, index) => {
-                    const chapterTitle = entry.chapterTitle ?? `第 ${entry.chapterIndex + 1} 章`;
-                    const last = index === group.items.length - 1;
-
-                    return (
-                      <Pressable
-                        key={entry.id}
-                        onPress={() => openBookmark(entry)}
-                        accessibilityRole="button"
-                        accessibilityLabel={`阅读 ${entry.bookTitle} ${chapterTitle}`}
-                        style={({ pressed }) => [
-                          styles.bookmarkRow,
-                          {
-                            backgroundColor: pressed ? theme.colors.fill : 'transparent',
-                            borderBottomColor: theme.colors.separator,
-                            borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth,
-                            paddingHorizontal: 14,
-                          },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.styleBar,
-                            { backgroundColor: getBookmarkStyleColor(entry.style) },
-                          ]}
-                        />
-
-                        <View style={styles.bookmarkInfo}>
-                          <AppText variant="subheadline" numberOfLines={1}>
-                            {chapterTitle}
-                          </AppText>
-
-                          {entry.excerpt ? (
-                            <AppText
-                              variant="caption1"
-                              color="secondaryLabel"
-                              numberOfLines={2}
-                              style={{ marginTop: 2 }}
-                            >
-                              {entry.excerpt}
-                            </AppText>
-                          ) : null}
-
-                          {entry.note ? (
-                            <AppText
-                              variant="caption1"
-                              color="label"
-                              numberOfLines={2}
-                              style={{ marginTop: 2 }}
-                            >
-                              备注：{entry.note}
-                            </AppText>
-                          ) : null}
-
-                          <AppText
-                            variant="caption2"
-                            color="tertiaryLabel"
-                            style={{ marginTop: 2 }}
-                          >
-                            {formatRelativeTime(entry.createdAt)}
-                          </AppText>
-                        </View>
-
-                        <Pressable
-                          onPress={() => setEditing(entry)}
-                          hitSlop={10}
-                          accessibilityRole="button"
-                          accessibilityLabel={`编辑 ${chapterTitle} 的书签`}
-                        >
-                          <Pencil size={17} color={theme.colors.tertiaryLabel} strokeWidth={1.8} />
-                        </Pressable>
-                      </Pressable>
-                    );
-                  })}
-                </Card>
-              ))
-            )}
-
-            <AppText
-              variant="caption1"
-              color="tertiaryLabel"
-              style={{ marginTop: theme.spacing.sm, marginHorizontal: theme.spacing.xs }}
-            >
-              点按书签跳转到对应章节；书签在阅读器目录的「书签」页添加。
-            </AppText>
-          </>
+          <SourceEmptyState
+            symbol={emptySymbol}
+            title={emptyTitle}
+            description={emptyDescription}
+            actionLabel={error ? '重试' : undefined}
+            onAction={error ? retry : undefined}
+          />
         )}
       </Screen>
 
+      {/* 从列表编辑时盖住系统导航栏，阅读器仍在目录内直接复用面板。 */}
       {editing ? (
-        <BookmarkEditPanel
-          key={editing.id}
-          bookmark={editing}
-          chapterTitle={editing.chapterTitle ?? `第 ${editing.chapterIndex + 1} 章`}
-          onClose={() => setEditing(null)}
-          onSaved={handleSaved}
-          onDeleted={handleDeleted}
-        />
+        <Modal
+          animationType="slide"
+          presentationStyle="fullScreen"
+          onRequestClose={() => setEditing(null)}
+        >
+          <BookmarkEditPanel
+            key={editing.id}
+            bookmark={editing}
+            chapterTitle={editing.chapterTitle ?? `第 ${editing.chapterIndex + 1} 章`}
+            onClose={() => setEditing(null)}
+            onSaved={handleSaved}
+            onDeleted={handleDeleted}
+          />
+        </Modal>
       ) : null}
-    </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  content: {
+    // insetGrouped 列表自带左右边距。
+    paddingHorizontal: 0,
   },
-  headerSpacer: {
+  host: {
     flex: 1,
   },
   centered: {
-    paddingVertical: 48,
-    alignItems: 'center',
-  },
-  groupHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  groupInfo: {
     flex: 1,
-    gap: 2,
-  },
-  bookmarkRow: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingVertical: 10,
-  },
-  styleBar: {
-    width: 3,
-    alignSelf: 'stretch',
-    borderRadius: 2,
-  },
-  bookmarkInfo: {
-    flex: 1,
+    justifyContent: 'center',
   },
 });

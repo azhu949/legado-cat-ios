@@ -49,7 +49,13 @@ export function SourceGlassIconButton({
 
   return (
     <BookshelfGlass style={styles.circle}>
-      <Host matchContents colorScheme={theme.scheme}>
+      {/* 页面已处理安全区，避免按钮滚出屏幕后图标被额外的顶部留白挤出。 */}
+      <Host
+        style={styles.host}
+        ignoreSafeArea="container"
+        alignment="center"
+        colorScheme={theme.scheme}
+      >
         <Button
           onPress={onPress}
           modifiers={[buttonStyle('plain'), disabled(inactive), accessibilityLabel(label)]}
@@ -83,5 +89,9 @@ export function SourceGlassIconButton({
 const styles = StyleSheet.create({
   circle: {
     borderRadius: CONTROL_SIZE / 2,
+  },
+  host: {
+    width: CONTROL_SIZE,
+    height: CONTROL_SIZE,
   },
 });

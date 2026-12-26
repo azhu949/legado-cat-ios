@@ -15,11 +15,13 @@ import type { ComponentProps } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
+import { TextButton } from '@/components/ui/TextButton';
 import { BookshelfGlass } from '@/features/bookshelf/components/BookshelfGlass';
 import { useAppTheme } from '@/theme';
 
-/** 工具栏高度：图标与文字两行，再留出上下边距 */
-export const SOURCE_SELECTION_TOOLBAR_HEIGHT = 58;
+/** 上排调整选区，下排执行批量操作。列表底部按同一高度留白。 */
+const SELECTION_ROW_HEIGHT = 44;
+export const SOURCE_SELECTION_TOOLBAR_HEIGHT = SELECTION_ROW_HEIGHT + 58;
 /** 让五个按钮平分整行宽度，上限取一个远大于屏宽的值即可 */
 const ITEM_MAX_WIDTH = 10000;
 const ICON_POINT_SIZE = 19;
@@ -38,6 +40,11 @@ interface SourcesSelectionToolbarProps {
   /** 自定义分组，「分组」菜单里排在「未分组」之后 */
   groups: readonly SourceGroupOption[];
   selectedCount: number;
+  canSelect: boolean;
+  allSelected: boolean;
+  onToggleAll: () => void;
+  onInvert: () => void;
+  onDone: () => void;
   /** 批量操作进行中的提示文字；不为空时用加载提示代替按钮 */
   busyLabel: string | null;
   onEnable: () => void;
@@ -49,12 +56,17 @@ interface SourcesSelectionToolbarProps {
 }
 
 /**
- * 批量选择书源时悬浮在底部的玻璃工具栏：启用、停用、测源、分组、删除五个图标按钮。
+ * 将选中数、全选与反选固定在批量操作上方，滚动长列表时也能调整选区。
  * 「分组」用 SwiftUI Menu 弹出分组列表；五个按钮放在同一个宿主视图里，图标与文字的排版一致。
  */
 export function SourcesSelectionToolbar({
   groups,
   selectedCount,
+  canSelect,
+  allSelected,
+  onToggleAll,
+  onInvert,
+  onDone,
   busyLabel,
   onEnable,
   onDisable,
@@ -63,7 +75,7 @@ export function SourcesSelectionToolbar({
   onDelete,
 }: SourcesSelectionToolbarProps) {
   const theme = useAppTheme();
-  const inactive = selectedCount === 0 || busyLabel !== null;
+  const inactive = !canSelect || selectedCount === 0 || busyLabel !== null;
   const tint = inactive ? theme.colors.tertiaryLabel : theme.colors.label;
   const dangerTint = inactive ? theme.colors.tertiaryLabel : theme.colors.danger;
 
@@ -94,6 +106,35 @@ export function SourcesSelectionToolbar({
 
   return (
     <BookshelfGlass style={styles.toolbar}>
+      <View
+        style={[
+          styles.selectionRow,
+          {
+            marginHorizontal: theme.spacing.md,
+            gap: theme.spacing.sm,
+            borderBottomColor: theme.colors.separator,
+            borderBottomWidth: theme.layout.hairline,
+          },
+        ]}
+      >
+        <AppText variant="subheadline" numberOfLines={1} style={styles.count}>
+          已选 {selectedCount}
+        </AppText>
+        <TextButton
+          label={allSelected ? '取消全选' : '全选'}
+          onPress={onToggleAll}
+          disabled={!canSelect}
+          color="label"
+        />
+        <TextButton label="反选" onPress={onInvert} disabled={!canSelect} color="label" />
+        <TextButton
+          label="完成"
+          accessibilityLabel="完成，退出批量管理"
+          onPress={onDone}
+          disabled={busyLabel !== null}
+          weight="semibold"
+        />
+      </View>
       {busyLabel ? (
         <View style={[styles.busy, { gap: theme.spacing.sm }]}>
           <ActivityIndicator size="small" color={theme.colors.secondaryLabel} />
@@ -168,8 +209,17 @@ export function SourcesSelectionToolbar({
 const styles = StyleSheet.create({
   toolbar: {
     height: SOURCE_SELECTION_TOOLBAR_HEIGHT,
-    borderRadius: SOURCE_SELECTION_TOOLBAR_HEIGHT / 2,
-    justifyContent: 'center',
+    borderRadius: 24,
+    justifyContent: 'space-evenly',
+  },
+  selectionRow: {
+    height: SELECTION_ROW_HEIGHT,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  count: {
+    flex: 1,
+    marginLeft: 4,
   },
   busy: {
     flexDirection: 'row',

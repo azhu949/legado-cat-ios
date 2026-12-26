@@ -8,6 +8,17 @@ export function isLegadoBookSourceLink(raw: string): boolean {
   return /^legado:\/\/import\/bookSource(?:[/?#]|$)/i.test(raw);
 }
 
+/** 是否为 Legado 在线 HTTP TTS 导入深链。 */
+export function isLegadoHttpTtsLink(raw: string): boolean {
+  return /^legado:\/\/import\/httpTTS(?:[/?#]|$)/i.test(raw);
+}
+
+/** 从 legado:// 链接读取 import 路径，大小写不敏感。 */
+export function readLegadoImportPath(raw: string): string | null {
+  const match = /^legado:\/\/import\/([^/?#]+)/i.exec(raw.trim());
+  return match?.[1] ? match[1].toLowerCase() : null;
+}
+
 /** 从 legado:// 分享链接里取出 src 参数 */
 export function readLegadoDeepLinkSource(raw: string): string | null {
   const queryIndex = raw.indexOf('?');

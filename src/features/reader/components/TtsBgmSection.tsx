@@ -6,10 +6,16 @@
  */
 
 import { useState } from 'react';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
 
-import { AppText } from '@/components/ui/AppText';
-import { RateSlider } from '@/features/reader/components/RateSlider';
+import {
+  PanelIconButton,
+  SettingsGroup,
+  SettingsRow,
+  SettingsSliderRow,
+  SettingsSwitchRow,
+  type ReaderPanelColors,
+} from '@/features/reader/components/ReaderSettingsControls';
 import { deleteReaderBgmTrackFile, pickReaderBgmTrackFile } from '@/services/readerBgm';
 import {
   READER_BGM_TRACK_LIMIT,
@@ -17,52 +23,35 @@ import {
   type ReaderBgmTrack,
 } from '@/theme/readerBgm';
 import { useReaderSettingsStore } from '@/stores/readerSettingsStore';
-import type { ReaderPalette } from '@/theme/readerTheme';
 
-interface TtsBgmSectionProps {
-  palette: ReaderPalette;
-  accent: string;
-}
-
-interface ChipProps {
-  label: string;
-  selected: boolean;
-  palette: ReaderPalette;
-  onPress: () => void;
-}
-
-function Chip({ label, selected, palette, onPress }: ChipProps) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      style={[
-        styles.chip,
-        {
-          borderColor: selected ? palette.text : palette.separator,
-          backgroundColor: selected ? palette.separator : 'transparent',
-        },
-      ]}
-    >
-      <AppText
-        style={{
-          color: selected ? palette.text : palette.mutedText,
-          fontSize: 13,
-          fontWeight: selected ? '600' : '400',
-        }}
-      >
-        {label}
-      </AppText>
-    </Pressable>
+function useSelectedTrack() {
+  return useReaderSettingsStore(
+    ({ bgmTracks, bgmTrackId }) =>
+      bgmTracks.find((track) => track.id === bgmTrackId) ?? bgmTracks[0],
   );
 }
 
-export function TtsBgmSection({ palette, accent }: TtsBgmSectionProps) {
+/** 首页只展示播放状态和当前曲目，导入与音量调节放在子页。 */
+export function TtsBgmRow({ colors, onPress }: { colors: ReaderPanelColors; onPress: () => void }) {
+  const enabled = useReaderSettingsStore((state) => state.bgmEnabled);
+  const track = useSelectedTrack();
+
+  return (
+    <SettingsRow
+      colors={colors}
+      label="背景音乐"
+      value={enabled ? (track?.name ?? '未导入') : '关闭'}
+      chevron
+      onPress={onPress}
+    />
+  );
+}
+
+export function TtsBgmSection({ colors }: { colors: ReaderPanelColors }) {
   const bgmEnabled = useReaderSettingsStore((state) => state.bgmEnabled);
   const bgmVolume = useReaderSettingsStore((state) => state.bgmVolume);
   const bgmTracks = useReaderSettingsStore((state) => state.bgmTracks);
-  const bgmTrackId = useReaderSettingsStore((state) => state.bgmTrackId);
+  const activeTrack = useSelectedTrack();
   const setBgmEnabled = useReaderSettingsStore((state) => state.setBgmEnabled);
   const setBgmVolume = useReaderSettingsStore((state) => state.setBgmVolume);
   const setBgmTrackId = useReaderSettingsStore((state) => state.setBgmTrackId);
@@ -72,10 +61,6 @@ export function TtsBgmSection({ palette, accent }: TtsBgmSectionProps) {
   /** 拖动音量滑块时的预览值；松手后清空，回到 store 里的音量 */
   const [previewVolume, setPreviewVolume] = useState<number | null>(null);
 
-  const labelStyle = { color: palette.mutedText, fontSize: 13 };
-  const activeTrackId = bgmTracks.some((track) => track.id === bgmTrackId)
-    ? bgmTrackId
-    : (bgmTracks[0]?.id ?? '');
   const displayVolume = previewVolume ?? bgmVolume;
   const limitReached = bgmTracks.length >= READER_BGM_TRACK_LIMIT;
 
@@ -120,172 +105,86 @@ export function TtsBgmSection({ palette, accent }: TtsBgmSectionProps) {
 
   return (
     <>
-      <AppText style={[styles.sectionLabel, labelStyle]}>背景音乐</AppText>
-
-      <View style={styles.chipRow}>
-        <Chip
-          label="关闭"
-          selected={!bgmEnabled}
-          palette={palette}
-          onPress={() => setBgmEnabled(false)}
-        />
-        <Chip
-          label="开启"
-          selected={bgmEnabled}
-          palette={palette}
-          onPress={() => setBgmEnabled(true)}
-        />
-      </View>
-
-      {bgmTracks.length === 0 ? (
-        <AppText style={[styles.hint, labelStyle]}>
-          还没有导入背景音乐。从本机导入 mp3 / m4a / aac / wav / flac
-          音频后，朗读时会循环播放所选曲目。
-        </AppText>
-      ) : (
-        <View style={styles.trackList}>
-          {bgmTracks.map((track) => {
-            const active = track.id === activeTrackId;
-
-            return (
-              <View key={track.id} style={[styles.trackRow, { borderColor: palette.separator }]}>
-                <Pressable
-                  onPress={() => setBgmTrackId(track.id)}
-                  style={styles.trackSelect}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  accessibilityLabel={`选择背景音乐 ${track.name}`}
-                >
-                  <AppText
-                    numberOfLines={1}
-                    style={{
-                      color: active ? palette.text : palette.mutedText,
-                      fontSize: 13,
-                      fontWeight: active ? '600' : '400',
-                      flex: 1,
-                    }}
-                  >
-                    {track.name}
-                  </AppText>
-
-                  {active ? (
-                    <AppText style={{ color: palette.mutedText, fontSize: 11 }}>当前</AppText>
-                  ) : null}
-                </Pressable>
-
-                <Pressable
-                  onPress={() => handleRemove(track)}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={`删除背景音乐 ${track.name}`}
-                >
-                  <AppText style={{ color: palette.mutedText, fontSize: 12 }}>删除</AppText>
-                </Pressable>
-              </View>
-            );
-          })}
-        </View>
-      )}
-
-      <Pressable
-        onPress={() => {
-          void handleImport();
-        }}
-        disabled={importing || limitReached}
-        accessibilityRole="button"
-        accessibilityLabel="导入背景音乐"
-        style={[
-          styles.manageButton,
-          { borderColor: palette.separator, opacity: importing || limitReached ? 0.5 : 1 },
-        ]}
+      <SettingsGroup
+        colors={colors}
+        footer="所选曲目会随朗读循环播放、暂停或停止。调节背景音乐音量不会影响人声。"
       >
-        <AppText style={{ color: palette.text, fontSize: 13 }}>
-          {importing
-            ? '导入中'
-            : limitReached
-              ? `最多 ${READER_BGM_TRACK_LIMIT} 首`
-              : '导入背景音乐'}
-        </AppText>
-      </Pressable>
-
-      <View style={styles.sliderRow}>
-        <RateSlider
+        <SettingsSwitchRow
+          colors={colors}
+          label="播放背景音乐"
+          value={bgmEnabled}
+          onValueChange={setBgmEnabled}
+        />
+        <SettingsSliderRow
+          colors={colors}
+          label="背景音乐音量"
           value={displayVolume}
-          min={READER_BGM_VOLUME_RANGE.min}
-          max={READER_BGM_VOLUME_RANGE.max}
-          step={READER_BGM_VOLUME_RANGE.step}
-          accent={accent}
-          trackColor={palette.separator}
-          accessibilityLabel="背景音乐音量"
+          valueText={`${Math.round(displayVolume * 100)}%`}
+          {...READER_BGM_VOLUME_RANGE}
           onPreview={setPreviewVolume}
           onCommit={(next) => {
             setPreviewVolume(null);
             setBgmVolume(next);
           }}
         />
-        <AppText style={{ color: palette.text, fontSize: 13, minWidth: 44, textAlign: 'right' }}>
-          {Math.round(displayVolume * 100)}%
-        </AppText>
-      </View>
+      </SettingsGroup>
 
-      <AppText style={[styles.hint, labelStyle]}>
-        朗读时循环播放所选配乐，随朗读暂停与停止；音量只调节背景音乐，不影响人声。
-      </AppText>
+      <SettingsGroup
+        colors={colors}
+        header="曲目"
+        footer={
+          bgmTracks.length === 0
+            ? '从本机导入音频后即可播放，支持 mp3、m4a、aac、wav 和 flac 格式。'
+            : `已导入 ${bgmTracks.length}/${READER_BGM_TRACK_LIMIT} 首`
+        }
+      >
+        {bgmTracks.map((track) => (
+          <View key={track.id} style={styles.trackRow}>
+            <View style={styles.trackChoice}>
+              <SettingsRow
+                colors={colors}
+                label={track.name}
+                checked={track.id === activeTrack?.id}
+                accessibilityLabel={`选择背景音乐 ${track.name}`}
+                onPress={() => setBgmTrackId(track.id)}
+              />
+            </View>
+            <PanelIconButton
+              symbol="trash"
+              color={colors.secondary}
+              label={`删除背景音乐 ${track.name}`}
+              onPress={() => handleRemove(track)}
+            />
+          </View>
+        ))}
+        <SettingsRow
+          colors={colors}
+          label={
+            importing
+              ? '正在导入'
+              : limitReached
+                ? `最多 ${READER_BGM_TRACK_LIMIT} 首`
+                : '导入背景音乐'
+          }
+          tone="accent"
+          disabled={importing || limitReached}
+          accessory={importing ? <ActivityIndicator size="small" color={colors.secondary} /> : null}
+          onPress={() => {
+            void handleImport();
+          }}
+        />
+      </SettingsGroup>
     </>
   );
 }
 
 const styles = StyleSheet.create({
-  sectionLabel: {
-    marginTop: 16,
-    marginBottom: 8,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  trackList: {
-    marginTop: 10,
-    gap: 6,
-  },
   trackRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
+    paddingRight: 12,
   },
-  trackSelect: {
+  trackChoice: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  manageButton: {
-    marginTop: 10,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  sliderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 10,
-  },
-  hint: {
-    marginTop: 10,
-    lineHeight: 18,
   },
 });

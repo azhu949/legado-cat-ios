@@ -12,7 +12,7 @@ import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { confirmInsecureSourceUrl } from '@/features/source/insecureUrlConfirm';
 import {
   PRESERVE_LOCAL_SOURCE_STATE,
-  SOURCE_FILE_MAX_BYTES,
+  SOURCE_TEXT_INPUT_MAX_BYTES,
   importLegadoSources,
   importLegadoSourcesFromUrl,
   isSourceTextTooLarge,
@@ -33,13 +33,13 @@ function readClipboardSourceUrl(value: string): string | null {
   return target && /^https?:\/\//i.test(target) ? target : null;
 }
 
-const SOURCE_FILE_MAX_MB = SOURCE_FILE_MAX_BYTES / 1024 / 1024;
+const SOURCE_TEXT_INPUT_MAX_MB = SOURCE_TEXT_INPUT_MAX_BYTES / 1024 / 1024;
 
-/** 粘贴链路与下载链路共用同一体积上限，超出时引导改用地址导入 */
+/** 粘贴链路单独限制输入框体积，超出时引导改用文件或地址导入。 */
 function alertSourceTextTooLarge(): void {
   Alert.alert(
     '书源文本过大',
-    `内容超过 ${SOURCE_FILE_MAX_MB}MB，请改用「从地址导入」，避免输入框卡死。`,
+    `内容超过 ${SOURCE_TEXT_INPUT_MAX_MB}MB，请改用「从文件导入」或「从地址导入」，避免输入框卡死。`,
   );
 }
 
@@ -111,7 +111,7 @@ export default function SourceImportScreen() {
         return;
       }
 
-      if (isSourceTextTooLarge(trimmed)) {
+      if (isSourceTextTooLarge(trimmed, SOURCE_TEXT_INPUT_MAX_BYTES)) {
         alertSourceTextTooLarge();
         return;
       }
@@ -147,7 +147,7 @@ export default function SourceImportScreen() {
 
   /** 受控 multiline 输入框吞下几 MB 文本会卡住主线程，超限直接拒绝 */
   const handleChangeText = (value: string) => {
-    if (isSourceTextTooLarge(value)) {
+    if (isSourceTextTooLarge(value, SOURCE_TEXT_INPUT_MAX_BYTES)) {
       alertSourceTextTooLarge();
       return;
     }
@@ -165,7 +165,7 @@ export default function SourceImportScreen() {
       return;
     }
 
-    if (isSourceTextTooLarge(text)) {
+    if (isSourceTextTooLarge(text, SOURCE_TEXT_INPUT_MAX_BYTES)) {
       alertSourceTextTooLarge();
       return;
     }
@@ -276,7 +276,7 @@ export default function SourceImportScreen() {
           value={text}
           onChangeText={handleChangeText}
           placeholder='例如：[{"bookSourceName":"示例","bookSourceUrl":"https://example.com"}]'
-          hint={`单个文本上限 ${SOURCE_FILE_MAX_MB}MB，更大的合集请改用「从地址导入」。`}
+          hint={`粘贴文本上限 ${SOURCE_TEXT_INPUT_MAX_MB}MB，更大的合集请改用「从文件导入」或「从地址导入」。`}
           multiline
           autoCapitalize="none"
         />

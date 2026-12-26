@@ -16,6 +16,12 @@ export const BOOKMARK_STYLE_OPTIONS: readonly BookmarkStyleOption[] = [
   { value: 'pink', label: '粉色', color: '#EC4899' },
 ];
 
+export function getBookmarkStyle(style: BookmarkStyle): BookmarkStyleOption {
+  return (
+    BOOKMARK_STYLE_OPTIONS.find((option) => option.value === style) ?? BOOKMARK_STYLE_OPTIONS[0]
+  );
+}
+
 export function getBookmarkStyleColor(style: BookmarkStyle): string {
-  return BOOKMARK_STYLE_OPTIONS.find((option) => option.value === style)?.color ?? '#F2B01E';
+  return getBookmarkStyle(style).color;
 }

@@ -46,8 +46,10 @@ export function SourceEntryRow({
 
   return (
     <View>
+      {/* 安全区由外层滚动容器处理，避免入口滚出屏幕后内容偏移。 */}
       <Host
         matchContents={{ vertical: true }}
+        ignoreSafeArea="container"
         colorScheme={theme.scheme}
         seedColor={theme.colors.accent}
         style={styles.host}

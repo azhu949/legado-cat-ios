@@ -1,4 +1,3 @@
-import { useFocusEffect, useRouter } from 'expo-router';
 import {
   BookOpen,
   ChevronDown,
@@ -10,7 +9,7 @@ import {
   Trash,
   X,
 } from 'lucide-react-native';
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -30,18 +29,14 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { FormField } from '@/components/ui/FormField';
 import { IconButton } from '@/components/ui/IconButton';
 import { Screen } from '@/components/ui/Screen';
+import { useDictRulesScreen } from '@/features/dictRules/useDictRulesScreen';
 import {
   DICT_RULE_LIMIT,
-  fetchDictRulesFromUrl,
   isValidDictUrlRule,
-  parseImportedDictRules,
   type DictRule,
   type DictRuleDraft,
 } from '@/services/dictRules';
-import { exportDictRules } from '@/services/ruleExport';
-import { useDictRulesStore } from '@/stores/dictRulesStore';
 import { useAppTheme } from '@/theme';
-import { getErrorMessage } from '@/utils/errors';
 
 const EMPTY_DRAFT: DictRuleDraft = {
   name: '',
@@ -56,183 +51,46 @@ function compact(value: string, limit = 60): string {
 
 export default function DictRulesScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
-
-  const rules = useDictRulesStore((state) => state.rules);
-  const load = useDictRulesStore((state) => state.load);
-  const addRule = useDictRulesStore((state) => state.addRule);
-  const updateRule = useDictRulesStore((state) => state.updateRule);
-  const removeRule = useDictRulesStore((state) => state.removeRule);
-  const setRuleEnabled = useDictRulesStore((state) => state.setRuleEnabled);
-  const moveRule = useDictRulesStore((state) => state.moveRule);
-  const importRules = useDictRulesStore((state) => state.importRules);
-
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
+  const {
+    rules,
+    enabledCount,
+    goBack,
+    setRuleEnabled,
+    moveRule,
+    editorOpen,
+    editingRule,
+    openEditor: showEditor,
+    closeEditor,
+    handleSave,
+    handleDelete,
+    importBusy,
+    handleImport,
+    handleExport,
+  } = useDictRulesScreen();
   const [draft, setDraft] = useState<DictRuleDraft>(EMPTY_DRAFT);
 
   const [importOpen, setImportOpen] = useState(false);
   const [importInput, setImportInput] = useState('');
-  const [importBusy, setImportBusy] = useState(false);
-  const [exportBusy, setExportBusy] = useState(false);
-
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
-
-  const enabledCount = rules.filter((rule) => rule.enabled).length;
   const urlValue = draft.urlRule.trim();
   const urlUsable = urlValue.length > 0 && isValidDictUrlRule(urlValue);
 
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/(tabs)/profile');
-  };
-
   const openCreate = () => {
-    if (rules.length >= DICT_RULE_LIMIT) {
-      Alert.alert('规则已达上限', `最多支持 ${DICT_RULE_LIMIT} 个词典，请先删除不用的词典。`);
-      return;
-    }
-
-    setEditingId(null);
     setDraft(EMPTY_DRAFT);
-    setEditorOpen(true);
+    showEditor(null);
   };
 
   const openEditor = (rule: DictRule) => {
-    setEditingId(rule.id);
     setDraft({ name: rule.name, urlRule: rule.urlRule });
-    setEditorOpen(true);
+    showEditor(rule);
   };
 
-  const closeEditor = () => {
-    setEditorOpen(false);
-    setEditingId(null);
-  };
-
-  const handleSave = () => {
-    const name = draft.name.trim();
-    const urlRule = draft.urlRule.trim();
-
-    if (name.length === 0) {
-      Alert.alert('无法保存', '请填写词典名称，例如：百科。');
-      return;
-    }
-
-    if (!urlValue) {
-      Alert.alert('无法保存', '请填写查询地址，并用 %s 表示关键词位置。');
-      return;
-    }
-
-    if (!urlUsable) {
-      Alert.alert('地址写法有误', '查询地址必须以 http(s):// 开头，并包含 %s 占位符。');
-      return;
-    }
-
-    const payload: DictRuleDraft = { name, urlRule };
-
-    if (editingId) {
-      updateRule(editingId, payload);
-    } else if (addRule(payload) === null) {
-      Alert.alert('规则已达上限', `最多支持 ${DICT_RULE_LIMIT} 个词典，请先删除不用的词典。`);
-      return;
-    }
-
-    closeEditor();
-  };
-
-  const handleDelete = () => {
-    if (!editingId) {
-      return;
-    }
-
-    const target = rules.find((rule) => rule.id === editingId);
-
-    Alert.alert('删除词典', `确定删除「${target?.name || '这个词典'}」？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '删除',
-        style: 'destructive',
-        onPress: () => {
-          removeRule(editingId);
-          closeEditor();
-        },
-      },
-    ]);
-  };
-
-  const handleImport = async () => {
-    if (importBusy) {
-      return;
-    }
-
-    const raw = importInput.trim();
-
-    if (raw.length === 0) {
-      Alert.alert('无法导入', '请填写规则地址或粘贴规则 JSON。');
-      return;
-    }
-
-    setImportBusy(true);
-
-    try {
-      const { rules: imported } = /^https?:\/\//i.test(raw)
-        ? await fetchDictRulesFromUrl(raw)
-        : parseImportedDictRules(raw);
-      const added = importRules(imported);
-
+  const submitImport = async () => {
+    const notice = await handleImport(importInput);
+    if (notice) {
       setImportOpen(false);
       setImportInput('');
-
-      if (added > 0) {
-        const skipped = imported.length - added;
-
-        Alert.alert(
-          '导入完成',
-          skipped > 0
-            ? `新增 ${added} 个，跳过 ${skipped} 个（重复或超出上限）。`
-            : `新增 ${added} 个词典。`,
-        );
-      } else {
-        Alert.alert('没有新增词典', '这批规则都已存在，或词典总数已达上限。');
-      }
-    } catch (error) {
-      Alert.alert('导入失败', getErrorMessage(error));
-    } finally {
-      setImportBusy(false);
-    }
-  };
-
-  const handleExport = async () => {
-    if (exportBusy) {
-      return;
-    }
-
-    if (rules.length === 0) {
-      Alert.alert('没有可导出的规则');
-      return;
-    }
-
-    setExportBusy(true);
-
-    try {
-      const result = await exportDictRules(rules);
-
-      if (result === 'unavailable') {
-        Alert.alert('无法导出', '当前设备不支持系统分享');
-      }
-    } catch (error) {
-      Alert.alert('导出失败', getErrorMessage(error));
-    } finally {
-      setExportBusy(false);
+      Alert.alert(notice.title, notice.message);
     }
   };
 
@@ -377,7 +235,7 @@ export default function DictRulesScreen() {
             ]}
           >
             <View style={[styles.sheetHeader, { borderBottomColor: theme.colors.separator }]}>
-              <AppText variant="headline">{editingId ? '编辑词典' : '新建词典'}</AppText>
+              <AppText variant="headline">{editingRule ? '编辑词典' : '新建词典'}</AppText>
 
               <Pressable onPress={closeEditor} hitSlop={10} accessibilityLabel="关闭">
                 <X size={20} color={theme.colors.label} strokeWidth={2} />
@@ -411,12 +269,12 @@ export default function DictRulesScreen() {
               />
 
               <AppButton
-                label={editingId ? '保存修改' : '添加词典'}
-                onPress={handleSave}
+                label={editingRule ? '保存修改' : '添加词典'}
+                onPress={() => handleSave(draft)}
                 fullWidth
               />
 
-              {editingId ? (
+              {editingRule ? (
                 <AppButton
                   label="删除词典"
                   icon={Trash}
@@ -482,7 +340,7 @@ export default function DictRulesScreen() {
               <AppButton
                 label={importBusy ? '正在导入' : '开始导入'}
                 onPress={() => {
-                  void handleImport();
+                  void submitImport();
                 }}
                 disabled={importBusy}
                 fullWidth

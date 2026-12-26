@@ -128,6 +128,8 @@ interface SourceSection {
   kind: 'source';
   key: string;
   group: SourceSearchGroup;
+  /** 是否收起该书源的整个结果卡片。 */
+  collapsed: boolean;
   /** 已按展开状态截取后的可见条目 */
   visible: RankedSearchBook[];
   hiddenCount: number;
@@ -169,6 +171,8 @@ export default function BookstoreScreen() {
   const [searchedKeyword, setSearchedKeyword] = useState('');
   /** 已展开全部结果的书源 id。 */
   const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
+  /** 已收起整个结果卡片的书源 id。 */
+  const [collapsedSources, setCollapsedSources] = useState<Record<string, boolean>>({});
   /** 正在选择书源的合并书籍；null 表示未打开选择面板 */
   const [sourcePicker, setSourcePicker] = useState<BestMatch | null>(null);
   /** 结果筛选：书名关键词、作者关键词与选中的书源 id，空表示不限制 */
@@ -217,6 +221,7 @@ export default function BookstoreScreen() {
       setQuery(keyword);
       setSearchedKeyword(keyword);
       setExpandedSources({});
+      setCollapsedSources({});
       setSourcePicker(null);
       setFilterOpen(false);
       setTitleFilter('');
@@ -348,6 +353,7 @@ export default function BookstoreScreen() {
     setResultFromCache(false);
     setError(null);
     setExpandedSources({});
+    setCollapsedSources({});
     setSourcePicker(null);
     setFilterOpen(false);
     setTitleFilter('');
@@ -534,6 +540,7 @@ export default function BookstoreScreen() {
         kind: 'source',
         key: `group-${group.sourceId}`,
         group,
+        collapsed: collapsedSources[group.sourceId] === true,
         visible,
         hiddenCount: ranked.length > BOOKS_PER_SOURCE ? ranked.length - BOOKS_PER_SOURCE : 0,
         expanded,
@@ -548,6 +555,7 @@ export default function BookstoreScreen() {
     return list;
   }, [
     analysis,
+    collapsedSources,
     endedSources,
     expandedSources,
     filteredGroups,
@@ -703,6 +711,20 @@ export default function BookstoreScreen() {
   const toggleExpanded = (sourceId: string) => {
     setExpandedSources((prev) => {
       const next = { ...prev };
+
+      if (next[sourceId]) {
+        delete next[sourceId];
+      } else {
+        next[sourceId] = true;
+      }
+
+      return next;
+    });
+  };
+
+  const toggleCollapsed = (sourceId: string) => {
+    setCollapsedSources((previous) => {
+      const next = { ...previous };
 
       if (next[sourceId]) {
         delete next[sourceId];
@@ -940,80 +962,93 @@ export default function BookstoreScreen() {
                           <AppText variant="footnote" color="secondaryLabel">
                             {item.group.books.length} 条 · {item.group.elapsedMs} ms
                           </AppText>
-                        </View>
 
-                        <Card padded={false}>
-                          {item.visible.map(({ book }, index) => (
-                            <SearchResultRow
-                              key={`${item.group.sourceId}-${index}`}
-                              book={book}
-                              meta={buildBookMeta(book)}
-                              onPress={() => openPreview(book, item.group.sourceId)}
-                              showDivider={
-                                index < item.visible.length - 1 ||
-                                item.hiddenCount > 0 ||
-                                item.showLoadMore
+                          {item.group.books.length > 1 ? (
+                            <TextButton
+                              label={item.collapsed ? '展开' : '收起'}
+                              size="footnote"
+                              onPress={() => toggleCollapsed(item.group.sourceId)}
+                              accessibilityLabel={
+                                item.collapsed ? '展开该书源全部结果' : '收起该书源全部结果'
                               }
                             />
-                          ))}
+                          ) : null}
+                        </View>
 
-                          {item.hiddenCount > 0 ? (
-                            <View
-                              style={{
-                                borderBottomWidth: item.showLoadMore ? theme.layout.hairline : 0,
-                                borderBottomColor: theme.colors.separator,
-                              }}
-                            >
-                              <TextButton
-                                fullWidth
-                                label={
-                                  item.expanded
-                                    ? '收起'
-                                    : `展开全部（另有 ${item.hiddenCount} 条，共 ${item.group.books.length} 条）`
-                                }
-                                onPress={() => toggleExpanded(item.group.sourceId)}
-                                accessibilityLabel={
-                                  item.expanded ? '收起该来源结果' : '展开该来源全部结果'
+                        {item.collapsed ? null : (
+                          <Card padded={false}>
+                            {item.visible.map(({ book }, index) => (
+                              <SearchResultRow
+                                key={`${item.group.sourceId}-${index}`}
+                                book={book}
+                                meta={buildBookMeta(book)}
+                                onPress={() => openPreview(book, item.group.sourceId)}
+                                showDivider={
+                                  index < item.visible.length - 1 ||
+                                  item.hiddenCount > 0 ||
+                                  item.showLoadMore
                                 }
                               />
-                            </View>
-                          ) : null}
+                            ))}
 
-                          {item.showLoadMore ? (
-                            item.ended ? (
-                              <View style={styles.listActionRow}>
-                                <AppText variant="footnote" color="tertiaryLabel">
-                                  已加载全部结果
-                                </AppText>
+                            {item.hiddenCount > 0 ? (
+                              <View
+                                style={{
+                                  borderBottomWidth: item.showLoadMore ? theme.layout.hairline : 0,
+                                  borderBottomColor: theme.colors.separator,
+                                }}
+                              >
+                                <TextButton
+                                  fullWidth
+                                  label={
+                                    item.expanded
+                                      ? '收起'
+                                      : `展开全部（另有 ${item.hiddenCount} 条，共 ${item.group.books.length} 条）`
+                                  }
+                                  onPress={() => toggleExpanded(item.group.sourceId)}
+                                  accessibilityLabel={
+                                    item.expanded ? '收起该书源多余结果' : '展开该书源全部结果'
+                                  }
+                                />
                               </View>
-                            ) : (
-                              <TextButton
-                                fullWidth
-                                busy={item.loadingMore}
-                                size={item.loadingMore ? 'footnote' : 'subheadline'}
-                                color={item.loadingMore ? 'secondary' : 'accent'}
-                                label={
-                                  item.loadingMore
-                                    ? `正在加载第 ${item.nextPage} 页`
-                                    : item.loadMoreError
-                                      ? `加载失败，重试第 ${item.nextPage} 页`
-                                      : `加载更多（第 ${item.nextPage} 页）`
-                                }
-                                detail={
-                                  !item.loadingMore && item.loadMoreError
-                                    ? item.loadMoreError
-                                    : undefined
-                                }
-                                onPress={() => void loadMoreForSource(item.group)}
-                                accessibilityLabel={
-                                  item.loadingMore
-                                    ? `正在加载第 ${item.nextPage} 页`
-                                    : `加载 ${item.group.sourceName} 第 ${item.nextPage} 页`
-                                }
-                              />
-                            )
-                          ) : null}
-                        </Card>
+                            ) : null}
+
+                            {item.showLoadMore ? (
+                              item.ended ? (
+                                <View style={styles.listActionRow}>
+                                  <AppText variant="footnote" color="tertiaryLabel">
+                                    已加载全部结果
+                                  </AppText>
+                                </View>
+                              ) : (
+                                <TextButton
+                                  fullWidth
+                                  busy={item.loadingMore}
+                                  size={item.loadingMore ? 'footnote' : 'subheadline'}
+                                  color={item.loadingMore ? 'secondary' : 'accent'}
+                                  label={
+                                    item.loadingMore
+                                      ? `正在加载第 ${item.nextPage} 页`
+                                      : item.loadMoreError
+                                        ? `加载失败，重试第 ${item.nextPage} 页`
+                                        : `加载更多（第 ${item.nextPage} 页）`
+                                  }
+                                  detail={
+                                    !item.loadingMore && item.loadMoreError
+                                      ? item.loadMoreError
+                                      : undefined
+                                  }
+                                  onPress={() => void loadMoreForSource(item.group)}
+                                  accessibilityLabel={
+                                    item.loadingMore
+                                      ? `正在加载第 ${item.nextPage} 页`
+                                      : `加载 ${item.group.sourceName} 第 ${item.nextPage} 页`
+                                  }
+                                />
+                              )
+                            ) : null}
+                          </Card>
+                        )}
                       </View>
                     );
                   }}

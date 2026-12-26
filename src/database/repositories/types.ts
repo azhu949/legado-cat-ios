@@ -106,8 +106,22 @@ export interface BookSourceOption {
   enabled: boolean;
 }
 
+/** 书源管理列表只加载行内展示的字段，规则全文在打开详情时读取。 */
+export type BookSourceSummary = Pick<
+  BookSource,
+  'id' | 'name' | 'url' | 'enabled' | 'groupId' | 'lastError' | 'respondTime' | 'bookSourceComment'
+>;
+
+export type BookSourceOrderItem = Pick<
+  BookSource,
+  'id' | 'name' | 'enabled' | 'groupId' | 'weight'
+>;
+
 export interface BookSourceRepository {
   list(query?: BookSourceQuery): Promise<BookSource[]>;
+  listForOrder(): Promise<BookSourceOrderItem[]>;
+  /** 默认返回全部匹配项，保证批量选择覆盖整个筛选结果。 */
+  listSummaries(query?: BookSourceQuery): Promise<BookSourceSummary[]>;
   /** 只查 id/name/url/enabled，供批量选择列表使用 */
   listOptions(query?: BookSourceQuery): Promise<BookSourceOption[]>;
   getById(id: string): Promise<BookSource | null>;

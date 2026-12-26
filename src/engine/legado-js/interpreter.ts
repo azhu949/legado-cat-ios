@@ -4519,6 +4519,17 @@ function createHostObjects(context: ExecutionContext): Record<string, unknown> {
     },
     createSymmetricCrypto: (transformation: unknown, key: unknown, iv?: unknown) =>
       createSymmetricCryptoApi(transformation, key, iv),
+    // 兼容旧版 JsEncodeUtils，密钥和 IV 按原始字符串传入。
+    tripleDESEncodeBase64Str: (
+      data: unknown,
+      key: unknown,
+      mode: unknown,
+      padding: unknown,
+      iv: unknown,
+    ) =>
+      createSymmetricCryptoApi(`DESede/${String(mode)}/${String(padding)}`, key, iv).encryptBase64(
+        data,
+      ),
     randomUUID: () =>
       deterministic
         ? deterministic.nextUuid(JAVA_RANDOM_UUID_SOURCE)

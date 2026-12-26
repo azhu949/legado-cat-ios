@@ -1,7 +1,6 @@
 import * as Brightness from 'expo-brightness';
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
-import { Image } from 'expo-image';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import {
@@ -9,28 +8,25 @@ import {
   Bookmark as BookmarkIcon,
   ChevronLeft,
   ChevronRight,
-  CircleCheck,
   Copy,
   Headphones,
   Highlighter,
-  MoreVertical,
   Pencil,
   RotateCcw,
   Search,
   Trash,
-  User,
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Animated,
   AppState,
   FlatList,
   Linking,
   Modal,
   Pressable,
+  ScrollView,
   StatusBar as RNStatusBar,
   StyleSheet,
   TextInput,
@@ -43,21 +39,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet } from '@/components/ui/ActionSheet';
 import { AppText } from '@/components/ui/AppText';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
-import { CatalogDisclosure } from '@/features/reader/components/CatalogDisclosure';
-import {
-  buildCatalogItems,
-  filterCatalogItems,
-  toggleCatalogBranch,
-  type CatalogListItem,
-} from '@/features/reader/utils/chapterCatalog';
 import type { ChapterContentPatch } from '@/database';
 import type { Bookmark, Chapter, ChapterHighlight } from '@/domain';
 import type { LegadoChapterUpdate, LegadoJsAction } from '@/engine/legado-js/types';
 import { parseLegadoImageParams } from '@/engine/source/legadoImageParams';
 import { chapterThemeFingerprint, isCurrentChapterTheme } from '@/engine/legado-js/readBookConfig';
 import { isMediaManifestText } from '@/engine/source/legadoMediaSource';
-import { BookCover } from '@/features/bookshelf/components/BookCover';
-import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { BookmarkEditPanel } from '@/features/bookmarks/BookmarkEditPanel';
 import { getBookmarkStyleColor } from '@/features/bookmarks/bookmarkStyles';
 import {
@@ -68,8 +55,15 @@ import {
   getHighlightColorValue,
   getHighlightStyleLabel,
 } from '@/features/highlights/highlightStyles';
+import { AutoReadBar } from '@/features/reader/components/AutoReadBar';
 import { AutoReadPanel } from '@/features/reader/components/AutoReadPanel';
 import { AutoReadProgressBar } from '@/features/reader/components/AutoReadProgressBar';
+import {
+  ReaderCatalogHeader,
+  type CatalogTab,
+} from '@/features/reader/components/ReaderCatalogHeader';
+import { ReaderCatalogList } from '@/features/reader/components/ReaderCatalogList';
+import { useReaderPanelColors } from '@/features/reader/components/ReaderSettingsControls';
 import { ChapterAudioBar, useChapterAudio } from '@/features/reader/components/ChapterAudioBar';
 import {
   ChapterVideoPlayer,
@@ -89,6 +83,7 @@ import {
   ReaderEdgeFade,
   ReaderGlass,
   ReaderGlassButton,
+  ReaderToolbarButton,
 } from '@/features/reader/components/ReaderGlass';
 import { ReaderPageStatus } from '@/features/reader/components/ReaderPageStatus';
 import { ReaderImageViewer } from '@/features/reader/components/ReaderImageViewer';
@@ -126,7 +121,6 @@ import {
   resolveHighlightAnchor,
 } from '@/features/reader/utils/highlightAnchor';
 import { matchTagRule, toMarkColor } from '@/features/reader/utils/tagMarks';
-import { computeTocScrollRuler } from '@/features/reader/utils/tocScrollRuler';
 import {
   chapterPlaybackFallback,
   isHttpVideoUrl,
@@ -214,6 +208,7 @@ import {
   resolveReadingHighlightColor,
   resolveReaderPalette,
   useAppTheme,
+  withReaderColorAlpha,
 } from '@/theme';
 import type { ReaderClickAction } from '@/theme/readerClickActions';
 import type { AsyncStatus } from '@/types';
@@ -221,8 +216,6 @@ import { getErrorMessage, InvalidRequestHeaderError } from '@/utils/errors';
 import { formatPercent, formatRelativeTime } from '@/utils/format';
 import { logger } from '@/utils/logger';
 
-const CATALOG_ROW_HEIGHT = 62;
-const CATALOG_VOLUME_ROW_HEIGHT = 44;
 /** 参考预下载批量避开当前章前后两章，邻近章节仍由阅读触发的单章链路处理 */
 const AUTO_CACHE_NEIGHBOR_GUARD = 2;
 
@@ -492,6 +485,7 @@ export default function ReaderScreen() {
   );
   /** 工具栏玻璃按阅读背景明暗取深浅，与正文配色一致 */
   const toolbarDark = isDarkReaderBackground(palette.background);
+  const panelColors = useReaderPanelColors(palette);
   const fontFamilyStack = getReaderFontStack(Boolean(activeFont));
   const isPaged = mode !== 'scroll';
 
@@ -644,22 +638,13 @@ export default function ReaderScreen() {
 
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [collapsedBranches, setCollapsedBranches] = useState<Set<string>>(() => new Set());
-  const positionedCatalog = useRef<number | null>(null);
-  const [catalogTab, setCatalogTab] = useState<'catalog' | 'bookmarks' | 'highlights'>('catalog');
+  const [catalogTab, setCatalogTab] = useState<CatalogTab>('catalog');
   /** 目录面板右上角「更多」菜单：缓存全部、更新目录、清除缓存 */
   const [catalogMenuOpen, setCatalogMenuOpen] = useState(false);
   /** 目录抽屉内的章节名过滤关键词 */
   const [catalogKeyword, setCatalogKeyword] = useState('');
   /** 正在编辑备注与样式的书签 */
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null);
-  /** 目录列表内容与视口高度，用于计算右侧滚动条滑块长度 */
-  const [catalogContentHeight, setCatalogContentHeight] = useState(0);
-  const [catalogViewportHeight, setCatalogViewportHeight] = useState(0);
-  /** 目录列表滚动位置：交给 Animated 驱动滑块，避免逐帧 setState */
-  const [catalogScrollY] = useState(() => new Animated.Value(0));
-  const catalogOffsetRef = useRef(0);
-  const catalogDragStartRef = useRef({ offset: 0, pageY: 0 });
-  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [replacePanelOpen, setReplacePanelOpen] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(false);
@@ -715,6 +700,8 @@ export default function ReaderScreen() {
   const [bookSearching, setBookSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [selection, setSelection] = useState<ReaderSelectionInfo | null>(null);
+  /** 搜索按钮需要避开底部悬浮工具栏，按实际渲染高度动态上移。 */
+  const [bottomBarHeight, setBottomBarHeight] = useState(0);
   /** 多词典时弹出的选择面板 */
   const [dictSheetOpen, setDictSheetOpen] = useState(false);
   const [dictKeyword, setDictKeyword] = useState('');
@@ -727,7 +714,9 @@ export default function ReaderScreen() {
     bookId: string;
     items: ChapterHighlight[];
   } | null>(null);
-  const [autoReading, setAutoReading] = useState(false);
+  const [autoReadState, setAutoReadState] = useState<'off' | 'running' | 'paused'>('off');
+  const autoReadActive = autoReadState !== 'off';
+  const autoReading = autoReadState === 'running';
   const [autoReadOpen, setAutoReadOpen] = useState(false);
   const [ttsOpen, setTtsOpen] = useState(false);
   const [ttsFullscreenOpen, setTtsFullscreenOpen] = useState(false);
@@ -782,7 +771,6 @@ export default function ReaderScreen() {
   const pendingSourceSwitchRef = useRef(false);
   const modeRef = useRef(mode);
   const autoReadingRef = useRef(autoReading);
-  const catalogListRef = useRef<FlatList<CatalogListItem>>(null);
   /** 自动缓存已经尝试过的章节，避免失败章节被反复重试 */
   const autoCacheAttemptedRef = useRef<Set<string>>(new Set());
   /** 自动缓存同一时间只跑一个任务 */
@@ -2396,7 +2384,7 @@ export default function ReaderScreen() {
       // 用户手动翻页时清除点击命中留下的高亮，并暂停自动阅读
       if (info.user) {
         triggerPageTurnFeedback();
-        setAutoReading(false);
+        setAutoReadState('off');
         webReaderRef.current?.clearSearch();
         setChapterSearch(null);
       }
@@ -2485,7 +2473,7 @@ export default function ReaderScreen() {
   const handleWebUserTurn = useCallback(
     (info: WebUserTurnInfo) => {
       triggerPageTurnFeedback();
-      setAutoReading(false);
+      setAutoReadState('off');
       webReaderRef.current?.clearSearch();
       setChapterSearch(null);
 
@@ -2523,7 +2511,7 @@ export default function ReaderScreen() {
 
       webReaderRef.current?.clearSearch();
       setChapterSearch(null);
-      setAutoReading(false);
+      setAutoReadState('off');
 
       if (modeRef.current === 'scroll') {
         webReaderRef.current?.goToRatio(value);
@@ -2571,7 +2559,7 @@ export default function ReaderScreen() {
           void goToChapter(index + 1, 0);
         } else {
           // 全书最后一章读完，停止自动阅读
-          setAutoReading(false);
+          setAutoReadState('off');
         }
         return;
       }
@@ -2861,7 +2849,7 @@ export default function ReaderScreen() {
     setCatalogMenuOpen(false);
     setCatalogOpen(false);
     stopSpeech();
-    setAutoReading(false);
+    setAutoReadState('off');
 
     let editedByUser = false;
 
@@ -3422,18 +3410,11 @@ export default function ReaderScreen() {
   }, []);
 
   const toggleChrome = useCallback(() => {
-    const willShow = !chromeVisible;
-    setChromeVisible(willShow);
-
-    // 自动阅读时点正文：先停下自动翻页，方便操作
-    if (willShow) {
-      setAutoReading(false);
-    }
-
+    setChromeVisible((visible) => !visible);
     clearSearchHighlight();
     webReaderRef.current?.clearSelection();
     setSelection(null);
-  }, [chromeVisible, clearSearchHighlight]);
+  }, [clearSearchHighlight]);
 
   /** 视频全屏切换：进入全屏时收起阅读页工具栏，退出后恢复可呼出状态 */
   const handleVideoFullscreenChange = useCallback((next: boolean) => {
@@ -3577,7 +3558,7 @@ export default function ReaderScreen() {
     }
 
     setChromeVisible(true);
-    setAutoReading(false);
+    setAutoReadState('off');
     setTtsFullscreenOpen(false);
     speechPageModeRef.current = false;
     void startSpeech(queue, 0);
@@ -3908,7 +3889,7 @@ export default function ReaderScreen() {
     }
 
     setChromeVisible(true);
-    setAutoReading(false);
+    setAutoReadState('off');
     setTtsFullscreenOpen(false);
     skipSpeechLocateRef.current = false;
 
@@ -4223,10 +4204,12 @@ export default function ReaderScreen() {
     [setAutoReadMode, setMode],
   );
 
+  const openAutoReadPanel = () => setAutoReadOpen(true);
+
   /** 启动 / 停止自动阅读；启动时让朗读让路，并保证排版与方式一致 */
   const toggleAutoRead = useCallback(() => {
-    if (autoReading) {
-      setAutoReading(false);
+    if (autoReadActive) {
+      setAutoReadState('off');
       return;
     }
 
@@ -4243,8 +4226,8 @@ export default function ReaderScreen() {
     // 开始自动阅读后收起面板与工具栏，进入沉浸阅读
     setAutoReadOpen(false);
     setChromeVisible(false);
-    setAutoReading(true);
-  }, [autoReadMode, autoReading, mode, setMode, stopSpeech, tts.active]);
+    setAutoReadState('running');
+  }, [autoReadActive, autoReadMode, mode, setMode, stopSpeech, tts.active]);
 
   /** 点击区域配置为章节、书签、目录、搜索或朗读动作时在这里执行 */
   const handleTapAction = useCallback(
@@ -4312,27 +4295,26 @@ export default function ReaderScreen() {
 
   // 自动阅读：滚动方式在 Web 内平滑滚动，覆盖 / 直接翻页按间隔翻页
   useEffect(() => {
+    if (!autoReadActive) {
+      return;
+    }
+
+    // 暂停时也要处理手动切换排版，避免继续时使用不匹配的翻页方式。
+    if ((autoReadMode === 'scroll') !== (mode === 'scroll')) {
+      const stopTimer = setTimeout(() => setAutoReadState('off'), 0);
+      return () => clearTimeout(stopTimer);
+    }
+
     if (!autoReading) {
       return;
     }
 
     if (autoReadMode === 'scroll') {
-      if (mode !== 'scroll') {
-        // 排版还没切到滚动；若用户手动改成分页则停止自动阅读
-        const stopTimer = setTimeout(() => setAutoReading(false), 0);
-        return () => clearTimeout(stopTimer);
-      }
-
       // 每秒滚过 1/N 屏，N 即翻页间隔
       const reader = webReaderRef.current;
       reader?.startAutoScroll(1 / Math.max(1, autoReadSeconds));
 
       return () => reader?.stopAutoScroll();
-    }
-
-    if (mode === 'scroll') {
-      const stopTimer = setTimeout(() => setAutoReading(false), 0);
-      return () => clearTimeout(stopTimer);
     }
 
     const timer = setInterval(() => {
@@ -4348,7 +4330,7 @@ export default function ReaderScreen() {
 
         if (nextIndex >= chapters.length) {
           // 已经在全书最后一页，自动阅读到此为止
-          setAutoReading(false);
+          setAutoReadState('off');
           return;
         }
 
@@ -4362,7 +4344,7 @@ export default function ReaderScreen() {
     }, autoReadSeconds * 1000);
 
     return () => clearInterval(timer);
-  }, [autoReadMode, autoReadSeconds, autoReading, goToChapter, mode]);
+  }, [autoReadActive, autoReadMode, autoReadSeconds, autoReading, goToChapter, mode]);
   /** 睡眠定时：到点停止自动阅读与朗读 */
   const handleSleepChange = useCallback(
     (minutes: number) => {
@@ -4385,7 +4367,7 @@ export default function ReaderScreen() {
         sleepTimerRef.current = null;
         setSleepMinutes(0);
         setSleepUntil(null);
-        setAutoReading(false);
+        setAutoReadState('off');
         stopSpeech();
         Alert.alert('睡眠定时', '已到设定时间，自动阅读与朗读已停止。');
       }, minutes * 60_000);
@@ -4401,80 +4383,6 @@ export default function ReaderScreen() {
     },
     [],
   );
-
-  const catalogKeywordText = catalogKeyword.trim().toLowerCase();
-  const catalogItems = useMemo(
-    () => buildCatalogItems(session?.chapters ?? []),
-    [session?.chapters],
-  );
-  const visibleCatalogItems = useMemo(
-    () => filterCatalogItems(catalogItems, collapsedBranches, catalogKeywordText),
-    [catalogItems, collapsedBranches, catalogKeywordText],
-  );
-
-  const catalogLayout = useMemo(() => {
-    const layout: { length: number; offset: number }[] = [];
-    let offset = 0;
-    for (const item of visibleCatalogItems) {
-      const length = item.kind === 'volume' ? CATALOG_VOLUME_ROW_HEIGHT : CATALOG_ROW_HEIGHT;
-      layout.push({ length, offset });
-      offset += length;
-    }
-    return layout;
-  }, [visibleCatalogItems]);
-
-  // 仅在打开目录或结束搜索时定位，用户折叠分支时保持当前位置。
-  useEffect(() => {
-    if (!catalogOpen || catalogKeywordText) {
-      positionedCatalog.current = null;
-      return;
-    }
-    if (positionedCatalog.current === chapterIndex) return;
-    const index = visibleCatalogItems.findIndex((item) => item.chapterIndex === chapterIndex);
-    if (index < 0) return;
-    const timer = setTimeout(() => {
-      positionedCatalog.current = chapterIndex;
-      catalogListRef.current?.scrollToIndex({ index, animated: false, viewPosition: 0.25 });
-    }, 60);
-    return () => clearTimeout(timer);
-  }, [chapterIndex, visibleCatalogItems, catalogKeywordText, catalogOpen]);
-
-  // 目录滚动位置由 Animated 监听回写，拖动滚动条时作为起点偏移
-  useEffect(() => {
-    const id = catalogScrollY.addListener(({ value }) => {
-      catalogOffsetRef.current = value;
-    });
-
-    return () => {
-      catalogScrollY.removeListener(id);
-    };
-  }, [catalogScrollY]);
-
-  const sessionBook = session?.book ?? null;
-  const catalogRuler = computeTocScrollRuler(catalogContentHeight, catalogViewportHeight);
-  const showCatalogScrollbar = catalogRuler.range > 2 && catalogRuler.thumb > 0;
-  const catalogThumbTranslate = catalogScrollY.interpolate({
-    inputRange: [0, Math.max(catalogRuler.range, 1)],
-    outputRange: [0, catalogRuler.maxTop],
-    extrapolate: 'clamp',
-  });
-
-  /** 拖动滚动条：手指位移按轨道比例换算成列表偏移 */
-  const dragCatalogThumb = (pageY: number) => {
-    const { range, maxTop } = catalogRuler;
-
-    if (range <= 0 || maxTop <= 0) {
-      return;
-    }
-
-    const dy = pageY - catalogDragStartRef.current.pageY;
-    const nextOffset = Math.min(
-      Math.max(catalogDragStartRef.current.offset + (dy / maxTop) * range, 0),
-      range,
-    );
-
-    catalogListRef.current?.scrollToOffset({ offset: nextOffset, animated: false });
-  };
 
   // 切色时保留阅读位置，重新读取当前配色下的目录命中状态。旧请求不得更新新会话。
   useEffect(() => {
@@ -4717,6 +4625,133 @@ export default function ReaderScreen() {
     );
   }
 
+  const catalogHeight = Math.min(windowHeight * 0.9, windowHeight - insets.top, 880);
+  const catalogColors = { ...panelColors, secondary: withReaderColorAlpha(palette.text, 0.8) };
+  const bottomBarBottom = Math.max(insets.bottom - PAGE_FOOTER_INSET, theme.spacing.md);
+  const readerSearchBottom = Math.max(
+    insets.bottom + 170,
+    bottomBarBottom + bottomBarHeight + theme.spacing.md,
+  );
+  const bottomToolbarActiveBackground = withReaderColorAlpha(
+    theme.colors.accent,
+    toolbarDark ? 0.24 : 0.12,
+  );
+  const closeCatalog = () => {
+    setCatalogMenuOpen(false);
+    setEditingBookmark(null);
+    setHighlightEditor(null);
+    setCatalogOpen(false);
+  };
+
+  const ttsPlaybackProps = {
+    palette,
+    paused: tts.paused,
+    index: tts.index,
+    total: tts.total,
+    rate: speechRate,
+    engineLabel: SPEECH_ENGINE_LABELS[speechEngine],
+    onToggle: toggleSpeechPause,
+    onPrevious: previousSpeech,
+    onNext: nextSpeech,
+    onRateChange: setSpeechRate,
+    onOpenSettings: openTtsPanel,
+    onStop: stopSpeech,
+  };
+
+  const renderReadingTools = () => (
+    <View style={styles.toolbarRow}>
+      {toolbarBottomActions.map((action) => {
+        if (action === 'catalog') {
+          return (
+            <ReaderToolbarButton
+              key={action}
+              symbol="list.bullet"
+              color={palette.text}
+              label="目录"
+              onPress={() => {
+                setCatalogTab('catalog');
+                setCatalogKeyword('');
+                setCatalogMenuOpen(false);
+                setCollapsedBranches(new Set());
+                setCatalogOpen(true);
+                void refreshSessionFromDatabase().catch(() => undefined);
+              }}
+              selectedBackgroundColor={bottomToolbarActiveBackground}
+            />
+          );
+        }
+
+        if (action === 'tts') {
+          if (isVideoBook) {
+            return null;
+          }
+
+          const ttsAction = tts.active ? openTtsPanel : handleTtsToggle;
+
+          return (
+            <ReaderToolbarButton
+              key={action}
+              symbol="headphones"
+              color={tts.active ? theme.colors.accent : palette.text}
+              label="朗读"
+              selected={tts.active}
+              selectedColor={theme.colors.accent}
+              selectedBackgroundColor={bottomToolbarActiveBackground}
+              onPress={ttsAction}
+            />
+          );
+        }
+
+        if (action === 'typesetting') {
+          return (
+            <ReaderToolbarButton
+              key={action}
+              symbol="textformat.size"
+              color={palette.text}
+              label="排版"
+              onPress={() => {
+                setSettingsOpen(true);
+                void refreshSessionFromDatabase().catch(() => undefined);
+              }}
+              selectedBackgroundColor={bottomToolbarActiveBackground}
+            />
+          );
+        }
+
+        if (action === 'autoRead') {
+          return (
+            <ReaderToolbarButton
+              key={action}
+              symbol="timer"
+              color={autoReadActive ? theme.colors.accent : palette.text}
+              label="自动"
+              accessibilityHint={autoReadActive ? undefined : '长按打开自动阅读设置'}
+              selected={autoReadActive}
+              selectedColor={theme.colors.accent}
+              selectedBackgroundColor={bottomToolbarActiveBackground}
+              onPress={autoReadActive ? openAutoReadPanel : toggleAutoRead}
+              onLongPress={openAutoReadPanel}
+            />
+          );
+        }
+
+        return null;
+      })}
+
+      {hasChapterExtras(currentChapter?.lyric, currentChapter?.danmaku) ? (
+        <ReaderToolbarButton
+          symbol="quote.bubble"
+          color={palette.text}
+          label="附加"
+          onPress={() => {
+            setExtrasOpen(true);
+          }}
+          selectedBackgroundColor={bottomToolbarActiveBackground}
+        />
+      ) : null}
+    </View>
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
       <Stack.Screen options={screenOptions} />
@@ -4830,7 +4865,7 @@ export default function ReaderScreen() {
               onScrollInfo={handleWebScroll}
               onSearchResult={handleWebSearch}
               onSelectionChange={handleWebSelection}
-              onAutoScrollStop={() => setAutoReading(false)}
+              onAutoScrollStop={() => setAutoReadState('off')}
               onUserTurn={handleWebUserTurn}
               onBoundary={handleWebBoundary}
               onToggleChrome={toggleChrome}
@@ -4864,7 +4899,7 @@ export default function ReaderScreen() {
                   return;
                 }
 
-                setAutoReading(false);
+                setAutoReadState('off');
                 const chapter = sessionRef.current?.chapters[chapterIndexRef.current];
                 const viewerPayload = {
                   uri,
@@ -5099,7 +5134,7 @@ export default function ReaderScreen() {
         />
       ) : null}
 
-      {/* 搜索入口：固定在正文右下角，仅工具栏显示时出现 */}
+      {/* 搜索入口：固定在正文右下角，工具栏显示时为底部工具栏留出空间 */}
       {chromeVisible && displayFormatted ? (
         <Pressable
           onPress={openSearch}
@@ -5109,7 +5144,7 @@ export default function ReaderScreen() {
           style={[
             styles.readerSearchFab,
             {
-              bottom: insets.bottom + 170,
+              bottom: readerSearchBottom,
               backgroundColor: palette.toolbar,
               borderColor: palette.separator,
             },
@@ -5433,6 +5468,27 @@ export default function ReaderScreen() {
                   );
                 }
 
+                if (action === 'replace') {
+                  return (
+                    <ReaderGlassButton
+                      key={action}
+                      symbol="eraser.fill"
+                      color={replaceTotalHits > 0 ? theme.colors.accent : palette.text}
+                      label={
+                        replaceTotalHits > 0
+                          ? `替换净化，本章替换 ${replaceTotalHits} 处`
+                          : '替换净化'
+                      }
+                      selected={replacePanelOpen}
+                      onPress={() => {
+                        setReplacePanelOpen(true);
+                        void loadReplaceRules();
+                      }}
+                      style={styles.topActionButton}
+                    />
+                  );
+                }
+
                 return (
                   <ReaderGlassButton
                     key={action}
@@ -5455,221 +5511,141 @@ export default function ReaderScreen() {
         </View>
       ) : null}
 
-      {/* 底栏：悬浮玻璃面板，依次是朗读条、章节进度条与纯图标按钮行。
-          阅读设置面板浮在同一位置，打开时先收起底栏，避免两层玻璃叠在一起 */}
+      {/* 章节进度独立显示，播放时在下方工具区切换模式控制与常用工具。 */}
       {chromeVisible && !settingsOpen ? (
-        <ReaderGlass
-          dark={toolbarDark}
-          veil={toolbarVeil}
-          borderColor={palette.separator}
+        <View
           style={[
-            styles.bottomBar,
+            styles.bottomBarStack,
             {
               left: Math.max(insets.left, theme.layout.screenPadding),
               right: Math.max(insets.right, theme.layout.screenPadding),
-              bottom: Math.max(insets.bottom - PAGE_FOOTER_INSET, theme.spacing.md),
+              bottom: bottomBarBottom,
             },
           ]}
+          onLayout={(event) => {
+            const nextHeight = Math.ceil(event.nativeEvent.layout.height);
+            setBottomBarHeight((previousHeight) =>
+              previousHeight === nextHeight ? previousHeight : nextHeight,
+            );
+          }}
         >
-          {isAudioBook && currentChapter ? (
-            <View style={styles.audioBar}>
-              <ChapterAudioBar
-                key={`${currentChapter.id}:${chapterAudioSrc ?? ''}`}
-                chapterTitle={currentChapter.title}
-                src={playableAudioSrc}
+          <ReaderGlass
+            dark={toolbarDark}
+            veil={toolbarVeil}
+            borderColor={palette.separator}
+            style={styles.progressCard}
+          >
+            {isAudioBook && currentChapter ? (
+              <View style={styles.audioBar}>
+                <ChapterAudioBar
+                  key={`${currentChapter.id}:${chapterAudioSrc ?? ''}`}
+                  chapterTitle={currentChapter.title}
+                  src={playableAudioSrc}
+                  palette={palette}
+                  accent={theme.colors.accent}
+                  playing={chapterAudio.playing}
+                  error={audioPlayback.error ?? chapterAudio.error}
+                  onToggle={handleChapterAudioToggle}
+                  player={chapterAudio.player}
+                  rate={chapterAudio.rate}
+                  onSeek={chapterAudio.seek}
+                  onCycleRate={chapterAudio.cycleRate}
+                  chapters={session?.chapters ?? []}
+                  chapterIndex={chapterIndex}
+                  onSelectChapter={(index) => {
+                    if (index === chapterIndex) {
+                      return;
+                    }
+
+                    setAudioAutoPlay(true);
+                    void goToChapter(index);
+                  }}
+                  canPrev={!isFirstChapter}
+                  canNext={!isLastChapter}
+                  onPrev={() => {
+                    if (!isFirstChapter) {
+                      setAudioAutoPlay(true);
+                      void goToChapter(chapterIndex - 1);
+                    }
+                  }}
+                  onNext={() => {
+                    if (!isLastChapter) {
+                      setAudioAutoPlay(true);
+                      void goToChapter(chapterIndex + 1);
+                    }
+                  }}
+                />
+              </View>
+            ) : null}
+
+            <View style={styles.bottomProgress}>
+              <ChapterProgressBar
+                ratio={chapterProgressRatio}
+                formatLabel={formatProgressLabel}
                 palette={palette}
                 accent={theme.colors.accent}
-                playing={chapterAudio.playing}
-                error={audioPlayback.error ?? chapterAudio.error}
-                onToggle={handleChapterAudioToggle}
-                player={chapterAudio.player}
-                rate={chapterAudio.rate}
-                onSeek={chapterAudio.seek}
-                onCycleRate={chapterAudio.cycleRate}
-                chapters={session?.chapters ?? []}
-                chapterIndex={chapterIndex}
-                onSelectChapter={(index) => {
-                  if (index === chapterIndex) {
-                    return;
+                chapterTitle={currentChapter?.title ?? ''}
+                bookProgressLabel={`全书 ${formatPercent(bookProgress)}`}
+                disabled={isPaged && totalPages <= 1}
+                canPrevious={!isFirstChapter}
+                canNext={!isLastChapter}
+                onSeek={handleSeekProgress}
+                onPrevious={() => {
+                  setAutoReadState('off');
+
+                  if (!isFirstChapter) {
+                    triggerPageTurnFeedback();
                   }
 
-                  setAudioAutoPlay(true);
-                  void goToChapter(index);
-                }}
-                canPrev={!isFirstChapter}
-                canNext={!isLastChapter}
-                onPrev={() => {
-                  if (!isFirstChapter) {
-                    setAudioAutoPlay(true);
-                    void goToChapter(chapterIndex - 1);
-                  }
+                  void goToChapter(chapterIndex - 1);
                 }}
                 onNext={() => {
+                  setAutoReadState('off');
+
                   if (!isLastChapter) {
-                    setAudioAutoPlay(true);
-                    void goToChapter(chapterIndex + 1);
+                    triggerPageTurnFeedback();
                   }
+
+                  void goToChapter(chapterIndex + 1);
                 }}
               />
             </View>
-          ) : null}
+          </ReaderGlass>
 
-          <TtsBar
-            palette={palette}
-            accent={theme.colors.accent}
-            visible={tts.active}
-            paused={tts.paused}
-            index={tts.index}
-            total={tts.total}
-            rate={speechRate}
-            engineLabel={SPEECH_ENGINE_LABELS[speechEngine]}
-            onToggle={toggleSpeechPause}
-            onPrevious={previousSpeech}
-            onNext={nextSpeech}
-            onRateChange={setSpeechRate}
-            onOpenFullscreen={() => setTtsFullscreenOpen(true)}
-            onOpenSettings={openTtsPanel}
-            onClose={stopSpeech}
-          />
-
-          <View style={styles.bottomProgress}>
-            <ChapterProgressBar
-              ratio={chapterProgressRatio}
-              formatLabel={formatProgressLabel}
-              palette={palette}
-              accent={theme.colors.accent}
-              disabled={isPaged && totalPages <= 1}
-              canPrevious={!isFirstChapter}
-              canNext={!isLastChapter}
-              onSeek={handleSeekProgress}
-              onPrevious={() => {
-                setAutoReading(false);
-
-                if (!isFirstChapter) {
-                  triggerPageTurnFeedback();
-                }
-
-                void goToChapter(chapterIndex - 1);
-              }}
-              onNext={() => {
-                setAutoReading(false);
-
-                if (!isLastChapter) {
-                  triggerPageTurnFeedback();
-                }
-
-                void goToChapter(chapterIndex + 1);
-              }}
-            />
-          </View>
-
-          <View style={styles.toolbarRow}>
-            {toolbarBottomActions.map((action) => {
-              if (action === 'catalog') {
-                return (
-                  <ReaderGlassButton
-                    key={action}
-                    symbol="list.bullet"
-                    size={22}
-                    color={palette.text}
-                    label="目录"
-                    onPress={() => {
-                      setCatalogTab('catalog');
-                      setCatalogKeyword('');
-                      setCatalogMenuOpen(false);
-                      setCollapsedBranches(new Set());
-                      setCatalogOpen(true);
-                      void refreshSessionFromDatabase().catch(() => undefined);
-                    }}
-                    style={styles.bottomActionButton}
-                  />
-                );
-              }
-
-              if (action === 'tts') {
-                if (isVideoBook) {
-                  return null;
-                }
-
-                return (
-                  <ReaderGlassButton
-                    key={action}
-                    symbol="headphones"
-                    size={22}
-                    color={tts.active ? theme.colors.accent : palette.text}
-                    label={tts.active ? '朗读进行中，打开朗读设置' : '朗读设置'}
-                    selected={tts.active}
-                    onPress={openTtsPanel}
-                    style={styles.bottomActionButton}
-                  />
-                );
-              }
-
-              if (action === 'typesetting') {
-                return (
-                  <ReaderGlassButton
-                    key={action}
-                    symbol="textformat.size"
-                    size={22}
-                    color={palette.text}
-                    label="阅读设置"
-                    onPress={() => {
-                      setSettingsOpen(true);
-                      void refreshSessionFromDatabase().catch(() => undefined);
-                    }}
-                    style={styles.bottomActionButton}
-                  />
-                );
-              }
-
-              if (action === 'autoRead') {
-                return (
-                  <ReaderGlassButton
-                    key={action}
-                    symbol="timer"
-                    size={22}
-                    color={autoReading ? theme.colors.accent : palette.text}
-                    label={autoReading ? '自动阅读进行中' : '自动阅读'}
-                    selected={autoReading}
-                    onPress={() => setAutoReadOpen(true)}
-                    style={styles.bottomActionButton}
-                  />
-                );
-              }
-
-              return (
-                <ReaderGlassButton
-                  key={action}
-                  symbol="eraser.fill"
-                  size={22}
-                  color={replaceTotalHits > 0 ? theme.colors.accent : palette.text}
-                  label={
-                    replaceTotalHits > 0 ? `替换净化，本章替换 ${replaceTotalHits} 处` : '替换净化'
-                  }
-                  selected={replacePanelOpen}
-                  onPress={() => {
-                    setReplacePanelOpen(true);
-                    void loadReplaceRules();
-                  }}
-                  style={styles.bottomActionButton}
-                />
-              );
-            })}
-
-            {hasChapterExtras(currentChapter?.lyric, currentChapter?.danmaku) ? (
-              <ReaderGlassButton
-                symbol="quote.bubble"
-                size={22}
-                color={palette.text}
-                label="本章歌词与弹幕"
-                onPress={() => {
-                  setExtrasOpen(true);
-                }}
-                style={styles.bottomActionButton}
+          <ReaderGlass
+            dark={toolbarDark}
+            veil={toolbarVeil}
+            borderColor={palette.separator}
+            style={styles.toolbarCard}
+          >
+            {tts.active ? (
+              <TtsBar
+                {...ttsPlaybackProps}
+                renderTools={renderReadingTools}
+                onOpenFullscreen={() => setTtsFullscreenOpen(true)}
               />
-            ) : null}
-          </View>
-        </ReaderGlass>
+            ) : autoReadActive ? (
+              <AutoReadBar
+                renderTools={renderReadingTools}
+                palette={palette}
+                mode={autoReadMode}
+                seconds={autoReadSeconds}
+                paused={autoReadState === 'paused'}
+                onSecondsChange={setAutoReadSeconds}
+                onOpenSettings={openAutoReadPanel}
+                onTogglePause={() =>
+                  setAutoReadState((state) => {
+                    if (state === 'off') return state;
+                    return state === 'paused' ? 'running' : 'paused';
+                  })
+                }
+                onStop={() => setAutoReadState('off')}
+              />
+            ) : (
+              renderReadingTools()
+            )}
+          </ReaderGlass>
+        </View>
       ) : null}
 
       <Modal
@@ -5677,390 +5653,66 @@ export default function ReaderScreen() {
         animationType="slide"
         visible={catalogOpen}
         statusBarTranslucent
-        onRequestClose={() => {
-          setCatalogMenuOpen(false);
-          setEditingBookmark(null);
-          setHighlightEditor(null);
-          setCatalogOpen(false);
-        }}
+        onRequestClose={closeCatalog}
       >
-        <View style={[styles.catalogOverlay, { backgroundColor: theme.colors.overlay }]}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => {
-              setCatalogMenuOpen(false);
-              setEditingBookmark(null);
-              setHighlightEditor(null);
-              setCatalogOpen(false);
-            }}
-            accessibilityLabel="关闭目录"
-          />
+        <View
+          style={[
+            styles.catalogOverlay,
+            {
+              backgroundColor: palette.scrim,
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
+        >
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeCatalog} accessible={false} />
 
           <View
             style={[
               styles.catalogSheet,
               {
-                height: Math.min(windowHeight * 0.9, 880),
+                height: catalogHeight,
+                maxWidth: theme.layout.maxContentWidth,
                 paddingBottom: insets.bottom,
                 backgroundColor: palette.background,
-                borderTopLeftRadius: theme.radius.xl,
-                borderTopRightRadius: theme.radius.xl,
+                borderTopLeftRadius: theme.radius.sheet,
+                borderTopRightRadius: theme.radius.sheet,
               },
             ]}
           >
-            <View style={[styles.catalogSheetHeader, { borderBottomColor: palette.separator }]}>
-              <AppText style={{ color: palette.text, fontSize: 17, fontWeight: '600' }}>
-                目录
-              </AppText>
-
-              <View style={styles.catalogHeaderSpacer} />
-
-              <View style={styles.catalogHeaderActions}>
-                {catalogBusy || cacheBusy ? (
-                  <ActivityIndicator size="small" color={palette.mutedText} />
-                ) : null}
-
-                {isOnlineBook || isTxtBook ? (
-                  <Pressable
-                    onPress={() => setCatalogMenuOpen((open) => !open)}
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel="更多目录操作"
-                    accessibilityState={{ expanded: catalogMenuOpen }}
-                  >
-                    <MoreVertical size={20} color={palette.text} strokeWidth={2} />
-                  </Pressable>
-                ) : null}
-
-                <Pressable
-                  onPress={() => {
-                    setCatalogMenuOpen(false);
-                    setEditingBookmark(null);
-                    setHighlightEditor(null);
-                    setCatalogOpen(false);
-                  }}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel="关闭目录"
-                >
-                  <X size={20} color={palette.text} strokeWidth={2} />
-                </Pressable>
-              </View>
-            </View>
-
-            {sessionBook ? (
-              <View
-                style={[
-                  styles.catalogBook,
-                  {
-                    paddingHorizontal: theme.layout.cardPadding,
-                    borderBottomColor: palette.separator,
-                  },
-                ]}
-              >
-                <View style={styles.catalogBookRow}>
-                  {sessionBook.coverUrl && sessionBook.coverUrl !== failedCoverUrl ? (
-                    <Image
-                      source={{ uri: sessionBook.coverUrl }}
-                      style={[styles.catalogCover, { borderRadius: theme.radius.sm }]}
-                      contentFit="cover"
-                      transition={150}
-                      onError={() => setFailedCoverUrl(sessionBook.coverUrl)}
-                    />
-                  ) : (
-                    <BookCover
-                      title={sessionBook.title}
-                      author={sessionBook.author ?? undefined}
-                      toneIndex={coverToneIndex(sessionBook.id, theme.coverTones.length)}
-                      width={64}
-                      height={88}
-                      borderRadius={theme.radius.sm}
-                    />
-                  )}
-
-                  <View style={styles.catalogBookInfo}>
-                    <AppText
-                      numberOfLines={2}
-                      style={{ color: palette.text, fontSize: 17, fontWeight: '600' }}
-                    >
-                      {sessionBook.title}
-                    </AppText>
-
-                    <View style={styles.catalogAuthorRow}>
-                      <User size={12} color={palette.mutedText} strokeWidth={2} />
-
-                      <AppText
-                        numberOfLines={1}
-                        style={[
-                          styles.catalogAuthorText,
-                          { color: palette.mutedText, fontSize: 13 },
-                        ]}
-                      >
-                        {sessionBook.author ?? '未知作者'}
-                      </AppText>
-                    </View>
-                  </View>
-                </View>
-              </View>
-            ) : null}
-
-            <View
-              style={{
-                paddingHorizontal: theme.layout.cardPadding,
-                paddingTop: theme.spacing.md,
+            <ReaderCatalogHeader
+              book={session.book}
+              colors={catalogColors}
+              tab={catalogTab}
+              counts={{
+                catalog: totalChapters,
+                bookmarks: bookmarkState?.bookId === bookId ? bookmarks.length : undefined,
+                highlights:
+                  highlightListState?.bookId === bookId ? highlightList.length : undefined,
               }}
-            >
-              <SegmentedControl
-                options={[
-                  { value: 'catalog', label: '目录' },
-                  { value: 'bookmarks', label: '书签' },
-                  { value: 'highlights', label: '划线' },
-                ]}
-                value={catalogTab}
-                onChange={setCatalogTab}
-              />
-            </View>
+              busy={catalogBusy || cacheBusy}
+              menuOpen={catalogMenuOpen}
+              onToggleMenu={
+                isOnlineBook || isTxtBook ? () => setCatalogMenuOpen((open) => !open) : undefined
+              }
+              onClose={closeCatalog}
+              onChangeTab={setCatalogTab}
+            />
 
             {catalogTab === 'catalog' ? (
-              <>
-                <View
-                  style={{
-                    paddingHorizontal: theme.layout.cardPadding,
-                    paddingTop: theme.spacing.md,
-                    gap: theme.spacing.sm,
-                  }}
-                >
-                  <View
-                    style={[
-                      styles.catalogSearchWrap,
-                      { backgroundColor: palette.toolbar, borderColor: palette.separator },
-                    ]}
-                  >
-                    <Search size={16} color={palette.mutedText} strokeWidth={2} />
-
-                    <TextInput
-                      value={catalogKeyword}
-                      onChangeText={setCatalogKeyword}
-                      placeholder="搜索章节名"
-                      placeholderTextColor={palette.mutedText}
-                      style={[styles.searchInput, { color: palette.text }]}
-                    />
-
-                    {catalogKeyword.length > 0 ? (
-                      <Pressable
-                        onPress={() => setCatalogKeyword('')}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel="清空关键词"
-                      >
-                        <X size={16} color={palette.mutedText} strokeWidth={2} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-
-                  <AppText style={{ color: palette.mutedText, fontSize: 12 }}>
-                    {catalogKeywordText
-                      ? `匹配 ${visibleCatalogItems.length} 章 / 共 ${totalChapters} 章`
-                      : `共 ${totalChapters} 章`}
-                  </AppText>
-                </View>
-
-                {visibleCatalogItems.length === 0 ? (
-                  <View
-                    style={[styles.catalogEmpty, { paddingHorizontal: theme.layout.cardPadding }]}
-                  >
-                    <AppText style={{ color: palette.mutedText, fontSize: 14 }}>
-                      {catalogKeywordText ? '没有匹配的章节' : '还没有目录'}
-                    </AppText>
-                    <AppText
-                      style={{
-                        color: palette.mutedText,
-                        fontSize: 12,
-                        marginTop: 6,
-                        textAlign: 'center',
-                      }}
-                    >
-                      {catalogKeywordText ? '换个关键词试试' : '这卷书暂时没有可用章节'}
-                    </AppText>
-                  </View>
-                ) : (
-                  <View style={styles.catalogListWrap}>
-                    <FlatList
-                      ref={catalogListRef}
-                      data={visibleCatalogItems}
-                      keyExtractor={(item) => item.key}
-                      keyboardShouldPersistTaps="handled"
-                      style={{ flex: 1 }}
-                      scrollEventThrottle={16}
-                      getItemLayout={
-                        catalogKeywordText
-                          ? undefined
-                          : (_, index) => ({
-                              length: catalogLayout[index]?.length ?? CATALOG_ROW_HEIGHT,
-                              offset: catalogLayout[index]?.offset ?? CATALOG_ROW_HEIGHT * index,
-                              index,
-                            })
-                      }
-                      onScrollToIndexFailed={({ index }) => {
-                        catalogListRef.current?.scrollToOffset({
-                          offset: catalogLayout[index]?.offset ?? 0,
-                          animated: false,
-                        });
-                      }}
-                      onScroll={Animated.event(
-                        [{ nativeEvent: { contentOffset: { y: catalogScrollY } } }],
-                        { useNativeDriver: false },
-                      )}
-                      onContentSizeChange={(_, height) => {
-                        setCatalogContentHeight((previous) =>
-                          previous === height ? previous : height,
-                        );
-                      }}
-                      onLayout={(event) => {
-                        const { height } = event.nativeEvent.layout;
-
-                        setCatalogViewportHeight((previous) =>
-                          previous === height ? previous : height,
-                        );
-                      }}
-                      contentContainerStyle={{
-                        marginHorizontal: theme.layout.cardPadding,
-                        marginTop: theme.spacing.md,
-                        marginBottom: theme.spacing.md,
-                      }}
-                      showsVerticalScrollIndicator={false}
-                      renderItem={({ item, index }) => {
-                        const last = index === visibleCatalogItems.length - 1;
-
-                        const branch = item.hasChildren && !catalogKeywordText;
-                        const toggle = branch ? (
-                          <CatalogDisclosure
-                            item={item}
-                            color={palette.text}
-                            collapsed={collapsedBranches.has(item.key)}
-                            onToggle={() =>
-                              setCollapsedBranches((prev) => toggleCatalogBranch(prev, item.key))
-                            }
-                          />
-                        ) : null;
-                        const rowStyle = {
-                          paddingLeft:
-                            (branch ? 6 : 16) +
-                            (catalogKeywordText ? 0 : Math.min(5, item.level) * 14),
-                          borderBottomWidth: last ? 0 : StyleSheet.hairlineWidth,
-                          borderBottomColor: palette.separator,
-                        };
-                        if (item.kind === 'volume') {
-                          return (
-                            <View
-                              style={[
-                                styles.catalogVolumeRow,
-                                rowStyle,
-                                { backgroundColor: palette.separator },
-                              ]}
-                            >
-                              {toggle ?? (
-                                <AppText
-                                  numberOfLines={1}
-                                  style={{
-                                    color: palette.mutedText,
-                                    fontSize: 12,
-                                    fontWeight: '600',
-                                  }}
-                                >
-                                  {item.title}
-                                </AppText>
-                              )}
-                            </View>
-                          );
-                        }
-
-                        const active = item.chapterIndex === chapterIndex;
-
-                        return (
-                          <View style={[styles.catalogRow, rowStyle]}>
-                            {toggle}
-                            <Pressable
-                              onPress={() => {
-                                setCatalogMenuOpen(false);
-                                setCatalogOpen(false);
-                                void goToChapter(item.chapterIndex ?? 0, 0);
-                              }}
-                              accessibilityRole="button"
-                              accessibilityLabel={`${item.title}${active ? '，当前章节' : ''}`}
-                              style={({ pressed }) => [
-                                {
-                                  flex: 1,
-                                  alignSelf: 'stretch',
-                                  flexDirection: 'row',
-                                  gap: 8,
-                                  alignItems: 'center',
-                                  backgroundColor: pressed ? palette.separator : 'transparent',
-                                },
-                              ]}
-                            >
-                              <View style={styles.catalogText}>
-                                <AppText
-                                  numberOfLines={1}
-                                  style={{
-                                    color: active ? theme.colors.accent : palette.text,
-                                    fontSize: 15,
-                                  }}
-                                >
-                                  {item.title}
-                                </AppText>
-                                {item.subtitle ? (
-                                  <AppText
-                                    numberOfLines={1}
-                                    style={{ color: palette.mutedText, fontSize: 11, marginTop: 2 }}
-                                  >
-                                    {item.subtitle}
-                                  </AppText>
-                                ) : null}
-                              </View>
-
-                              {item.cached ? (
-                                <CircleCheck size={16} color={palette.mutedText} strokeWidth={2} />
-                              ) : null}
-                            </Pressable>
-                          </View>
-                        );
-                      }}
-                    />
-
-                    {showCatalogScrollbar ? (
-                      <View
-                        pointerEvents="box-none"
-                        style={[styles.catalogScrollbar, { backgroundColor: palette.separator }]}
-                      >
-                        <Animated.View
-                          onStartShouldSetResponder={() => true}
-                          onMoveShouldSetResponder={() => true}
-                          onResponderTerminationRequest={() => false}
-                          onResponderGrant={(event) => {
-                            catalogDragStartRef.current = {
-                              offset: catalogOffsetRef.current,
-                              pageY: event.nativeEvent.pageY,
-                            };
-                          }}
-                          onResponderMove={(event) => {
-                            dragCatalogThumb(event.nativeEvent.pageY);
-                          }}
-                          hitSlop={{ top: 10, bottom: 10, left: 14, right: 14 }}
-                          style={[
-                            styles.catalogScrollbarThumb,
-                            {
-                              height: catalogRuler.thumb,
-                              transform: [{ translateY: catalogThumbTranslate }],
-                              backgroundColor: palette.mutedText,
-                            },
-                          ]}
-                        />
-                      </View>
-                    ) : null}
-                  </View>
-                )}
-              </>
+              <ReaderCatalogList
+                colors={catalogColors}
+                chapters={session.chapters}
+                chapterIndex={chapterIndex}
+                keyword={catalogKeyword}
+                onChangeKeyword={setCatalogKeyword}
+                collapsed={collapsedBranches}
+                onChangeCollapsed={setCollapsedBranches}
+                onSelect={(index) => {
+                  setCatalogMenuOpen(false);
+                  void goToChapter(index, 0);
+                }}
+              />
             ) : catalogTab === 'bookmarks' ? (
               bookmarks.length === 0 ? (
                 <View
@@ -6272,11 +5924,12 @@ export default function ReaderScreen() {
                   accessibilityLabel="关闭更多操作"
                 />
 
-                <View
+                <ScrollView
                   style={[
                     styles.catalogMenu,
                     {
-                      top: 54,
+                      top: 64,
+                      maxHeight: catalogHeight - insets.bottom - 76,
                       right: theme.spacing.md,
                       backgroundColor: palette.background,
                       borderColor: palette.separator,
@@ -6497,7 +6150,7 @@ export default function ReaderScreen() {
                       </Pressable>
                     </>
                   ) : null}
-                </View>
+                </ScrollView>
               </>
             ) : null}
           </View>
@@ -6817,27 +6470,16 @@ export default function ReaderScreen() {
       </Modal>
 
       <TtsFullscreen
+        {...ttsPlaybackProps}
         visible={ttsFullscreenOpen && tts.active}
-        palette={palette}
-        accent={theme.colors.accent}
-        bookTitle={session?.book.title ?? '阅读'}
+        bookTitle={session.book.title}
         chapterTitle={currentChapter?.title ?? ''}
-        chapterLabel={session ? `第 ${chapterIndex + 1} / ${session.chapters.length} 章` : ''}
-        paragraphText={currentSpeechParagraph?.text ?? ''}
-        paused={tts.paused}
-        index={tts.index}
-        total={tts.total}
-        rate={speechRate}
-        engineLabel={SPEECH_ENGINE_LABELS[speechEngine]}
+        chapterLabel={`第 ${chapterIndex + 1} / ${session.chapters.length} 章`}
+        paragraph={currentSpeechParagraph}
+        paragraphs={ttsParagraphs}
         sleepMinutes={sleepMinutes}
         sleepUntil={sleepUntil}
-        onToggle={toggleSpeechPause}
-        onPrevious={previousSpeech}
-        onNext={nextSpeech}
-        onStop={stopSpeech}
-        onRateChange={setSpeechRate}
         onSleepChange={handleSleepChange}
-        onOpenSettings={openTtsPanel}
         onClose={() => setTtsFullscreenOpen(false)}
       />
 
@@ -6845,7 +6487,6 @@ export default function ReaderScreen() {
         visible={ttsOpen}
         palette={palette}
         bottomInset={insets.bottom}
-        accent={theme.colors.accent}
         active={tts.active}
         engine={speechEngine}
         voiceId={speechVoiceId}
@@ -6873,7 +6514,7 @@ export default function ReaderScreen() {
         palette={palette}
         bottomInset={insets.bottom}
         accent={theme.colors.accent}
-        active={autoReading}
+        active={autoReadActive}
         mode={autoReadMode}
         seconds={autoReadSeconds}
         sleepMinutes={sleepMinutes}
@@ -6992,11 +6633,18 @@ const styles = StyleSheet.create({
   topActionButton: {
     width: 40,
   },
-  bottomBar: {
+  bottomBarStack: {
     position: 'absolute',
-    paddingTop: 4,
-    paddingBottom: 2,
+    gap: 8,
+  },
+  progressCard: {
     borderRadius: BOTTOM_BAR_RADIUS,
+    paddingTop: 6,
+    paddingBottom: 6,
+  },
+  toolbarCard: {
+    borderRadius: BOTTOM_BAR_RADIUS,
+    paddingVertical: 4,
   },
   audioBar: {
     paddingHorizontal: 12,
@@ -7005,14 +6653,14 @@ const styles = StyleSheet.create({
   },
   bottomProgress: {
     paddingHorizontal: 8,
+    paddingBottom: 2,
   },
   toolbarRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 4,
-  },
-  bottomActionButton: {
-    flex: 1,
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -7024,83 +6672,11 @@ const styles = StyleSheet.create({
   catalogOverlay: {
     flex: 1,
     justifyContent: 'flex-end',
+    alignItems: 'center',
   },
   catalogSheet: {
     width: '100%',
     overflow: 'hidden',
-  },
-  catalogSheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  catalogHeaderSpacer: {
-    flex: 1,
-  },
-  catalogBook: {
-    paddingTop: 12,
-    paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  catalogBookRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  catalogCover: {
-    width: 64,
-    height: 88,
-  },
-  catalogBookInfo: {
-    flex: 1,
-    justifyContent: 'center',
-    gap: 4,
-  },
-  catalogAuthorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  catalogAuthorText: {
-    flexShrink: 1,
-  },
-  catalogListWrap: {
-    flex: 1,
-  },
-  catalogSearchWrap: {
-    height: 38,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: 10,
-  },
-  catalogEmpty: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 48,
-    gap: 6,
-  },
-  catalogScrollbar: {
-    position: 'absolute',
-    top: 4,
-    bottom: 4,
-    right: 2,
-    width: 6,
-    borderRadius: 3,
-  },
-  catalogScrollbarThumb: {
-    width: 6,
-    borderRadius: 3,
-  },
-  catalogHeaderActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 18,
   },
   catalogMenu: {
     position: 'absolute',
@@ -7123,23 +6699,8 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     marginHorizontal: 12,
   },
-  catalogRow: {
-    height: CATALOG_ROW_HEIGHT,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  catalogVolumeRow: {
-    height: CATALOG_VOLUME_ROW_HEIGHT,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-  },
-  catalogText: {
-    flex: 1,
-  },
   bookmarkRow: {
-    minHeight: CATALOG_ROW_HEIGHT,
+    minHeight: 62,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

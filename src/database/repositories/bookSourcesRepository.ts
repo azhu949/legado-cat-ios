@@ -3,18 +3,24 @@ import type { SqlDatabase, SqlParams } from '../sqlite';
 import {
   mapBookSourceGroupRow,
   mapBookSourceOptionRow,
+  mapBookSourceOrderRow,
   mapBookSourceRow,
+  mapBookSourceSummaryRow,
   mapBookSourceToParams,
   type BookSourceGroupRow,
   type BookSourceOptionRow,
+  type BookSourceOrderRow,
   type BookSourceRow,
+  type BookSourceSummaryRow,
 } from './mappers';
 import type {
   BookSourceOption,
+  BookSourceOrderItem,
   BookSourceQuery,
   BookSourceRepository,
   BookSourceSortDirection,
   BookSourceSortKey,
+  BookSourceSummary,
 } from './types';
 
 const DEFAULT_LIMIT = 2000;
@@ -79,6 +85,28 @@ export function createBookSourceRepository(db: SqlDatabase): BookSourceRepositor
       );
 
       return rows.map(mapBookSourceRow);
+    },
+
+    async listForOrder(): Promise<BookSourceOrderItem[]> {
+      // 手动排序需要完整的顺序，但不需要加载每条书源的规则全文。
+      const rows = await db.getAllAsync<BookSourceOrderRow>(
+        `SELECT id, name, enabled, group_id, weight FROM book_sources
+         ORDER BY ${buildSourceOrder('weight', 'desc')}`,
+      );
+      return rows.map(mapBookSourceOrderRow);
+    },
+
+    async listSummaries(query: BookSourceQuery = {}): Promise<BookSourceSummary[]> {
+      const { where, params } = buildSourceFilter(query);
+      // SQLite 的负数 LIMIT 表示不截断，完整规则查询仍保留原有上限。
+      params.push(query.limit ?? -1);
+      const rows = await db.getAllAsync<BookSourceSummaryRow>(
+        `SELECT id, name, url, enabled, group_id, last_error, respond_time, book_source_comment
+         FROM book_sources ${where} ORDER BY ${buildSourceOrder(query.sort, query.sortDirection)} LIMIT ?`,
+        params,
+      );
+
+      return rows.map(mapBookSourceSummaryRow);
     },
 
     async listOptions(query: BookSourceQuery = {}): Promise<BookSourceOption[]> {

@@ -1,27 +1,29 @@
 /**
- * 朗读面板：引擎、系统音色、HTTP 接口配置、语速、按页朗读与朗读定时。
- *
- * 面板本身不持有定时器，朗读与定时状态都交给阅读页，
- * 关闭面板后朗读继续按当前设置运行。
+ * 朗读设置首页保留播放和常用选项，音色、HTTP 引擎与背景音乐在面板内选择。
+ * 朗读与定时状态由阅读页管理，关掉面板后继续生效。
  */
 
-import { X } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import { SymbolView } from 'expo-symbols';
+import { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Platform, Pressable, StyleSheet } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
+import {
+  ReaderSegmentedControl,
+  SettingsGroup,
+  SettingsRow,
+  SettingsSliderRow,
+  SettingsSwitchRow,
+  useReaderPanelColors,
+  type ReaderPanelColors,
+} from '@/features/reader/components/ReaderSettingsControls';
+import {
+  ReaderSettingsSheet,
+  useReaderSettingsPages,
+} from '@/features/reader/components/ReaderSettingsSheet';
+import { TtsBgmRow, TtsBgmSection } from '@/features/reader/components/TtsBgmSection';
 import { EDGE_VOICES } from '@/features/reader/tts/edgeVoices';
 import { HTTP_TTS_PLACEHOLDER_HINT } from '@/features/reader/tts/httpTts';
-import { RateSlider } from '@/features/reader/components/RateSlider';
-import { TtsBgmSection } from '@/features/reader/components/TtsBgmSection';
 import { listReaderTtsVoices, type ReaderTtsVoice } from '@/features/reader/tts/useReaderTts';
 import {
   SLEEP_TIMER_OPTIONS,
@@ -37,7 +39,6 @@ interface TtsPanelProps {
   visible: boolean;
   palette: ReaderPalette;
   bottomInset: number;
-  accent: string;
   active: boolean;
   engine: SpeechEngine;
   voiceId: string;
@@ -60,12 +61,17 @@ interface TtsPanelProps {
   onClose: () => void;
 }
 
-interface ChipProps {
-  label: string;
-  selected: boolean;
-  palette: ReaderPalette;
-  onPress: () => void;
-}
+type TtsPage = 'main' | 'voice' | 'bgm';
+
+const ENGINE_SEGMENTS = SPEECH_ENGINE_ORDER.map((value) => ({
+  value,
+  label: SPEECH_ENGINE_LABELS[value],
+}));
+
+const TIMER_SEGMENTS = [
+  { value: 0, label: '关闭' },
+  ...SLEEP_TIMER_OPTIONS.map((value) => ({ value, label: `${value} 分钟` })),
+];
 
 /** 中文朗读只保留系统默认与 Li-mu，其它系统音色读中文效果不理想 */
 const KEPT_VOICE_PATTERN = /li[-_\s]?mu/i;
@@ -74,42 +80,59 @@ function isKeptVoice(voice: ReaderTtsVoice): boolean {
   return KEPT_VOICE_PATTERN.test(voice.name) || KEPT_VOICE_PATTERN.test(voice.id);
 }
 
-function Chip({ label, selected, palette, onPress }: ChipProps) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      style={[
-        styles.chip,
-        {
-          borderColor: selected ? palette.text : palette.separator,
-          backgroundColor: selected ? palette.separator : 'transparent',
-        },
-      ]}
-    >
-      <AppText
-        style={{
-          color: selected ? palette.text : palette.mutedText,
-          fontSize: 13,
-          fontWeight: selected ? '600' : '400',
-        }}
-      >
-        {label}
-      </AppText>
-    </Pressable>
-  );
-}
-
 function formatRate(rate: number): string {
   return `${rate.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}x`;
+}
+
+/** 只在定时区域可见且计时中刷新，重新设置定时或返回首页时立即计算剩余时间。 */
+function TtsSleepTimer({
+  colors,
+  sleepMinutes,
+  sleepUntil,
+  onSleepChange,
+}: Pick<TtsPanelProps, 'sleepMinutes' | 'sleepUntil' | 'onSleepChange'> & {
+  colors: ReaderPanelColors;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (sleepUntil === null) {
+      return;
+    }
+
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [sleepUntil]);
+
+  const remainingMinutes =
+    sleepUntil === null ? 0 : Math.max(0, Math.ceil((sleepUntil - now) / 60_000));
+
+  return (
+    <SettingsGroup
+      colors={colors}
+      inset={false}
+      header="朗读定时"
+      footer={
+        sleepUntil === null
+          ? '到时会停止朗读和自动阅读。'
+          : `剩余约 ${remainingMinutes} 分钟，到时停止朗读和自动阅读。`
+      }
+    >
+      <ReaderSegmentedControl
+        colors={colors}
+        options={TIMER_SEGMENTS}
+        value={sleepMinutes}
+        onChange={onSleepChange}
+        accessibilityLabel="朗读定时"
+      />
+    </SettingsGroup>
+  );
 }
 
 export function TtsPanel({
   visible,
   palette,
   bottomInset,
-  accent,
   active,
   engine,
   voiceId,
@@ -131,43 +154,32 @@ export function TtsPanel({
   onSleepChange,
   onClose,
 }: TtsPanelProps) {
-  const [voices, setVoices] = useState<ReaderTtsVoice[]>([]);
-  const [voicesLoading, setVoicesLoading] = useState(false);
-  const voicesLoadedRef = useRef(false);
-  const [now, setNow] = useState(() => Date.now());
-  /** 拖动中的预览值；松手后清空，回到 store 里的语速 */
+  const colors = useReaderPanelColors(palette);
+  const { page, pushPage, navigation } = useReaderSettingsPages<TtsPage>(visible, 'main');
+  const [voices, setVoices] = useState<ReaderTtsVoice[] | null>(Platform.OS === 'web' ? [] : null);
   const [previewRate, setPreviewRate] = useState<number | null>(null);
 
-  // 系统音色只加载一次，装好语音引擎后重启应用即可刷新
+  // 只缓存加载完成的音色，读取期间关闭面板时，下次打开仍可重新读取。
   useEffect(() => {
-    if (!visible || Platform.OS === 'web' || voicesLoadedRef.current) {
+    if (!visible || voices !== null) {
       return;
     }
 
     let cancelled = false;
-    voicesLoadedRef.current = true;
-    setVoicesLoading(true);
-
-    void listReaderTtsVoices()
-      .then((items) => {
-        if (!cancelled) {
-          setVoices(items);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setVoicesLoading(false);
-        }
-      });
+    void listReaderTtsVoices().then((items) => {
+      if (!cancelled) {
+        setVoices(items);
+      }
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [visible]);
+  }, [visible, voices]);
 
   // 之前保存的其它系统音色不再展示，加载完成后回到系统默认
   useEffect(() => {
-    if (!visible || engine !== 'system' || voices.length === 0 || !voiceId) {
+    if (!visible || engine !== 'system' || !voices?.length || !voiceId) {
       return;
     }
 
@@ -178,21 +190,8 @@ export function TtsPanel({
     }
   }, [engine, onVoiceChange, visible, voiceId, voices]);
 
-  // 面板打开期间刷新定时倒计时；关闭后停掉，避免无意义的重渲染
-  useEffect(() => {
-    if (!visible || sleepUntil === null) {
-      return;
-    }
-
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [sleepUntil, visible]);
-
-  const remainingMinutes =
-    sleepUntil === null ? 0 : Math.max(0, Math.ceil((sleepUntil - now) / 60_000));
-  const labelStyle = { color: palette.mutedText, fontSize: 13 };
   const preferredVoices = useMemo(() => {
-    const matched = voices.filter(isKeptVoice);
+    const matched = (voices ?? []).filter(isKeptVoice);
     const groups = new Map<string, ReaderTtsVoice>();
 
     for (const voice of matched) {
@@ -229,319 +228,194 @@ export function TtsPanel({
   }, [voiceId, voices]);
   const displayRate = previewRate ?? rate;
 
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[styles.overlay, { backgroundColor: palette.scrim }]}
-      >
-        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+  const loading = engine === 'system' && voices === null;
+  const voiceTitle = engine === 'http' ? 'HTTP 引擎' : '音色';
+  const playbackLabel = active ? '停止朗读' : '开始朗读本章';
+  const { choices, selectedId, selectVoice, footer } = {
+    system: {
+      choices: [{ id: '', name: '系统默认' }, ...preferredVoices],
+      selectedId: voiceId,
+      selectVoice: onVoiceChange,
+      footer:
+        preferredVoices.length > 0
+          ? '可选系统默认或 Li-mu 音色。朗读中切换音色会重读当前段。'
+          : '当前系统未安装 Li-mu 音色，将使用系统默认中文语音。',
+    },
+    edge: {
+      choices: EDGE_VOICES,
+      selectedId: edgeVoiceId,
+      selectVoice: onEdgeVoiceChange,
+      footer: '语速由在线服务调整。朗读中切换音色或语速会重读当前段。',
+    },
+    http: {
+      choices: httpTtsEngines,
+      selectedId: httpTtsEngineId,
+      selectVoice: onHttpTtsEngineChange,
+      footer: '切换接口会停止当前朗读。',
+    },
+  }[engine];
+  const optionName = (item: { id: string; name: string }) =>
+    item.name || (engine === 'http' ? '未命名接口' : item.id);
+  const selected = choices.find((item) => item.id === selectedId) ?? choices[0];
+  const selectedName = selected ? optionName(selected) : '未配置';
+  const voiceSummary =
+    engine === 'edge' ? selectedName.replace('（', ' · ').replace('）', '') : selectedName;
 
-        <View
-          style={[
-            styles.panel,
-            {
-              backgroundColor: palette.background,
-              borderTopColor: palette.separator,
-              paddingBottom: bottomInset + 20,
-            },
-          ]}
+  const renderVoicePage = () => (
+    <>
+      {loading ? (
+        <SettingsGroup colors={colors}>
+          <SettingsRow
+            colors={colors}
+            label="正在读取系统音色…"
+            accessory={<ActivityIndicator size="small" color={colors.secondary} />}
+          />
+        </SettingsGroup>
+      ) : choices.length > 0 ? (
+        <SettingsGroup colors={colors} separatorInset={44} footer={footer}>
+          {choices.map((item) => (
+            <SettingsRow
+              key={item.id}
+              colors={colors}
+              label={optionName(item)}
+              checked={selected?.id === item.id}
+              onPress={() => selectVoice(item.id)}
+            />
+          ))}
+        </SettingsGroup>
+      ) : null}
+
+      {engine === 'http' ? (
+        <SettingsGroup
+          colors={colors}
+          header={httpTtsEngines.length === 0 ? '尚未配置接口，请先添加 HTTP 引擎。' : undefined}
+          footer={`${HTTP_TTS_PLACEHOLDER_HINT}\n接口需直接返回音频字节（mp3 / wav / m4a / ogg），单段不超过 8 MB。`}
         >
-          <View style={styles.header}>
-            <AppText style={{ color: palette.text, fontSize: 16, fontWeight: '600' }}>朗读</AppText>
+          <SettingsRow
+            colors={colors}
+            label="管理 HTTP 引擎"
+            accessibilityLabel="管理 HTTP TTS 引擎"
+            tone="accent"
+            chevron
+            onPress={onManageHttpEngines}
+          />
+        </SettingsGroup>
+      ) : null}
+    </>
+  );
 
-            <Pressable
-              onPress={onClose}
-              hitSlop={10}
-              accessibilityRole="button"
-              accessibilityLabel="关闭朗读面板"
-            >
-              <X size={20} color={palette.text} strokeWidth={2} />
-            </Pressable>
-          </View>
+  const renderMainPage = () => (
+    <>
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityLabel={playbackLabel}
+        style={({ pressed }) => [
+          styles.playback,
+          { backgroundColor: active ? colors.control : colors.text },
+          pressed && styles.pressed,
+        ]}
+      >
+        <SymbolView
+          name={active ? 'stop.fill' : 'play.fill'}
+          size={16}
+          tintColor={active ? colors.danger : palette.background}
+        />
+        <AppText variant="headline" style={{ color: active ? colors.text : palette.background }}>
+          {playbackLabel}
+        </AppText>
+      </Pressable>
 
-          <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-            <Pressable
-              onPress={onToggle}
-              accessibilityRole="button"
-              accessibilityLabel={active ? '停止朗读' : '开始朗读本章'}
-              style={[
-                styles.primaryButton,
-                {
-                  backgroundColor: active ? palette.separator : palette.text,
-                  borderColor: palette.separator,
-                },
-              ]}
-            >
-              <AppText
-                style={{
-                  color: active ? palette.text : palette.background,
-                  fontSize: 15,
-                  fontWeight: '600',
-                }}
-              >
-                {active ? '停止朗读' : '开始朗读本章'}
-              </AppText>
-            </Pressable>
+      <ReaderSegmentedControl
+        colors={colors}
+        options={ENGINE_SEGMENTS}
+        value={engine}
+        onChange={onEngineChange}
+        accessibilityLabel="朗读引擎"
+      />
 
-            <AppText style={[styles.sectionLabel, labelStyle]}>朗读引擎</AppText>
+      <SettingsGroup
+        colors={colors}
+        footer={engine === 'edge' ? '需要联网，正文会发送给微软进行语音合成。' : undefined}
+      >
+        <SettingsRow
+          colors={colors}
+          label={voiceTitle}
+          value={loading ? '正在读取…' : voiceSummary}
+          chevron
+          onPress={() => pushPage('voice')}
+        />
+        <SettingsSliderRow
+          colors={colors}
+          label="朗读语速"
+          value={displayRate}
+          valueText={formatRate(displayRate)}
+          {...SPEECH_RATE_RANGE}
+          onPreview={setPreviewRate}
+          onCommit={(next) => {
+            setPreviewRate(null);
+            onRateChange(next);
+          }}
+        />
+      </SettingsGroup>
 
-            <View style={styles.chipRow}>
-              {SPEECH_ENGINE_ORDER.map((key) => (
-                <Chip
-                  key={key}
-                  label={SPEECH_ENGINE_LABELS[key]}
-                  selected={engine === key}
-                  palette={palette}
-                  onPress={() => onEngineChange(key)}
-                />
-              ))}
-            </View>
+      <SettingsGroup
+        colors={colors}
+        footer="按页朗读时，每页读完会自动翻页并稍作停顿。滚动模式和选中文字朗读时无效。"
+      >
+        <TtsBgmRow colors={colors} onPress={() => pushPage('bgm')} />
+        <SettingsSwitchRow
+          colors={colors}
+          label="按页朗读"
+          value={readAloudByPage}
+          onValueChange={onReadAloudByPageChange}
+        />
+      </SettingsGroup>
 
-            {engine === 'system' ? (
-              <>
-                <AppText style={[styles.sectionLabel, labelStyle]}>音色</AppText>
+      <TtsSleepTimer
+        key={sleepUntil}
+        colors={colors}
+        sleepMinutes={sleepMinutes}
+        sleepUntil={sleepUntil}
+        onSleepChange={onSleepChange}
+      />
+    </>
+  );
 
-                {voicesLoading ? (
-                  <AppText style={[styles.hint, labelStyle]}>正在读取系统音色…</AppText>
-                ) : (
-                  <>
-                    <View style={styles.chipRow}>
-                      <Chip
-                        label="系统"
-                        selected={voiceId.length === 0}
-                        palette={palette}
-                        onPress={() => onVoiceChange('')}
-                      />
-
-                      {preferredVoices.map((voice) => (
-                        <Chip
-                          key={voice.id}
-                          label={voice.name || voice.id}
-                          selected={voiceId === voice.id}
-                          palette={palette}
-                          onPress={() => onVoiceChange(voice.id)}
-                        />
-                      ))}
-                    </View>
-
-                    <AppText style={[styles.hint, labelStyle]}>
-                      {preferredVoices.length > 0
-                        ? '只保留系统默认与 Li-mu 音色，朗读中切换会重读当前段。'
-                        : '当前系统未安装 Li-mu 音色，将使用系统默认中文语音。'}
-                    </AppText>
-                  </>
-                )}
-              </>
-            ) : engine === 'edge' ? (
-              <>
-                <AppText style={[styles.sectionLabel, labelStyle]}>音色</AppText>
-
-                <View style={styles.chipRow}>
-                  {EDGE_VOICES.map((voice) => (
-                    <Chip
-                      key={voice.id}
-                      label={voice.name}
-                      selected={edgeVoiceId === voice.id}
-                      palette={palette}
-                      onPress={() => onEdgeVoiceChange(voice.id)}
-                    />
-                  ))}
-                </View>
-
-                <AppText style={[styles.hint, labelStyle]}>
-                  需要联网，正文会发送给微软进行语音合成；语速由合成服务调整，朗读中切换音色或语速会重读当前段。
-                </AppText>
-              </>
-            ) : (
-              <>
-                <AppText style={[styles.sectionLabel, labelStyle]}>HTTP 引擎</AppText>
-
-                {httpTtsEngines.length === 0 ? (
-                  <AppText style={[styles.hint, labelStyle]}>
-                    还没有配置 HTTP TTS 引擎，点下方按钮添加接口地址、请求头与请求体。
-                  </AppText>
-                ) : (
-                  <View style={styles.chipRow}>
-                    {httpTtsEngines.map((item) => (
-                      <Chip
-                        key={item.id}
-                        label={item.name || '未命名接口'}
-                        selected={(httpTtsEngineId || httpTtsEngines[0]?.id) === item.id}
-                        palette={palette}
-                        onPress={() => onHttpTtsEngineChange(item.id)}
-                      />
-                    ))}
-                  </View>
-                )}
-
-                <Pressable
-                  onPress={onManageHttpEngines}
-                  accessibilityRole="button"
-                  accessibilityLabel="管理 HTTP TTS 引擎"
-                  style={[styles.manageButton, { borderColor: palette.separator }]}
-                >
-                  <AppText style={{ color: palette.text, fontSize: 13 }}>管理 HTTP 引擎</AppText>
-                </Pressable>
-
-                <AppText style={[styles.hint, labelStyle]}>{HTTP_TTS_PLACEHOLDER_HINT}</AppText>
-                <AppText style={[styles.hint, labelStyle]}>
-                  接口需直接返回音频字节（mp3 / wav / m4a / ogg），单段不超过 8MB。
-                </AppText>
-              </>
-            )}
-
-            <AppText style={[styles.sectionLabel, labelStyle]}>语速</AppText>
-
-            <View style={styles.sliderRow}>
-              <RateSlider
-                value={displayRate}
-                min={SPEECH_RATE_RANGE.min}
-                max={SPEECH_RATE_RANGE.max}
-                step={SPEECH_RATE_RANGE.step}
-                accent={accent}
-                trackColor={palette.separator}
-                onPreview={setPreviewRate}
-                onCommit={(next) => {
-                  setPreviewRate(null);
-                  onRateChange(next);
-                }}
-              />
-              <AppText
-                style={{ color: palette.text, fontSize: 13, minWidth: 44, textAlign: 'right' }}
-              >
-                {formatRate(displayRate)}
-              </AppText>
-            </View>
-
-            <AppText style={[styles.sectionLabel, labelStyle]}>按页朗读</AppText>
-
-            <View style={styles.chipRow}>
-              <Chip
-                label="关闭"
-                selected={!readAloudByPage}
-                palette={palette}
-                onPress={() => onReadAloudByPageChange(false)}
-              />
-              <Chip
-                label="按页"
-                selected={readAloudByPage}
-                palette={palette}
-                onPress={() => onReadAloudByPageChange(true)}
-              />
-            </View>
-
-            <AppText style={[styles.hint, labelStyle]}>
-              分页模式下每页单独朗读，读完自动翻到下一页并停顿一下；滚动模式与选择文字朗读时不生效。
-            </AppText>
-
-            <TtsBgmSection palette={palette} accent={accent} />
-
-            <AppText style={[styles.sectionLabel, labelStyle]}>朗读定时</AppText>
-
-            <View style={styles.chipRow}>
-              <Chip
-                label="关闭"
-                selected={sleepMinutes <= 0}
-                palette={palette}
-                onPress={() => onSleepChange(0)}
-              />
-
-              {SLEEP_TIMER_OPTIONS.map((minutes) => (
-                <Chip
-                  key={minutes}
-                  label={`${minutes} 分钟`}
-                  selected={sleepMinutes === minutes}
-                  palette={palette}
-                  onPress={() => onSleepChange(minutes)}
-                />
-              ))}
-            </View>
-
-            {sleepUntil === null ? (
-              <AppText style={[styles.hint, labelStyle]}>到时间后会停止自动阅读与朗读。</AppText>
-            ) : (
-              <AppText style={[styles.hint, { color: palette.text, fontSize: 13 }]}>
-                剩余约 {remainingMinutes} 分钟，到时间后停止自动阅读与朗读。
-              </AppText>
-            )}
-          </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+  return (
+    <ReaderSettingsSheet
+      visible={visible}
+      palette={palette}
+      colors={colors}
+      bottomInset={bottomInset}
+      title={page === 'main' ? '朗读设置' : page === 'bgm' ? '背景音乐' : voiceTitle}
+      closeLabel="关闭朗读设置"
+      pageKey={page}
+      layout={page === 'main' ? 'main' : 'menu'}
+      navigation={navigation}
+      onClose={onClose}
+    >
+      {page === 'main' ? (
+        renderMainPage()
+      ) : page === 'voice' ? (
+        renderVoicePage()
+      ) : (
+        <TtsBgmSection colors={colors} />
+      )}
+    </ReaderSettingsSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  panel: {
-    maxHeight: '88%',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  header: {
+  playback: {
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 4,
-  },
-  primaryButton: {
-    marginTop: 16,
-    height: 44,
+    gap: 8,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 14,
   },
-  sectionLabel: {
-    marginTop: 16,
-    marginBottom: 8,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  manageButton: {
-    marginTop: 10,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  input: {
-    minHeight: 42,
-    borderRadius: 10,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 13,
-  },
-  multilineInput: {
-    minHeight: 72,
-    textAlignVertical: 'top',
-  },
-  sliderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 4,
-  },
-  hint: {
-    marginTop: 12,
-    lineHeight: 18,
+  pressed: {
+    opacity: 0.6,
   },
 });

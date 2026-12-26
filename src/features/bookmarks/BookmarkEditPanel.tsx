@@ -1,19 +1,21 @@
-import { Check, Trash2 } from 'lucide-react-native';
-import { useState } from 'react';
+import { Button, HStack, Host, Image } from '@expo/ui/swift-ui';
 import {
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+  accessibilityAddTraits,
+  accessibilityLabel,
+  buttonStyle,
+  contentShape,
+  disabled,
+  font,
+  frame,
+  shapes,
+} from '@expo/ui/swift-ui/modifiers';
+import { useState } from 'react';
+import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { FormField } from '@/components/ui/FormField';
+import { TextButton } from '@/components/ui/TextButton';
 import type { Bookmark, BookmarkStyle } from '@/domain';
 import { BOOKMARK_STYLE_OPTIONS } from '@/features/bookmarks/bookmarkStyles';
 import { removeBookmark, updateBookmark } from '@/services/bookmarks';
@@ -23,8 +25,8 @@ import { getErrorMessage } from '@/utils/errors';
 /**
  * 书签编辑面板：修改备注与颜色样式，或删除书签。
  *
- * 以绝对定位覆盖层渲染，不新建原生 Modal，便于直接嵌在阅读器目录弹层内，
- * 也用于跨书书签列表页。调用方按 bookmark.id 设置 key，切换书签时重置草稿。
+ * 阅读器在目录内直接嵌入，跨书书签列表则在系统 Modal 内展示。
+ * 调用方按 bookmark.id 设置 key，切换书签时重置草稿。
  */
 
 interface BookmarkEditPanelProps {
@@ -94,6 +96,7 @@ export function BookmarkEditPanel({
 
   return (
     <KeyboardAvoidingView
+      accessibilityViewIsModal
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       style={[StyleSheet.absoluteFill, styles.root, { backgroundColor: theme.colors.background }]}
     >
@@ -107,35 +110,32 @@ export function BookmarkEditPanel({
           },
         ]}
       >
-        <Pressable
-          onPress={onClose}
-          disabled={saving}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="取消编辑书签"
-          style={styles.headerAction}
-        >
-          <AppText variant="body" color="accent">
-            取消
-          </AppText>
-        </Pressable>
+        <View style={{ width: theme.layout.minTouchTarget * 2 }}>
+          <TextButton
+            label="取消"
+            onPress={onClose}
+            disabled={saving}
+            accessibilityLabel="取消编辑书签"
+            size="body"
+            fullWidth
+          />
+        </View>
 
         <AppText variant="headline" numberOfLines={1} style={styles.headerTitle}>
           编辑书签
         </AppText>
 
-        <Pressable
-          onPress={() => void handleSave()}
-          disabled={saving}
-          hitSlop={10}
-          accessibilityRole="button"
-          accessibilityLabel="保存书签"
-          style={[styles.headerAction, styles.headerActionEnd]}
-        >
-          <AppText variant="body" color="accent" style={styles.saveLabel}>
-            {saving ? '保存中' : '保存'}
-          </AppText>
-        </Pressable>
+        <View style={{ width: theme.layout.minTouchTarget * 2 }}>
+          <TextButton
+            label="保存"
+            onPress={() => void handleSave()}
+            busy={saving}
+            accessibilityLabel={saving ? '正在保存书签' : '保存书签'}
+            size="body"
+            weight="semibold"
+            fullWidth
+          />
+        </View>
       </View>
 
       <ScrollView
@@ -161,15 +161,12 @@ export function BookmarkEditPanel({
               原文摘录
             </AppText>
             <View
-              style={[
-                styles.excerptBox,
-                {
-                  backgroundColor: theme.colors.fill,
-                  borderRadius: theme.radius.sm,
-                  padding: theme.spacing.md,
-                  marginTop: theme.spacing.xs,
-                },
-              ]}
+              style={{
+                backgroundColor: theme.colors.fill,
+                borderRadius: theme.radius.sm,
+                padding: theme.spacing.md,
+                marginTop: theme.spacing.xs,
+              }}
             >
               <AppText variant="subheadline" color="secondaryLabel">
                 {bookmark.excerpt}
@@ -192,38 +189,44 @@ export function BookmarkEditPanel({
             样式
           </AppText>
 
-          <View style={styles.styleRow}>
-            {BOOKMARK_STYLE_OPTIONS.map((option) => {
-              const selected = draftStyle === option.value;
+          <Host
+            matchContents={{ vertical: true }}
+            ignoreSafeArea="container"
+            colorScheme={theme.scheme}
+            style={{ marginTop: theme.spacing.sm }}
+          >
+            <HStack spacing={0} modifiers={[disabled(saving)]}>
+              {BOOKMARK_STYLE_OPTIONS.map((option) => {
+                const selected = draftStyle === option.value;
 
-              return (
-                <Pressable
-                  key={option.value}
-                  onPress={() => setDraftStyle(option.value)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${option.label}书签样式`}
-                  accessibilityState={{ selected }}
-                  hitSlop={4}
-                  style={[
-                    styles.styleOption,
-                    {
-                      borderColor: selected ? theme.colors.label : 'transparent',
-                      borderRadius: theme.radius.pill,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.styleSwatch,
-                      { backgroundColor: option.color, borderRadius: theme.radius.pill },
+                return (
+                  <Button
+                    key={option.value}
+                    onPress={() => setDraftStyle(option.value)}
+                    modifiers={[
+                      buttonStyle('plain'),
+                      accessibilityLabel(`${option.label}书签样式`),
+                      ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
                     ]}
                   >
-                    {selected ? <Check size={16} color="#FFFFFF" strokeWidth={3} /> : null}
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <Image
+                      systemName={selected ? 'checkmark.circle.fill' : 'circle.fill'}
+                      color={option.color}
+                      modifiers={[
+                        font({ size: theme.typography.largeTitle.fontSize }),
+                        frame({
+                          minWidth: theme.layout.minTouchTarget,
+                          maxWidth: theme.layout.maxContentWidth,
+                          minHeight: theme.layout.minTouchTarget,
+                        }),
+                        contentShape(shapes.rectangle()),
+                      ]}
+                    />
+                  </Button>
+                );
+              })}
+            </HStack>
+          </Host>
 
           <AppText variant="caption1" color="tertiaryLabel" style={{ marginTop: theme.spacing.xs }}>
             颜色用于书签列表标记与分页阅读时的书签角标
@@ -231,12 +234,14 @@ export function BookmarkEditPanel({
         </View>
 
         <View style={{ marginTop: theme.spacing.sm }}>
-          <AppButton
+          <TextButton
             label="删除书签"
-            variant="danger"
-            icon={Trash2}
+            color="danger"
+            symbol="trash"
+            size="body"
             onPress={handleDelete}
             disabled={saving}
+            fullWidth
           />
         </View>
       </ScrollView>
@@ -254,37 +259,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerAction: {
-    minWidth: 56,
-  },
-  headerActionEnd: {
-    alignItems: 'flex-end',
   },
   headerTitle: {
     flex: 1,
     textAlign: 'center',
-  },
-  saveLabel: {
-    fontWeight: '600',
-  },
-  excerptBox: {},
-  styleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 8,
-  },
-  styleOption: {
-    padding: 3,
-    borderWidth: 2,
-  },
-  styleSwatch: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

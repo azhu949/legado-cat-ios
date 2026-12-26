@@ -9,7 +9,7 @@ import { DEFAULT_HTTP_TTS_BODY, type PersistedHttpTtsMethod } from '@/services/p
  * 写入缓存目录后交给音频播放器逐段播放。
  *
  * 模板占位符：
- * - {text}    URL 编码后的正文，适合 query 与表单
+ * - {text} / {speakText} URL 编码后的正文，适合 query 与表单
  * - {rawText} 正文原文
  * - {jsonText} JSON 字符串转义后的正文（不含外层引号）
  * - {speed}   语速倍数，两位小数
@@ -35,20 +35,25 @@ export const HTTP_TTS_PLACEHOLDER_HINT =
 export function renderHttpTtsTemplate(template: string, text: string, speed: number): string {
   const jsonText = JSON.stringify(text).slice(1, -1);
 
-  return template.replace(/\{(text|rawText|jsonText|speed)\}/g, (match, key: string) => {
-    switch (key) {
-      case 'text':
-        return encodeURIComponent(text);
-      case 'rawText':
-        return text;
-      case 'jsonText':
-        return jsonText;
-      case 'speed':
-        return speed.toFixed(2);
-      default:
-        return match;
-    }
-  });
+  return template.replace(
+    /\{(text|speakText|rawText|jsonText|speed|speakSpeed)\}/g,
+    (match, key: string) => {
+      switch (key) {
+        case 'text':
+        case 'speakText':
+          return encodeURIComponent(text);
+        case 'rawText':
+          return text;
+        case 'jsonText':
+          return jsonText;
+        case 'speed':
+        case 'speakSpeed':
+          return speed.toFixed(2);
+        default:
+          return match;
+      }
+    },
+  );
 }
 
 function parseHeaders(raw: string): Record<string, string> {

@@ -36,6 +36,7 @@ import {
 } from '@/services/sourceLogin';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
+import { isLegadoHttpTtsLink, readLegadoDeepLinkSource } from '@/utils/legadoDeepLink';
 
 const SYMBOL_PATTERN = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B00}-\u{2BFF}]/gu;
 
@@ -93,12 +94,21 @@ export default function SourceLoginScreen() {
       const loginStatus = await readSourceLoginStatus(sourceId);
       setSourceName(loginStatus.sourceName);
       setStatus(loginStatus);
-      // 默认值来自 loginUi，已被用户保存过的取值优先。
-      setValues((previous) => ({
-        ...defaultLoginValues(loginStatus.fields),
-        ...loginStatus.loginInfo,
-        ...previous,
-      }));
+      setValues((previous) => {
+        const { fields, loginInfo, loginUiV2 } = loginStatus;
+        if (loginUiV2) {
+          return { ...defaultLoginValues(fields), ...loginInfo, ...previous };
+        }
+
+        // 旧版动态按钮会直接改写 loginInfo。表单只保留可编辑项，避免下次点击回写旧开关。
+        const next: Record<string, string> = {};
+        for (const field of fields) {
+          if (isLoginInputField(field) || isLoginSettingField(field)) {
+            next[field.name] = previous[field.name] ?? loginInfo[field.name] ?? field.defaultValue;
+          }
+        }
+        return next;
+      });
       setError(null);
     } catch (loadError) {
       setError(getErrorMessage(loadError));
@@ -300,6 +310,39 @@ export default function SourceLoginScreen() {
       setWebPage({ url: target, title: '网页登录', capture: true, resolve: null });
     },
     [openUrl],
+  );
+
+  /** 含遇见等书源网页登录完成后会通过 legado:// 深链打开专属 HTTP TTS 规则。 */
+  const handleWebPageNavigation = useCallback(
+    (event: { url: string }) => {
+      const target = event.url.trim();
+
+      if (!isLegadoHttpTtsLink(target)) {
+        return true;
+      }
+
+      const ruleUrl = readLegadoDeepLinkSource(target);
+      const closedPage = webPage;
+      closedPage?.resolve?.({ html: '', url: target });
+      setWebPage(null);
+      refreshAfterPageRef.current = false;
+
+      if (/^https?:\/\//i.test(ruleUrl ?? '')) {
+        router.push({
+          pathname: '/tts-engines',
+          params: { mode: 'deeplink', url: ruleUrl!, ts: String(Date.now()) },
+        });
+      } else {
+        setDialog({
+          title: '无法导入 TTS 规则',
+          message: '网页返回的 legado:// 链接缺少有效的 http 或 https 规则地址。',
+          tone: 'danger',
+        });
+      }
+
+      return false;
+    },
+    [router, webPage],
   );
 
   const handleLogin = useCallback(async () => {
@@ -893,6 +936,7 @@ export default function SourceLoginScreen() {
         page={webPage}
         capture={webPage?.capture === true || webPage?.resolve != null}
         captureHint="登录完成后点「完成并返回」：应用会读取页面可见 Cookie 写入当前源并重新检查登录状态；HttpOnly Cookie 无法读取。"
+        onShouldStartLoadWithRequest={handleWebPageNavigation}
         onClose={(html, meta) => {
           const closedPage = webPage;
           webPage?.resolve?.({ html, cookie: meta?.cookie, url: meta?.url });

@@ -34,6 +34,7 @@ interface WebViewProps {
   sharedCookiesEnabled?: boolean;
   setSupportMultipleWindows?: boolean;
   onLoadEnd?: () => void;
+  onShouldStartLoadWithRequest?: (event: { url: string }) => boolean;
   onMessage?: (event: { nativeEvent: { data: string } }) => void;
   style?: StyleProp<ViewStyle>;
 }
@@ -65,6 +66,8 @@ interface SourceWebPageProps {
   capture?: boolean;
   /** capture 模式下来源页面的提示语；不传使用设置页默认文案 */
   captureHint?: string;
+  /** 返回 false 可拦截网页导航，例如书源网页发起的 legado:// 导入深链。 */
+  onShouldStartLoadWithRequest?: (event: { url: string }) => boolean;
   /** 关闭时回传最终 HTML 与页面 Cookie、地址；点右上角关闭回传空串 */
   onClose: (html: string, meta?: { cookie?: string; url?: string }) => void;
 }
@@ -241,7 +244,13 @@ function PageNotice({ text }: { text: string }) {
  * 页面元素上，脚本需要把最终 HTML 取回去解析，所以这里提供「完成并返回」，
  * 由 WebView 回传 documentElement.outerHTML。
  */
-export function SourceWebPage({ page, capture = false, captureHint, onClose }: SourceWebPageProps) {
+export function SourceWebPage({
+  page,
+  capture = false,
+  captureHint,
+  onShouldStartLoadWithRequest,
+  onClose,
+}: SourceWebPageProps) {
   const theme = useAppTheme();
   const webRef = useRef<WebViewHandle>(null);
   const settledRef = useRef(false);
@@ -433,6 +442,7 @@ export function SourceWebPage({ page, capture = false, captureHint, onClose }: S
                 domStorageEnabled
                 sharedCookiesEnabled
                 setSupportMultipleWindows={false}
+                onShouldStartLoadWithRequest={onShouldStartLoadWithRequest}
                 onLoadEnd={() => {
                   if (activePageRef.current === page) setLoadedPage(page);
                 }}

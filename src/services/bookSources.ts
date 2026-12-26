@@ -4,9 +4,12 @@ import {
   createRepositories,
   getDatabase,
   type BookSourceOption,
+  type BookSourceOrderItem,
   type BookSourceQuery,
+  type BookSourceRepository,
   type BookSourceSortDirection,
   type BookSourceSortKey,
+  type BookSourceSummary,
   type Repositories,
 } from '@/database';
 import type { BookSource, BookSourceGroup } from '@/domain';
@@ -25,7 +28,13 @@ import { createId } from '@/utils/id';
 import { normalizeRespondTime } from '@/utils/timestamp';
 
 /** 书源选择列表的轻量投影类型，页面从服务层引用，避免直接依赖数据库层 */
-export type { BookSourceOption, BookSourceSortDirection, BookSourceSortKey };
+export type {
+  BookSourceOption,
+  BookSourceOrderItem,
+  BookSourceSortDirection,
+  BookSourceSortKey,
+  BookSourceSummary,
+};
 
 /**
  * 书源数据服务。
@@ -38,19 +47,21 @@ async function withRepositories<T>(task: (repositories: Repositories) => Promise
   return task(createRepositories(db));
 }
 
-export interface SourcesData {
-  sources: BookSource[];
+export interface SourcesData<T = BookSource> {
+  sources: T[];
   groups: BookSourceGroup[];
   /** 书源总数，不受搜索与分组筛选影响 */
   total: number;
   enabledCount: number;
 }
 
-export async function loadSources(query: BookSourceQuery = {}): Promise<SourcesData> {
+async function loadSourcesData<T>(
+  list: (repository: BookSourceRepository) => Promise<T[]>,
+): Promise<SourcesData<T>> {
   try {
     return await withRepositories(async (repositories) => {
       const [sources, groups, total, enabledCount] = await Promise.all([
-        repositories.sources.list(query),
+        list(repositories.sources),
         repositories.sources.listGroups(),
         repositories.sources.count(),
         repositories.sources.countEnabled(),
@@ -61,6 +72,16 @@ export async function loadSources(query: BookSourceQuery = {}): Promise<SourcesD
   } catch (error) {
     throw toAppError(error, 'DATABASE_QUERY_FAILED', '读取书源失败');
   }
+}
+
+export function loadSources(query: BookSourceQuery = {}): Promise<SourcesData> {
+  return loadSourcesData((repository) => repository.list(query));
+}
+
+export function loadSourceSummaries(
+  query: BookSourceQuery = {},
+): Promise<SourcesData<BookSourceSummary>> {
+  return loadSourcesData((repository) => repository.listSummaries(query));
 }
 
 /**
@@ -186,7 +207,7 @@ async function importLegadoSourcesTextUnsafe(
   if (enforceTextSizeLimit && isSourceTextTooLarge(text)) {
     throw new AppError(
       'VALIDATION_FAILED',
-      `书源文本超过 ${SOURCE_FILE_MAX_BYTES / 1024 / 1024}MB，请改用「从地址导入」`,
+      `书源文本超过 ${SOURCE_FILE_MAX_BYTES / 1024 / 1024}MB，请拆分文件后重试`,
     );
   }
 
@@ -595,9 +616,13 @@ function toPlaceholders(count: number): string {
 }
 
 /** 分批执行，避免单条 SQL 的参数数量超过 SQLite 上限 */
-async function forEachChunk<T>(items: T[], task: (chunk: T[]) => Promise<void>): Promise<void> {
-  for (let index = 0; index < items.length; index += BATCH_SIZE) {
-    await task(items.slice(index, index + BATCH_SIZE));
+async function forEachChunk<T>(
+  items: readonly T[],
+  task: (chunk: T[]) => Promise<void>,
+  batchSize = BATCH_SIZE,
+): Promise<void> {
+  for (let index = 0; index < items.length; index += batchSize) {
+    await task(items.slice(index, index + batchSize));
   }
 }
 
@@ -689,56 +714,24 @@ export async function deleteSources(ids: string[]): Promise<void> {
 }
 
 export interface SourceOrderData {
-  sources: BookSource[];
+  sources: BookSourceOrderItem[];
   groups: BookSourceGroup[];
 }
 
 /**
- * 读取用于手动排序的书源列表。
- *
- * 列表按 weight 倒序展示，但导入的书源 weight 通常全为 0，
- * 这种情况下先按当前顺序写入严格递减的连续权重，后续交换才有意义。
+ * 等待在途的书源写入完成。导入后常有大量相同权重，打开页面只读，
+ * 由用户首次调整顺序时一并写入连续权重。
  */
 export async function loadSourceOrder(): Promise<SourceOrderData> {
   return enqueueBookSourceWrite(async () => {
     try {
-      const db = await getDatabase();
-      const repositories = createRepositories(db);
-      const [sources, groups] = await Promise.all([
-        repositories.sources.list({ limit: 10000 }),
-        repositories.sources.listGroups(),
-      ]);
-
-      const ordered = sources.every((source, index) => {
-        const previous = sources[index - 1];
-        return index === 0 || (previous !== undefined && previous.weight > source.weight);
-      });
-
-      if (ordered) {
+      return await withRepositories(async ({ sources: repository }) => {
+        const [sources, groups] = await Promise.all([
+          repository.listForOrder(),
+          repository.listGroups(),
+        ]);
         return { sources, groups };
-      }
-
-      const total = sources.length;
-
-      await db.withExclusiveTransactionAsync(async (tx) => {
-        for (let index = 0; index < sources.length; index += 1) {
-          const source = sources[index];
-
-          if (!source) {
-            continue;
-          }
-
-          await tx.runAsync('UPDATE book_sources SET weight = ? WHERE id = ?', [
-            total - index,
-            source.id,
-          ]);
-        }
       });
-
-      return {
-        sources: sources.map((source, index) => ({ ...source, weight: total - index })),
-        groups,
-      };
     } catch (error) {
       throw toAppError(error, 'DATABASE_QUERY_FAILED', '读取书源排序失败');
     }
@@ -758,12 +751,20 @@ export async function updateSourceWeights(
       const db = await getDatabase();
 
       await db.withExclusiveTransactionAsync(async (tx) => {
-        for (const entry of entries) {
-          await tx.runAsync('UPDATE book_sources SET weight = ? WHERE id = ?', [
-            entry.weight,
-            entry.id,
-          ]);
-        }
+        // 每条占用两个绑定参数。一次提交一批，避免逐条跨原生桥调用。
+        await forEachChunk(
+          entries,
+          async (chunk) => {
+            const values = chunk.map(() => '(?, ?)').join(', ');
+            await tx.runAsync(
+              `WITH changes(source_id, new_weight) AS (VALUES ${values})
+               UPDATE book_sources SET weight = changes.new_weight
+               FROM changes WHERE book_sources.id = changes.source_id`,
+              chunk.flatMap(({ id, weight }) => [id, weight]),
+            );
+          },
+          BATCH_SIZE / 2,
+        );
       });
     } catch (error) {
       throw toAppError(error, 'DATABASE_QUERY_FAILED', '保存书源排序失败');
@@ -1077,13 +1078,21 @@ export async function removeSourceErrorComment(sourceId: string): Promise<void> 
   });
 }
 
-/** 远程书源文件大小上限：规则集合通常 1~4MB，超过直接拒绝 */
-export const SOURCE_FILE_MAX_BYTES = 8 * 1024 * 1024;
+/**
+ * 书源文件与远程地址导入的大小上限。
+ *
+ * 多书源合集经常包含几千条规则，8MB 对这类合法文件过于严格。保留一个明确的
+ * 上限，避免网络响应、JSON 解析与批量落库在移动设备上无限放大内存占用。
+ */
+export const SOURCE_FILE_MAX_BYTES = 64 * 1024 * 1024;
+
+/** 受控粘贴输入框的大小上限，避免把大型合集同步塞进文本框导致主线程卡顿。 */
+export const SOURCE_TEXT_INPUT_MAX_BYTES = 8 * 1024 * 1024;
 
 /** 书源地址长度上限，与订阅记录保存地址的长度保持一致 */
 const SOURCE_IMPORT_URL_MAX_LENGTH = 2000;
 
-/** 按 UTF-8 估算文本字节数，用于和下载链路的 8MB 上限对齐 */
+/** 按 UTF-8 估算文本字节数，用于粘贴校验与导入文本校验。 */
 function utf8ByteLength(text: string): number {
   let bytes = 0;
 
@@ -1110,10 +1119,13 @@ function utf8ByteLength(text: string): number {
  * 书源文本是否超过大小上限。
  *
  * 粘贴与剪贴板链路没有下载时的 maxBytes 保护，几 MB 的合集塞进受控输入框再同步
- * JSON.parse，在 Android 上容易卡住主线程；入口据此提前拦下并引导改用地址导入。
+ * JSON.parse，在 Android 上容易卡住主线程；输入框调用方应显式传入较小的输入上限。
  */
-export function isSourceTextTooLarge(text: string): boolean {
-  return utf8ByteLength(text) > SOURCE_FILE_MAX_BYTES;
+export function isSourceTextTooLarge(
+  text: string,
+  maxBytes: number = SOURCE_FILE_MAX_BYTES,
+): boolean {
+  return utf8ByteLength(text) > maxBytes;
 }
 
 /**

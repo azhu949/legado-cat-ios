@@ -1,6 +1,7 @@
 import {
   isLegadoBookSourceLink,
   isLegadoDeepLink,
+  isLegadoHttpTtsLink,
   readLegadoDeepLinkSource,
 } from '@/utils/legadoDeepLink';
 
@@ -18,6 +19,16 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
     }
 
     const sourceUrl = isLegadoBookSourceLink(path) ? readLegadoDeepLinkSource(path) : null;
+
+    if (isLegadoHttpTtsLink(path)) {
+      const ruleUrl = readLegadoDeepLinkSource(path);
+
+      if (/^https?:\/\//i.test(ruleUrl ?? '')) {
+        return `/tts-engines?mode=deeplink&url=${encodeURIComponent(ruleUrl!)}&ts=${Date.now()}`;
+      }
+
+      return '/tts-engines';
+    }
 
     if (!sourceUrl || !/^https?:\/\//i.test(sourceUrl)) {
       return '/source/import';

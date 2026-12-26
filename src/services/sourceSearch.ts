@@ -22,11 +22,10 @@ import { AppError, getErrorMessage } from '@/utils/errors';
 /**
  * 多书源并发搜索。
  *
- * 单次最多搜索 MAX_SOURCES 个书源，同时发出的请求数取自「我的 → 网络设置」
- * （1-64，默认 4），单个书源失败不会中断整次搜索，失败原因随结果一起返回。
+ * 默认搜索全部启用且允许搜索的书源，同时发出的请求数取自「我的 → 网络设置」
+ * （1-64，默认 4）。调用方仍可通过 `maxSources` 主动限制数量，单个书源失败不会
+ * 中断整次搜索，失败原因随结果一起返回。
  */
-
-const MAX_SOURCES = 30;
 
 export interface SourceSearchGroup {
   sourceId: string;
@@ -48,7 +47,7 @@ export interface MultiSourceSearchResult {
 export interface SearchAcrossSourcesOptions {
   /** 已加载的书源列表；传入时不再重复读取数据库 */
   sources?: readonly BookSource[];
-  /** 本次搜索最多使用的书源数量，不超过 MAX_SOURCES */
+  /** 可选的书源数量上限；未传入时搜索全部可用书源 */
   maxSources?: number;
   shouldCancel?: () => boolean;
   signal?: AbortSignal;
@@ -74,12 +73,14 @@ export async function searchAcrossSources(
   const isCanceled = () => Boolean(options.shouldCancel?.()) || Boolean(options.signal?.aborted);
 
   const rawSources =
-    options.sources ?? (await loadSources({ enabledOnly: true, limit: 500 })).sources;
-  const maxSources = Math.max(1, Math.min(options.maxSources ?? MAX_SOURCES, MAX_SOURCES));
+    options.sources ?? (await loadSources({ enabledOnly: true, limit: -1 })).sources;
   const searchableSources = options.ignoreEnabledSearch
     ? rawSources
     : rawSources.filter((source) => source.enabledSearch);
-  const sources = searchableSources.slice(0, maxSources);
+  const sources =
+    options.maxSources === undefined
+      ? searchableSources
+      : searchableSources.slice(0, Math.max(1, Math.floor(options.maxSources)));
 
   if (sources.length === 0) {
     throw new AppError('VALIDATION_FAILED', '没有可用的搜索书源，请先在书源页导入并启用');

@@ -1123,9 +1123,9 @@ export async function applySourceLoginField(
   options: SourceActionOptions = {},
 ): Promise<SourceLoginFieldResult> {
   const runtime = await loadLoginRuntime(sourceId);
-  const infoMap: Record<string, string> = { ...values, [field.name]: value };
-
-  runtime.state.loginInfo = { ...runtime.state.loginInfo, ...infoMap };
+  // 和登录、按钮动作一致，从最新会话补齐脚本维护的字段。
+  const infoMap = { ...runtime.state.loginInfo, ...values, [field.name]: value };
+  runtime.state.loginInfo = infoMap;
 
   if (!field.action) {
     await saveSourceSession(sourceId, runtime.state);

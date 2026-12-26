@@ -37,8 +37,7 @@ import {
   type ReaderScreenOrientation,
 } from '@/theme/readerScreenOrientation';
 import {
-  normalizeReaderBottomToolbarActions,
-  normalizeReaderTopToolbarActions,
+  normalizeReaderToolbarLayout,
   type ReaderBottomToolbarAction,
   type ReaderTopToolbarAction,
 } from '@/theme/readerToolbar';
@@ -474,6 +473,10 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
       bgmTracks.some((track) => track.id === value.bgmTrackId)
         ? value.bgmTrackId
         : (bgmTracks[0]?.id ?? '');
+    const toolbarLayout = normalizeReaderToolbarLayout(
+      value.toolbarTopActions,
+      value.toolbarBottomActions,
+    );
 
     return {
       mode: isOneOf(READER_MODES, value.mode) ? value.mode : 'scroll',
@@ -538,8 +541,8 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
       screenOrientation: normalizeReaderScreenOrientation(value.screenOrientation),
       hideStatusBar: typeof value.hideStatusBar === 'boolean' ? value.hideStatusBar : true,
       hideNavigationBar: value.hideNavigationBar === true,
-      toolbarTopActions: normalizeReaderTopToolbarActions(value.toolbarTopActions),
-      toolbarBottomActions: normalizeReaderBottomToolbarActions(value.toolbarBottomActions),
+      toolbarTopActions: toolbarLayout.top,
+      toolbarBottomActions: toolbarLayout.bottom,
       pageTurnVibration: value.pageTurnVibration === true,
       pageTurnSound: value.pageTurnSound === true,
       speechEngine: isOneOf(SPEECH_ENGINES, value.speechEngine) ? value.speechEngine : 'system',

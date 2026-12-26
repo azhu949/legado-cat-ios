@@ -1,330 +1,341 @@
-/**
- * 全屏听书界面。
- *
- * 与阅读页共享同一份朗读会话：打开时朗读不中断，关闭后回到阅读页继续朗读。
- * 界面显示当前章节、当前朗读段落、进度与播放控制，并提供语速、定时与音色入口。
- */
-
-import { ChevronDown, Pause, Play, SkipBack, SkipForward, Square } from 'lucide-react-native';
+import { ChevronDown, Gauge, Moon, SlidersHorizontal } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/ui/AppText';
-import { RateSlider } from '@/features/reader/components/RateSlider';
-import { SLEEP_TIMER_OPTIONS, SPEECH_RATE_RANGE } from '@/stores/readerSettingsStore';
-import type { ReaderPalette } from '@/theme/readerTheme';
+import {
+  type ReaderPanelColors,
+  ReaderSegmentedControl,
+  useReaderPanelColors,
+} from '@/features/reader/components/ReaderSettingsControls';
+import {
+  formatSpeechRate,
+  type TtsPlaybackProps,
+  TtsRateControl,
+  TtsStatus,
+  TtsStopButton,
+  TtsTransport,
+} from '@/features/reader/components/TtsPlaybackControls';
+import type { ReaderTtsParagraph } from '@/features/reader/tts/useReaderTts';
+import { SLEEP_TIMER_OPTIONS } from '@/stores/readerSettingsStore';
+import { withReaderColorAlpha } from '@/theme/readerTheme';
 
-interface TtsFullscreenProps {
+interface TtsFullscreenProps extends TtsPlaybackProps {
   visible: boolean;
-  palette: ReaderPalette;
-  accent: string;
   bookTitle: string;
   chapterTitle: string;
-  /** 章节进度文案，例如「第 3 / 120 章」 */
   chapterLabel: string;
-  /** 当前正在朗读的段落文本 */
-  paragraphText: string;
-  paused: boolean;
-  index: number;
-  total: number;
-  rate: number;
-  engineLabel: string;
+  paragraph: ReaderTtsParagraph | null;
+  paragraphs: readonly ReaderTtsParagraph[];
   sleepMinutes: number;
   sleepUntil: number | null;
-  onToggle: () => void;
-  onPrevious: () => void;
-  onNext: () => void;
-  onStop: () => void;
-  onRateChange: (rate: number) => void;
   onSleepChange: (minutes: number) => void;
-  onOpenSettings: () => void;
   onClose: () => void;
 }
 
-interface ChipProps {
-  label: string;
-  selected: boolean;
-  palette: ReaderPalette;
-  onPress: () => void;
-}
+const TIMER_OPTIONS = [
+  { value: 0, label: '关闭' },
+  ...SLEEP_TIMER_OPTIONS.map((value) => ({ value, label: `${value} 分钟` })),
+];
 
-function formatRate(rate: number): string {
-  return `${rate.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}x`;
-}
+/** 队列可能从选区或页首开始，按正文位置找上下文，不能把播放序号当成章节段号。 */
+function Transcript({
+  paragraph,
+  paragraphs,
+  palette,
+  compact,
+}: Pick<TtsFullscreenProps, 'paragraph' | 'paragraphs' | 'palette'> & { compact: boolean }) {
+  const { fontScale } = useWindowDimensions();
+  const [space, setSpace] = useState(0);
+  const contextLineHeight = compact ? 26 : 30;
+  const gap = compact ? 16 : 26;
+  const lines = Math.min(3, Math.floor((space - gap) / (contextLineHeight * fontScale)));
+  const position = paragraph
+    ? paragraphs.findIndex((item) => item.blockIndex === paragraph.blockIndex)
+    : -1;
+  const original = paragraphs[position]?.text ?? '';
+  const start = paragraph?.startOffset ?? 0;
+  const end = start + (paragraph?.text.length ?? 0);
+  const before = original.slice(0, start).trim() || paragraphs[position - 1]?.text;
+  const after =
+    original.slice(end).trim() || (position >= 0 ? paragraphs[position + 1]?.text : undefined);
+  const contextStyle = {
+    fontSize: compact ? 16 : 18,
+    lineHeight: contextLineHeight,
+    color: palette.mutedText,
+  };
 
-function Chip({ label, selected, palette, onPress }: ChipProps) {
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      style={[
-        styles.chip,
-        {
-          borderColor: selected ? palette.text : palette.separator,
-          backgroundColor: selected ? palette.separator : 'transparent',
-        },
-      ]}
-    >
-      <AppText
-        style={{
-          color: selected ? palette.text : palette.mutedText,
-          fontSize: 12,
-          fontWeight: selected ? '600' : '400',
-        }}
+    <View style={styles.transcript}>
+      <View
+        style={[styles.context, styles.before]}
+        onLayout={(e) => setSpace(e.nativeEvent.layout.height)}
       >
-        {label}
-      </AppText>
-    </Pressable>
+        {lines > 0 && before ? (
+          <AppText
+            numberOfLines={lines}
+            ellipsizeMode="head"
+            style={[contextStyle, { marginBottom: gap }]}
+          >
+            {before}
+          </AppText>
+        ) : null}
+      </View>
+      <ScrollView
+        key={`${paragraph?.startChar}:${start}`}
+        style={styles.current}
+        contentContainerStyle={styles.currentContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <AppText
+          style={[
+            styles.bodyText,
+            { color: palette.text, fontSize: compact ? 20 : 24, lineHeight: compact ? 33 : 41 },
+          ]}
+        >
+          {paragraph?.text || '准备朗读…'}
+        </AppText>
+      </ScrollView>
+      <View style={styles.context}>
+        {lines > 0 && after ? (
+          <AppText numberOfLines={lines} style={[contextStyle, { marginTop: gap }]}>
+            {after}
+          </AppText>
+        ) : null}
+      </View>
+    </View>
   );
 }
 
-export function TtsFullscreen({
-  visible,
-  palette,
-  accent,
-  bookTitle,
-  chapterTitle,
-  chapterLabel,
-  paragraphText,
-  paused,
-  index,
-  total,
+/** 仅倒计时本身需要每秒重绘。 */
+function Countdown({ until, color }: { until: number; color: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
+  return (
+    <AppText variant="footnote" numberOfLines={1} style={[styles.numeric, { color }]}>
+      {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+    </AppText>
+  );
+}
+
+function ListeningOptions({
+  colors,
   rate,
   engineLabel,
   sleepMinutes,
   sleepUntil,
-  onToggle,
-  onPrevious,
-  onNext,
-  onStop,
   onRateChange,
   onSleepChange,
   onOpenSettings,
-  onClose,
-}: TtsFullscreenProps) {
+}: Pick<
+  TtsFullscreenProps,
+  | 'rate'
+  | 'engineLabel'
+  | 'sleepMinutes'
+  | 'sleepUntil'
+  | 'onRateChange'
+  | 'onSleepChange'
+  | 'onOpenSettings'
+> & { colors: ReaderPanelColors }) {
+  const [panel, setPanel] = useState<'rate' | 'timer' | null>(null);
+  const rateOpen = panel === 'rate';
+  const timerOpen = panel === 'timer';
+  return (
+    <View>
+      {panel ? (
+        <View style={styles.optionPanel}>
+          {rateOpen ? (
+            <TtsRateControl colors={colors} rate={rate} onRateChange={onRateChange} />
+          ) : (
+            <ReaderSegmentedControl
+              colors={colors}
+              value={sleepMinutes}
+              options={TIMER_OPTIONS}
+              style={styles.timerOptions}
+              accessibilityLabel="朗读定时"
+              onChange={(minutes) => {
+                onSleepChange(minutes);
+                setPanel(null);
+              }}
+            />
+          )}
+        </View>
+      ) : null}
+      <View style={styles.actions}>
+        <Pressable
+          onPress={() => setPanel(rateOpen ? null : 'rate')}
+          accessibilityRole="button"
+          accessibilityLabel={`调整朗读语速，当前 ${formatSpeechRate(rate)}`}
+          accessibilityState={{ expanded: rateOpen }}
+          style={({ pressed }) => [
+            styles.action,
+            (pressed || rateOpen) && { backgroundColor: colors.control },
+          ]}
+        >
+          <Gauge size={19} color={colors.text} />
+          <AppText
+            variant="footnote"
+            numberOfLines={1}
+            style={[styles.numeric, { color: colors.text }]}
+          >
+            {formatSpeechRate(rate)}
+          </AppText>
+        </Pressable>
+        <Pressable
+          onPress={() => setPanel(timerOpen ? null : 'timer')}
+          accessibilityRole="button"
+          accessibilityLabel={
+            sleepUntil === null ? '朗读定时' : `朗读定时，已设置 ${sleepMinutes} 分钟`
+          }
+          accessibilityState={{ expanded: timerOpen }}
+          style={({ pressed }) => [
+            styles.action,
+            (pressed || timerOpen) && { backgroundColor: colors.control },
+          ]}
+        >
+          <Moon
+            size={18}
+            color={sleepUntil === null ? colors.text : colors.accent}
+            fill={sleepUntil === null ? 'none' : colors.accent}
+          />
+          {sleepUntil === null ? (
+            <AppText variant="footnote" numberOfLines={1} style={{ color: colors.text }}>
+              定时
+            </AppText>
+          ) : (
+            <Countdown key={sleepUntil} until={sleepUntil} color={colors.text} />
+          )}
+        </Pressable>
+        <Pressable
+          onPress={onOpenSettings}
+          accessibilityRole="button"
+          accessibilityLabel={`打开音色与朗读设置，${engineLabel}`}
+          style={({ pressed }) => [styles.action, pressed && { backgroundColor: colors.control }]}
+        >
+          <SlidersHorizontal size={17} color={colors.text} />
+          <AppText
+            variant="footnote"
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            style={[styles.engine, { color: colors.text }]}
+          >
+            {engineLabel}
+          </AppText>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/** 全屏和工具栏复用同一次朗读。仅收起时继续播放，停止由独立按钮触发。 */
+export function TtsFullscreen(props: TtsFullscreenProps) {
+  const {
+    visible,
+    palette,
+    bookTitle,
+    chapterTitle,
+    chapterLabel,
+    paused,
+    index,
+    total,
+    onClose,
+    onStop,
+  } = props;
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
-  const [now, setNow] = useState(() => Date.now());
-  /** 拖动语速滑块时的预览值；松手后清空，回到页面传入的语速 */
-  const [previewRate, setPreviewRate] = useState<number | null>(null);
-
-  // 打开期间每秒刷新定时剩余时间；关闭后停掉定时器
-  useEffect(() => {
-    if (!visible || sleepUntil === null) {
-      return;
-    }
-
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [sleepUntil, visible]);
-
-  const displayRate = previewRate ?? rate;
-  const remainingMinutes =
-    sleepUntil === null ? 0 : Math.max(0, Math.ceil((sleepUntil - now) / 60_000));
-  const safeTotal = Math.max(total, 1);
-  const safeIndex = Math.min(Math.max(index, 0), safeTotal - 1);
-  const progress = ((safeIndex + 1) / safeTotal) * 100;
-  const bodyFontSize = height < 700 ? 19 : 22;
+  const { width, height } = useWindowDimensions();
+  const colors = useReaderPanelColors(palette);
+  const secondary = withReaderColorAlpha(palette.text, 0.78);
+  const compact = height - insets.top - insets.bottom < 640;
+  const sideBySide = width > height && width - insets.left - insets.right >= 460;
+  const padding = width < 360 || sideBySide ? 16 : 24;
+  const progress = total > 0 ? (index + 1) / total : 0;
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      onRequestClose={onClose}
-      onShow={() => setNow(Date.now())}
-    >
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View
         style={[
           styles.root,
           {
             backgroundColor: palette.background,
-            paddingTop: insets.top + 8,
-            paddingBottom: insets.bottom + 16,
-            paddingLeft: Math.max(insets.left, 24),
-            paddingRight: Math.max(insets.right, 24),
+            paddingTop: insets.top + (compact ? 4 : 10),
+            paddingBottom: insets.bottom + (compact ? 8 : 16),
+            paddingLeft: Math.max(insets.left, padding),
+            paddingRight: Math.max(insets.right, padding),
           },
         ]}
       >
-        <View style={styles.header}>
-          <View style={styles.headerText}>
-            <AppText
-              numberOfLines={1}
-              style={{ color: palette.text, fontSize: 16, fontWeight: '600' }}
-            >
-              {bookTitle}
-            </AppText>
-            <AppText
-              numberOfLines={1}
-              style={{ color: palette.mutedText, fontSize: 12, marginTop: 2 }}
-            >
-              {chapterTitle}
-            </AppText>
-          </View>
-
-          <Pressable
-            onPress={onClose}
-            hitSlop={10}
-            style={styles.headerButton}
-            accessibilityRole="button"
-            accessibilityLabel="收起全屏听书"
-          >
-            <ChevronDown size={24} color={palette.text} strokeWidth={2} />
-          </Pressable>
-        </View>
-
-        {chapterLabel.length > 0 ? (
-          <AppText style={{ color: palette.mutedText, fontSize: 11, marginTop: 6 }}>
-            {chapterLabel}
-          </AppText>
-        ) : null}
-
-        <ScrollView
-          style={styles.body}
-          contentContainerStyle={styles.bodyContent}
-          showsVerticalScrollIndicator={false}
-        >
-          <AppText
-            style={{
-              color: palette.text,
-              fontSize: bodyFontSize,
-              lineHeight: Math.round(bodyFontSize * 1.65),
-            }}
-          >
-            {paragraphText.length > 0 ? paragraphText : '准备朗读…'}
-          </AppText>
-        </ScrollView>
-
-        <View style={styles.progressBlock}>
-          <View style={[styles.progressTrack, { backgroundColor: palette.separator }]}>
-            <View
-              style={[styles.progressFill, { backgroundColor: palette.text, flex: progress }]}
-            />
-            <View style={{ flex: Math.max(0, 100 - progress) }} />
-          </View>
-
-          <View style={styles.progressMeta}>
-            <AppText style={{ color: palette.mutedText, fontSize: 12 }}>
-              第 {safeIndex + 1} / {safeTotal} 段
-            </AppText>
-
+        <View style={[styles.page, { maxWidth: sideBySide ? 1024 : 580 }]}>
+          <View style={styles.header}>
             <Pressable
-              onPress={onOpenSettings}
-              hitSlop={8}
+              onPress={onClose}
               accessibilityRole="button"
-              accessibilityLabel="打开音色与朗读设置"
+              accessibilityLabel="收起全屏听书"
+              style={({ pressed }) => [styles.collapse, pressed && styles.pressed]}
             >
-              <AppText style={{ color: palette.mutedText, fontSize: 12 }}>
-                {engineLabel} · 音色与设置
-              </AppText>
+              <ChevronDown size={26} color={palette.text} />
             </Pressable>
-          </View>
-        </View>
-
-        <View style={styles.controls}>
-          <Pressable
-            onPress={onPrevious}
-            hitSlop={10}
-            style={styles.controlButton}
-            accessibilityRole="button"
-            accessibilityLabel="朗读上一段"
-          >
-            <SkipBack size={25} color={palette.text} strokeWidth={2} />
-          </Pressable>
-
-          <Pressable
-            onPress={onToggle}
-            style={[styles.playButton, { backgroundColor: palette.text }]}
-            accessibilityRole="button"
-            accessibilityLabel={paused ? '继续朗读' : '暂停朗读'}
-          >
-            {paused ? (
-              <Play
-                size={28}
-                color={palette.background}
-                strokeWidth={2}
-                fill={palette.background}
-              />
-            ) : (
-              <Pause
-                size={28}
-                color={palette.background}
-                strokeWidth={2}
-                fill={palette.background}
-              />
-            )}
-          </Pressable>
-
-          <Pressable
-            onPress={onStop}
-            hitSlop={10}
-            style={styles.controlButton}
-            accessibilityRole="button"
-            accessibilityLabel="停止朗读"
-          >
-            <Square size={20} color={palette.text} strokeWidth={2} />
-          </Pressable>
-
-          <Pressable
-            onPress={onNext}
-            hitSlop={10}
-            style={styles.controlButton}
-            accessibilityRole="button"
-            accessibilityLabel="朗读下一段"
-          >
-            <SkipForward size={25} color={palette.text} strokeWidth={2} />
-          </Pressable>
-        </View>
-
-        <View style={styles.rateBlock}>
-          <View style={styles.sectionHeader}>
-            <AppText style={{ color: palette.mutedText, fontSize: 12 }}>语速</AppText>
-            <AppText style={{ color: palette.text, fontSize: 12, fontWeight: '600' }}>
-              {formatRate(displayRate)}
-            </AppText>
+            <View style={styles.heading}>
+              <AppText variant="headline" numberOfLines={1} style={{ color: palette.text }}>
+                {bookTitle}
+              </AppText>
+              <AppText variant="caption1" numberOfLines={1} style={{ color: secondary }}>
+                {chapterLabel}
+              </AppText>
+            </View>
+            <TtsStopButton color={secondary} onStop={onStop} />
           </View>
 
-          <RateSlider
-            value={displayRate}
-            min={SPEECH_RATE_RANGE.min}
-            max={SPEECH_RATE_RANGE.max}
-            step={SPEECH_RATE_RANGE.step}
-            accent={accent}
-            trackColor={palette.separator}
-            onPreview={setPreviewRate}
-            onCommit={(next) => {
-              setPreviewRate(null);
-              onRateChange(next);
-            }}
-          />
-        </View>
-
-        <View style={styles.timerBlock}>
-          <View style={styles.sectionHeader}>
-            <AppText style={{ color: palette.mutedText, fontSize: 12 }}>朗读定时</AppText>
-            <AppText style={{ color: palette.mutedText, fontSize: 12 }}>
-              {sleepUntil === null ? '未开启' : `剩余约 ${remainingMinutes} 分钟`}
-            </AppText>
-          </View>
-
-          <View style={styles.chipRow}>
-            <Chip
-              label="关闭"
-              selected={sleepMinutes <= 0}
+          <View style={[styles.content, sideBySide && styles.columns]}>
+            <Transcript
+              key={chapterLabel}
+              paragraph={props.paragraph}
+              paragraphs={props.paragraphs}
               palette={palette}
-              onPress={() => onSleepChange(0)}
+              compact={compact}
             />
-
-            {SLEEP_TIMER_OPTIONS.map((minutes) => (
-              <Chip
-                key={minutes}
-                label={`${minutes} 分钟`}
-                selected={sleepMinutes === minutes}
-                palette={palette}
-                onPress={() => onSleepChange(minutes)}
-              />
-            ))}
+            <View
+              style={[styles.player, sideBySide && styles.playerColumn, { gap: compact ? 8 : 22 }]}
+            >
+              <View style={styles.progress}>
+                <AppText
+                  variant={compact ? 'headline' : 'title3'}
+                  numberOfLines={1}
+                  style={{ color: palette.text }}
+                >
+                  {chapterTitle || bookTitle}
+                </AppText>
+                <View
+                  style={[styles.track, { backgroundColor: palette.separator }]}
+                  accessibilityRole="progressbar"
+                  accessibilityLabel="段落进度"
+                  accessibilityValue={{ min: 0, max: total, now: index + 1 }}
+                >
+                  <View
+                    style={[
+                      styles.fill,
+                      { width: `${progress * 100}%`, backgroundColor: colors.accent },
+                    ]}
+                  />
+                </View>
+                <View style={styles.meta}>
+                  <TtsStatus paused={paused} colors={colors} />
+                  <AppText
+                    variant="footnote"
+                    numberOfLines={1}
+                    style={[styles.numeric, { color: secondary }]}
+                  >
+                    {index + 1} / {total} 段
+                  </AppText>
+                </View>
+              </View>
+              <TtsTransport {...props} />
+              <ListeningOptions {...props} colors={colors} />
+            </View>
           </View>
         </View>
       </View>
@@ -333,91 +344,39 @@ export function TtsFullscreen({
 }
 
 const styles = StyleSheet.create({
-  root: {
+  root: { flex: 1, alignItems: 'center' },
+  page: { width: '100%', flex: 1 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  collapse: { width: 48, height: 44, alignItems: 'flex-start', justifyContent: 'center' },
+  pressed: { opacity: 0.5 },
+  heading: { flex: 1, alignItems: 'center', gap: 3 },
+  content: { flex: 1 },
+  columns: { flexDirection: 'row', alignItems: 'center', gap: 24 },
+  transcript: { flex: 1, alignSelf: 'stretch', paddingVertical: 14 },
+  context: { flex: 1, overflow: 'hidden' },
+  before: { justifyContent: 'flex-end' },
+  current: { flexGrow: 0, flexShrink: 1 },
+  currentContent: { paddingRight: 4 },
+  bodyText: { fontWeight: '600', letterSpacing: 0.45 },
+  player: { width: '100%', maxWidth: 450, alignSelf: 'center' },
+  playerColumn: { width: '46%', minWidth: 258, maxWidth: 390 },
+  progress: { gap: 10 },
+  track: { height: 4, borderRadius: 2, overflow: 'hidden' },
+  fill: { height: '100%', borderRadius: 2 },
+  meta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  numeric: { fontVariant: ['tabular-nums'], fontWeight: '500' },
+  optionPanel: { flexDirection: 'row', minHeight: 44, alignItems: 'center', marginBottom: 6 },
+  timerOptions: { flex: 1 },
+  actions: { flexDirection: 'row', alignItems: 'center' },
+  action: {
     flex: 1,
-  },
-  header: {
+    minHeight: 44,
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  headerText: {
-    flex: 1,
-  },
-  headerButton: {
-    width: 36,
-    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
+    borderRadius: 14,
+    paddingHorizontal: 3,
   },
-  body: {
-    flex: 1,
-    marginTop: 20,
-  },
-  bodyContent: {
-    flexGrow: 1,
-    justifyContent: 'center',
-    paddingVertical: 12,
-  },
-  progressBlock: {
-    marginTop: 12,
-  },
-  progressTrack: {
-    height: 3,
-    borderRadius: 2,
-    flexDirection: 'row',
-    overflow: 'hidden',
-  },
-  progressFill: {
-    borderRadius: 2,
-  },
-  progressMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 8,
-  },
-  controls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 16,
-    paddingHorizontal: 12,
-  },
-  controlButton: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playButton: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rateBlock: {
-    marginTop: 16,
-  },
-  timerBlock: {
-    marginTop: 14,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
+  engine: { flexShrink: 1 },
 });

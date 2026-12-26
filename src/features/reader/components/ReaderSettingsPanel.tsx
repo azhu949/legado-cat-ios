@@ -4,22 +4,19 @@ import {
   ActionSheetIOS,
   ActivityIndicator,
   Alert,
-  Animated,
-  Easing,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   useColorScheme,
-  useWindowDimensions,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/ui/AppText';
-import { ReaderGlass } from '@/features/reader/components/ReaderGlass';
 import {
-  PanelCircleButton,
+  ReaderSettingsSheet,
+  useReaderSettingsPages,
+} from '@/features/reader/components/ReaderSettingsSheet';
+import {
   PanelIconButton,
   ReaderPanelSlider,
   ReaderSegmentedControl,
@@ -57,7 +54,6 @@ import {
   useReaderSettingsStore,
   type ReaderThemeKey,
 } from '@/stores/readerSettingsStore';
-import { useAppTheme } from '@/theme';
 import {
   READER_FONT_LIMIT,
   READER_SYSTEM_FONT_ID,
@@ -67,7 +63,6 @@ import {
   READER_BACKGROUND_SWATCHES,
   READER_CUSTOM_COLORS_DEFAULT,
   READER_CUSTOM_THEME_LIMIT,
-  buildReaderToolbarVeil,
   resolveReaderPalette,
   type ReaderCustomThemeRecord,
   type ReaderPalette,
@@ -108,16 +103,6 @@ interface ReaderSettingsPanelProps {
   onClose: () => void;
 }
 
-/** 面板圆角，与阅读页悬浮底栏一致 */
-const PANEL_RADIUS = 28;
-/** 横屏等宽屏下面板的最大宽度，避免拉得过宽 */
-const PANEL_MAX_WIDTH = 520;
-/** 面板最多占窗口高度的比例，上方留出正文，调整排版时能实时看到效果 */
-const PANEL_MAX_HEIGHT_RATIO = 0.72;
-/** 页面切换动画时长 */
-const PAGE_TRANSITION_DURATION = 220;
-/** 页面切换时内容的横向位移 */
-const PAGE_TRANSITION_OFFSET = 24;
 /** 步进器判断是否到达边界时的浮点容差 */
 const RANGE_EPSILON = 0.001;
 
@@ -266,10 +251,7 @@ export function ReaderSettingsPanel({
   onEyeCareChange,
   onClose,
 }: ReaderSettingsPanelProps) {
-  const theme = useAppTheme();
   const colors = useReaderPanelColors(palette);
-  const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
   const systemScheme = useColorScheme();
   const mode = useReaderSettingsStore((state) => state.mode);
   const fontSize = useReaderSettingsStore((state) => state.fontSize);
@@ -361,12 +343,7 @@ export function ReaderSettingsPanel({
   const moveToolbarAction = useReaderSettingsStore((state) => state.moveToolbarAction);
   const resetToolbarLayout = useReaderSettingsStore((state) => state.resetToolbarLayout);
 
-  /** 页面栈，最后一项是当前页；首项固定为首页 */
-  const [stack, setStack] = useState<readonly PanelPage[]>([MAIN_PAGE]);
-  /** 上一次渲染时的 visible；重新打开时回到首页，不在关闭动画途中切换内容 */
-  const [lastVisible, setLastVisible] = useState(visible);
-  const [transition] = useState(() => new Animated.Value(1));
-  const [transitionDirection, setTransitionDirection] = useState<1 | -1>(1);
+  const { page, pushPage, navigation } = useReaderSettingsPages(visible, MAIN_PAGE);
   /** 动画时长拖动中的预览值；松手提交后清空，回到 store 值 */
   const [animationDurationDraft, setAnimationDurationDraft] = useState<number | null>(null);
   const displayAnimationDuration = animationDurationDraft ?? animationDuration;
@@ -382,44 +359,6 @@ export function ReaderSettingsPanel({
   const [titleScaleDraft, setTitleScaleDraft] = useState<number | null>(null);
   const displayLetterSpacing = letterSpacingDraft ?? letterSpacing;
   const displayTitleScale = titleScaleDraft ?? titleScale;
-
-  if (visible !== lastVisible) {
-    setLastVisible(visible);
-
-    if (visible) {
-      setStack([MAIN_PAGE]);
-    }
-  }
-
-  const page = stack[stack.length - 1] ?? MAIN_PAGE;
-  const isMainPage = page.name === 'main';
-  /** 首页与「更多设置」内容少，卡片按内容收缩；其余页面固定高度，逐级进入时不来回跳动 */
-  const fitsContent = isMainPage || page.name === 'more';
-
-  const startTransition = (direction: 1 | -1) => {
-    setTransitionDirection(direction);
-    transition.setValue(0);
-    Animated.timing(transition, {
-      toValue: 1,
-      duration: PAGE_TRANSITION_DURATION,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  };
-
-  const pushPage = (next: PanelPage) => {
-    startTransition(1);
-    setStack((current) => [...current, next]);
-  };
-
-  const popPage = () => {
-    if (stack.length <= 1) {
-      return;
-    }
-
-    startTransition(-1);
-    setStack((current) => current.slice(0, -1));
-  };
 
   const commitLetterSpacing = (next: number) => {
     setLetterSpacing(next);
@@ -1471,140 +1410,25 @@ export function ReaderSettingsPanel({
     }
   };
 
-  const panelBottom = Math.max(bottomInset - theme.spacing.md, theme.spacing.md);
-  const panelMaxHeight = Math.round(
-    Math.min(
-      windowHeight * PANEL_MAX_HEIGHT_RATIO,
-      windowHeight - insets.top - panelBottom - theme.spacing.xl,
-    ),
-  );
-  const translateX = transition.interpolate({
-    inputRange: [0, 1],
-    outputRange: [transitionDirection * PAGE_TRANSITION_OFFSET, 0],
-  });
-
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose}>
-      <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={handleClose} accessible={false} />
-
-        <View
-          pointerEvents="box-none"
-          style={[
-            styles.dock,
-            {
-              left: Math.max(insets.left, theme.layout.screenPadding),
-              right: Math.max(insets.right, theme.layout.screenPadding),
-              bottom: panelBottom,
-            },
-          ]}
-        >
-          <ReaderGlass
-            dark={colors.dark}
-            veil={buildReaderToolbarVeil(palette.background, 0.6)}
-            borderColor={palette.separator}
-            style={[
-              styles.panel,
-              fitsContent ? { maxHeight: panelMaxHeight } : { height: panelMaxHeight },
-            ]}
-          >
-            <Animated.View
-              style={[styles.page, { opacity: transition, transform: [{ translateX }] }]}
-            >
-              <View style={styles.header}>
-                <View style={styles.headerSide}>
-                  {stack.length > 1 ? (
-                    <PanelCircleButton
-                      colors={colors}
-                      symbol="chevron.left"
-                      label="返回"
-                      onPress={popPage}
-                    />
-                  ) : null}
-                </View>
-
-                <AppText
-                  variant="headline"
-                  numberOfLines={1}
-                  accessibilityRole="header"
-                  style={[styles.headerTitle, { color: colors.text }]}
-                >
-                  {getPageTitle(page)}
-                </AppText>
-
-                <View style={[styles.headerSide, styles.headerSideEnd]}>
-                  <PanelCircleButton
-                    colors={colors}
-                    symbol="xmark"
-                    label="关闭阅读设置"
-                    onPress={handleClose}
-                  />
-                </View>
-              </View>
-
-              <ScrollView
-                key={getPageKey(page)}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={[
-                  styles.pageContent,
-                  isMainPage ? styles.mainContent : styles.listContent,
-                ]}
-              >
-                {renderPage()}
-              </ScrollView>
-            </Animated.View>
-          </ReaderGlass>
-        </View>
-      </View>
-    </Modal>
+    <ReaderSettingsSheet
+      visible={visible}
+      palette={palette}
+      colors={colors}
+      bottomInset={bottomInset}
+      title={getPageTitle(page)}
+      closeLabel="关闭阅读设置"
+      pageKey={getPageKey(page)}
+      layout={page.name === 'main' ? 'main' : page.name === 'more' ? 'menu' : 'list'}
+      navigation={navigation}
+      onClose={handleClose}
+    >
+      {renderPage()}
+    </ReaderSettingsSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-  },
-  dock: {
-    position: 'absolute',
-    alignItems: 'center',
-  },
-  panel: {
-    width: '100%',
-    maxWidth: PANEL_MAX_WIDTH,
-    borderRadius: PANEL_RADIUS,
-    overflow: 'hidden',
-  },
-  page: {
-    flexShrink: 1,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingTop: 14,
-    paddingBottom: 10,
-  },
-  headerSide: {
-    width: 32,
-  },
-  headerSideEnd: {
-    alignItems: 'flex-end',
-  },
-  headerTitle: {
-    flex: 1,
-    textAlign: 'center',
-  },
-  pageContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 18,
-  },
-  mainContent: {
-    gap: 14,
-  },
-  listContent: {
-    gap: 22,
-  },
   fontSizeBar: {
     flexDirection: 'row',
     alignItems: 'center',

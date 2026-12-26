@@ -1,15 +1,14 @@
-import { useFocusEffect, useRouter } from 'expo-router';
-import { ChevronLeft, Clock, Trash2 } from 'lucide-react-native';
+import { ContentUnavailableView, Button, Host, List, Section, Text } from '@expo/ui/swift-ui';
+import { listStyle, scrollContentBackground } from '@expo/ui/swift-ui/modifiers';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Platform, StyleSheet, View } from 'react-native';
 
-import { AppText } from '@/components/ui/AppText';
-import { Card } from '@/components/ui/Card';
-import { EmptyState } from '@/components/ui/EmptyState';
-import { IconButton } from '@/components/ui/IconButton';
 import { Screen } from '@/components/ui/Screen';
-import { BookCover } from '@/features/bookshelf/components/BookCover';
-import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
+import { Spinner } from '@/components/ui/Spinner';
+import { ReadingHistoryRow } from '@/features/profile/components/ReadingHistoryRow';
+import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
+import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import {
   clearReadingHistory,
   loadReadingHistory,
@@ -28,6 +27,10 @@ import { formatRelativeTime } from '@/utils/format';
  */
 
 const READING_HISTORY_LIMIT = 200;
+
+function historyKey(entry: ReadingHistoryEntry) {
+  return entry.id;
+}
 
 function formatDuration(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));
@@ -76,45 +79,35 @@ export default function ReadingHistoryScreen() {
     }, [loadHistory]),
   );
 
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
+  const handleRemove = useCallback(
+    (entry: ReadingHistoryEntry) => {
+      if (busy) {
+        return;
+      }
 
-    router.replace('/(tabs)/profile');
-  };
-
-  const openBook = (entry: ReadingHistoryEntry) => {
-    router.push({ pathname: '/reader/[id]', params: { id: entry.bookId } });
-  };
-
-  const handleRemove = (entry: ReadingHistoryEntry) => {
-    if (busy) {
-      return;
-    }
-
-    Alert.alert(
-      '删除阅读记录',
-      `将删除《${entry.bookTitle}》的阅读历史，不会删除书籍与阅读进度。`,
-      [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '删除',
-          style: 'destructive',
-          onPress: () => {
-            setBusy(true);
-            void removeBookReadingHistory(entry.bookId)
-              .then(() => loadHistory())
-              .catch((deleteError: unknown) => {
-                Alert.alert('删除失败', getErrorMessage(deleteError));
-              })
-              .finally(() => setBusy(false));
+      Alert.alert(
+        '删除阅读记录',
+        `将删除《${entry.bookTitle}》的阅读历史，不会删除书籍与阅读进度。`,
+        [
+          { text: '取消', style: 'cancel' },
+          {
+            text: '删除',
+            style: 'destructive',
+            onPress: () => {
+              setBusy(true);
+              void removeBookReadingHistory(entry.bookId)
+                .then(() => loadHistory())
+                .catch((deleteError: unknown) => {
+                  Alert.alert('删除失败', getErrorMessage(deleteError));
+                })
+                .finally(() => setBusy(false));
+            },
           },
-        },
-      ],
-    );
-  };
+        ],
+      );
+    },
+    [busy, loadHistory],
+  );
 
   const handleClear = () => {
     if (busy || !entries || entries.length === 0) {
@@ -139,147 +132,120 @@ export default function ReadingHistoryScreen() {
     ]);
   };
 
+  const renderEntry = useCallback(
+    ({ item }: { item: ReadingHistoryEntry }) => (
+      <ReadingHistoryRow
+        entry={item}
+        meta={`${formatRelativeTime(item.readAt)} · 累计 ${formatDuration(item.durationSeconds)}`}
+        busy={busy}
+        onOpen={() => router.push({ pathname: '/reader/[id]', params: { id: item.bookId } })}
+        onRemove={() => handleRemove(item)}
+      />
+    ),
+    [busy, handleRemove, router],
+  );
+
   const totalDuration = entries?.reduce((sum, entry) => sum + entry.durationSeconds, 0) ?? 0;
+  const hasEntries = entries !== null && entries.length > 0;
+  const emptyTitle = error ? '阅读历史加载失败' : '还没有阅读记录';
+  const emptyDescription =
+    error ?? '开始阅读后，这里会按最近阅读时间列出每本书的阅读进度与累计时长。';
+  const emptySymbol = error ? 'exclamationmark.triangle' : 'clock.arrow.circlepath';
+  const retry = () => {
+    setEntries(null);
+    void loadHistory();
+  };
 
   return (
-    <Screen scroll>
-      <View style={[styles.header, { marginTop: theme.spacing.sm }]}>
-        <IconButton icon={ChevronLeft} label="返回" onPress={goBack} />
+    <>
+      <Stack.Screen
+        options={{
+          headerShown: true,
+          title: '阅读历史',
+          headerBackButtonDisplayMode: 'minimal',
+          headerTintColor: theme.colors.label,
+          headerStyle: { backgroundColor: theme.colors.background },
+          headerShadowVisible: false,
+          headerLeft: router.canGoBack()
+            ? undefined
+            : () => (
+                <SourceNavButton
+                  symbol="chevron.left"
+                  label="返回"
+                  onPress={() => router.replace('/(tabs)/profile')}
+                />
+              ),
+          headerRight: hasEntries
+            ? () => (
+                <SourceNavButton
+                  symbol="trash"
+                  label="清空阅读历史"
+                  disabled={busy}
+                  onPress={handleClear}
+                />
+              )
+            : undefined,
+        }}
+      />
 
-        <AppText variant="title3" style={{ marginLeft: theme.spacing.xs }}>
-          阅读历史
-        </AppText>
-
-        <View style={styles.headerSpacer} />
-
-        {entries && entries.length > 0 ? (
-          <IconButton icon={Trash2} label="清空阅读历史" onPress={handleClear} />
-        ) : null}
-      </View>
-
-      {entries === null ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={theme.colors.secondaryLabel} />
-        </View>
-      ) : entries.length === 0 ? (
-        <EmptyState
-          icon={Clock}
-          title="还没有阅读记录"
-          description={error ?? '开始阅读后，这里会按最近阅读时间列出每本书的阅读进度与累计时长。'}
-          actionLabel={error ? '重试' : undefined}
-          onActionPress={error ? () => void loadHistory() : undefined}
-        />
-      ) : (
-        <>
-          <AppText
-            variant="footnote"
-            color="secondaryLabel"
-            style={{ marginTop: theme.spacing.md, marginLeft: theme.spacing.xs }}
-          >
-            {`共 ${entries.length} 本 · 累计阅读 ${formatDuration(totalDuration)}`}
-          </AppText>
-
-          <Card padded={false} style={{ marginTop: theme.spacing.sm }}>
-            {entries.map((entry, index) => {
-              const meta = [
-                formatRelativeTime(entry.readAt),
-                `累计 ${formatDuration(entry.durationSeconds)}`,
-              ].join(' · ');
-
-              return (
-                <Pressable
-                  key={entry.id}
-                  onPress={() => openBook(entry)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`继续阅读 ${entry.bookTitle}`}
-                  style={({ pressed }) => [
-                    styles.row,
-                    {
-                      backgroundColor: pressed ? theme.colors.fill : 'transparent',
-                      borderBottomColor: theme.colors.separator,
-                      borderBottomWidth:
-                        index === entries.length - 1 ? 0 : StyleSheet.hairlineWidth,
-                    },
-                  ]}
-                >
-                  <BookCover
-                    title={entry.bookTitle}
-                    author={entry.bookAuthor ?? undefined}
-                    coverUrl={entry.bookCoverUrl}
-                    toneIndex={coverToneIndex(entry.bookId, theme.coverTones.length)}
-                    width={44}
-                    height={62}
-                    borderRadius={theme.radius.sm}
-                  />
-
-                  <View style={styles.info}>
-                    <AppText variant="body" numberOfLines={1}>
-                      {entry.bookTitle}
-                    </AppText>
-
-                    <AppText variant="caption1" color="tertiaryLabel" numberOfLines={1}>
-                      {entry.bookAuthor ?? '未知作者'}
-                    </AppText>
-
-                    {entry.chapterTitle ? (
-                      <AppText variant="caption1" color="secondaryLabel" numberOfLines={1}>
-                        上次读到：{entry.chapterTitle}
-                      </AppText>
-                    ) : null}
-
-                    <AppText variant="caption2" color="tertiaryLabel">
-                      {meta}
-                    </AppText>
-                  </View>
-
-                  <Pressable
-                    onPress={() => handleRemove(entry)}
-                    disabled={busy}
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel={`删除 ${entry.bookTitle} 的阅读记录`}
-                  >
-                    <Trash2 size={18} color={theme.colors.tertiaryLabel} strokeWidth={1.8} />
-                  </Pressable>
-                </Pressable>
-              );
-            })}
-          </Card>
-
-          <AppText
-            variant="caption1"
-            color="tertiaryLabel"
-            style={{ marginTop: theme.spacing.sm, marginHorizontal: theme.spacing.xs }}
-          >
-            每本书保留一条最近阅读记录；阅读时长只统计停留在阅读页前台的时间。删除书籍时会一并清理对应记录。
-          </AppText>
-        </>
-      )}
-    </Screen>
+      <Screen topInset={false} contentStyle={styles.content}>
+        {entries === null ? (
+          <View style={styles.centered}>
+            <Spinner color={theme.colors.secondaryLabel} />
+          </View>
+        ) : hasEntries ? (
+          <Host style={styles.host} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+            <List modifiers={[listStyle('insetGrouped'), scrollContentBackground('hidden')]}>
+              <Section
+                header={
+                  <Text>{`共 ${entries.length} 本 · 累计阅读 ${formatDuration(totalDuration)}`}</Text>
+                }
+                footer={
+                  <Text>
+                    每本书保留一条最近阅读记录，阅读时长只统计停留在阅读页前台的时间。删除书籍时会一并清理对应记录。
+                  </Text>
+                }
+              >
+                <List.ForEach data={entries} keyExtractor={historyKey}>
+                  {renderEntry}
+                </List.ForEach>
+              </Section>
+            </List>
+          </Host>
+        ) : Platform.OS === 'ios' && Number.parseInt(Platform.Version, 10) >= 17 ? (
+          <Host style={styles.host} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+            <ContentUnavailableView
+              systemImage={emptySymbol}
+              title={emptyTitle}
+              description={emptyDescription}
+              actions={error ? <Button label="重试" onPress={retry} /> : undefined}
+            />
+          </Host>
+        ) : (
+          <SourceEmptyState
+            symbol={emptySymbol}
+            title={emptyTitle}
+            description={emptyDescription}
+            actionLabel={error ? '重试' : undefined}
+            onAction={error ? retry : undefined}
+          />
+        )}
+      </Screen>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  content: {
+    // insetGrouped 自带左右边距。
+    paddingHorizontal: 0,
   },
-  headerSpacer: {
+  host: {
     flex: 1,
   },
   centered: {
-    paddingVertical: 48,
-    alignItems: 'center',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  info: {
     flex: 1,
-    gap: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
