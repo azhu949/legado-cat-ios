@@ -99,18 +99,17 @@ export default function BatchSwitchSourceScreen() {
       return;
     }
 
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
 
     loadBatchSwitchPlan(bookIds, {
+      signal,
       onProgress: (done, total) => {
-        if (active) {
-          setProgress({ done, total });
-        }
+        if (!signal.aborted) setProgress({ done, total });
       },
-      shouldCancel: () => !active,
     })
       .then((nextPlan) => {
-        if (!active) {
+        if (signal.aborted) {
           return;
         }
 
@@ -119,7 +118,7 @@ export default function BatchSwitchSourceScreen() {
         setStatus('success');
       })
       .catch((loadError: unknown) => {
-        if (!active) {
+        if (signal.aborted) {
           return;
         }
 
@@ -128,9 +127,7 @@ export default function BatchSwitchSourceScreen() {
         setStatus('error');
       });
 
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [bootstrapStatus, bookIds, reloadToken]);
 
   const goBack = () => {

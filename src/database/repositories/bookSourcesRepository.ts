@@ -2,6 +2,7 @@ import type { BookSource, BookSourceGroup } from '@/domain';
 import type { SqlDatabase, SqlParams } from '../sqlite';
 import {
   mapBookSourceGroupRow,
+  mapBookSourceMetadataRow,
   mapBookSourceOptionRow,
   mapBookSourceOrderRow,
   mapBookSourceRow,
@@ -85,6 +86,15 @@ export function createBookSourceRepository(db: SqlDatabase): BookSourceRepositor
       );
 
       return rows.map(mapBookSourceRow);
+    },
+
+    async listForImport() {
+      const rows = await db.getAllAsync<Omit<BookSourceRow, 'raw_config'>>(
+        `SELECT id, name, url, group_id, enabled, enabled_search, enabled_explore, weight,
+                last_error, last_error_at, last_update_time, respond_time, book_source_comment,
+                created_at, updated_at FROM book_sources`,
+      );
+      return rows.map(mapBookSourceMetadataRow);
     },
 
     async listForOrder(): Promise<BookSourceOrderItem[]> {

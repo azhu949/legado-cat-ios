@@ -36,7 +36,11 @@ import {
 } from '@/services/sourceLogin';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
-import { isLegadoHttpTtsLink, readLegadoDeepLinkSource } from '@/utils/legadoDeepLink';
+import {
+  httpTtsImportParams,
+  isLegadoHttpTtsLink,
+  readLegadoDeepLinkSource,
+} from '@/utils/legadoDeepLink';
 
 const SYMBOL_PATTERN = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B00}-\u{2BFF}]/gu;
 
@@ -327,10 +331,10 @@ export default function SourceLoginScreen() {
       setWebPage(null);
       refreshAfterPageRef.current = false;
 
-      if (/^https?:\/\//i.test(ruleUrl ?? '')) {
+      if (ruleUrl && /^https?:\/\//i.test(ruleUrl)) {
         router.push({
           pathname: '/tts-engines',
-          params: { mode: 'deeplink', url: ruleUrl!, ts: String(Date.now()) },
+          params: httpTtsImportParams(ruleUrl),
         });
       } else {
         setDialog({

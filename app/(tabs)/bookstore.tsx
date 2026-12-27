@@ -187,6 +187,7 @@ export default function BookstoreScreen() {
   const [loadMoreErrors, setLoadMoreErrors] = useState<Record<string, string>>({});
   /** 每次新搜索递增，用于忽略旧搜索期间发出的加载更多响应 */
   const searchTokenRef = useRef(0);
+  const searchControllerRef = useRef<AbortController | null>(null);
 
   const searchHistory = useAppStore((state) => state.searchHistory);
   const setSearchHistory = useAppStore((state) => state.setSearchHistory);
@@ -205,6 +206,8 @@ export default function BookstoreScreen() {
 
     return () => {
       active = false;
+      searchTokenRef.current += 1;
+      searchControllerRef.current?.abort();
     };
   }, [setSearchHistory]);
 
@@ -229,6 +232,9 @@ export default function BookstoreScreen() {
       setSelectedSourceIds([]);
       searchTokenRef.current += 1;
       const token = searchTokenRef.current;
+      searchControllerRef.current?.abort();
+      const controller = new AbortController();
+      searchControllerRef.current = controller;
       setSourcePages({});
       setLoadingMoreSources({});
       setEndedSources({});
@@ -256,6 +262,8 @@ export default function BookstoreScreen() {
             }
           },
           {
+            signal: controller.signal,
+            shouldCancel: () => token !== searchTokenRef.current,
             onSourcesResolved: (sourceIds) => {
               if (token !== searchTokenRef.current) {
                 return;
@@ -312,6 +320,7 @@ export default function BookstoreScreen() {
         }
       } finally {
         if (token === searchTokenRef.current) {
+          searchControllerRef.current = null;
           setSearching(false);
           setProgress(null);
         }
@@ -344,6 +353,8 @@ export default function BookstoreScreen() {
   /** 点「取消」：让进行中的搜索失效，清空关键词与结果，回到搜索历史。 */
   const handleCancelSearch = useCallback(() => {
     searchTokenRef.current += 1;
+    searchControllerRef.current?.abort();
+    searchControllerRef.current = null;
     Keyboard.dismiss();
     setQuery('');
     setSearchedKeyword('');
@@ -540,7 +551,7 @@ export default function BookstoreScreen() {
         kind: 'source',
         key: `group-${group.sourceId}`,
         group,
-        collapsed: collapsedSources[group.sourceId] === true,
+        collapsed: group.books.length > 1 && collapsedSources[group.sourceId] === true,
         visible,
         hiddenCount: ranked.length > BOOKS_PER_SOURCE ? ranked.length - BOOKS_PER_SOURCE : 0,
         expanded,

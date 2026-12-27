@@ -119,6 +119,8 @@ export type BookSourceOrderItem = Pick<
 
 export interface BookSourceRepository {
   list(query?: BookSourceQuery): Promise<BookSource[]>;
+  /** 导入按地址匹配本地状态，规则原文由导入内容替换。 */
+  listForImport(): Promise<Omit<BookSource, 'rawConfig'>[]>;
   listForOrder(): Promise<BookSourceOrderItem[]>;
   /** 默认返回全部匹配项，保证批量选择覆盖整个筛选结果。 */
   listSummaries(query?: BookSourceQuery): Promise<BookSourceSummary[]>;

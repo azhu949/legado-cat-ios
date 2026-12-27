@@ -492,7 +492,12 @@ export interface SplitUrlOptionsResult {
  */
 export function splitUrlOptions(
   raw: string,
-  options: { skipTemplates?: boolean; onWarning?: (message: string) => void } = {},
+  options: {
+    skipTemplates?: boolean;
+    onWarning?: (message: string) => void;
+    /** 导入后只会保存拆分结果，不能将损坏的请求选项静默降级为裸地址。 */
+    rejectInvalidOptions?: boolean;
+  } = {},
 ): SplitUrlOptionsResult {
   const trimmed = raw.trim();
   const index = findUrlOptionsSeparator(trimmed, options.skipTemplates ?? true);
@@ -505,11 +510,15 @@ export function splitUrlOptions(
   const optionText = trimmed.slice(index + 1).trim();
   const parsed = parseLooseJson(optionText);
 
-  if (!isRecord(parsed) && new LenientJsonParser(optionText).hasTopLevelKey(HEADER_OPTION_KEYS)) {
+  if (isRecord(parsed)) return { url, options: parsed };
+  if (new LenientJsonParser(optionText).hasTopLevelKey(HEADER_OPTION_KEYS)) {
     invalidHeaders('含请求头的 URL 选项解析失败', options.onWarning);
   }
+  if (options.rejectInvalidOptions) {
+    throw new AppError('VALIDATION_FAILED', 'URL 请求选项解析失败');
+  }
 
-  return { url, options: isRecord(parsed) ? parsed : {} };
+  return { url, options: {} };
 }
 
 function pickOption(options: Record<string, unknown>, keys: string[]): unknown {

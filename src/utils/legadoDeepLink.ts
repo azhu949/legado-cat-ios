@@ -1,3 +1,5 @@
+import { base64Decode, base64Encode } from '@/engine/legado-js/encoding';
+
 /** 是否为 legado:// 深链 */
 export function isLegadoDeepLink(raw: string): boolean {
   return /^legado:/i.test(raw);
@@ -11,6 +13,21 @@ export function isLegadoBookSourceLink(raw: string): boolean {
 /** 是否为 Legado 在线 HTTP TTS 导入深链。 */
 export function isLegadoHttpTtsLink(raw: string): boolean {
   return /^legado:\/\/import\/httpTTS(?:[/?#]|$)/i.test(raw);
+}
+
+/** 路由可能重复解码查询参数。用 URL 安全的 Base64 原样传递内层地址。 */
+export function httpTtsImportParams(url: string) {
+  const url64 = base64Encode(url).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return { mode: 'deeplink', url64, ts: String(Date.now()) };
+}
+
+export function readHttpTtsImportUrl(params: { url64?: string; url?: string }): string {
+  if (typeof params.url64 === 'string') {
+    if (!/^[a-zA-Z0-9_-]+$/.test(params.url64)) return '';
+    return base64Decode(params.url64.replace(/-/g, '+').replace(/_/g, '/')).trim();
+  }
+  // 兼容已有页面的 url 参数，路由已经解开了外层编码。
+  return typeof params.url === 'string' ? params.url.trim() : '';
 }
 
 /** 从 legado:// 链接读取 import 路径，大小写不敏感。 */

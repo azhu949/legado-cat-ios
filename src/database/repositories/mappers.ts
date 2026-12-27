@@ -192,6 +192,12 @@ export function mapBookWithProgressRow(row: BookWithProgressRow): BookWithProgre
 }
 
 export function mapBookSourceRow(row: BookSourceRow): BookSource {
+  return { ...mapBookSourceMetadataRow(row), rawConfig: row.raw_config };
+}
+
+export function mapBookSourceMetadataRow(
+  row: Omit<BookSourceRow, 'raw_config'>,
+): Omit<BookSource, 'rawConfig'> {
   return {
     id: row.id,
     name: row.name,
@@ -204,7 +210,6 @@ export function mapBookSourceRow(row: BookSourceRow): BookSource {
     lastUpdateTime: row.last_update_time ?? null,
     respondTime: row.respond_time ?? null,
     bookSourceComment: row.book_source_comment ?? null,
-    rawConfig: row.raw_config,
     lastError: row.last_error,
     lastErrorAt: row.last_error_at,
     createdAt: row.created_at,

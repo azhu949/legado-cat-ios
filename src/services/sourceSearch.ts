@@ -122,6 +122,10 @@ export async function searchAcrossSources(
 
       try {
         runtime = await createSourceRuntime(source);
+        if (isCanceled()) {
+          canceled = true;
+          break;
+        }
         const activeRuntime = runtime;
         let books: SourceSearchBook[];
 

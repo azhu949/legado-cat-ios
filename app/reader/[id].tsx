@@ -636,7 +636,13 @@ export default function ReaderScreen() {
     [enabledDictRules],
   );
 
-  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogOpen, setCatalogVisible] = useState(false);
+  // 在下一次渲染清理计时器之前，也要挡住已排队的翻页和 WebView 章末消息。
+  const catalogOpenRef = useRef(false);
+  const setCatalogOpen = useCallback((open: boolean) => {
+    catalogOpenRef.current = open;
+    setCatalogVisible(open);
+  }, []);
   const [collapsedBranches, setCollapsedBranches] = useState<Set<string>>(() => new Set());
   const [catalogTab, setCatalogTab] = useState<CatalogTab>('catalog');
   /** 目录面板右上角「更多」菜单：缓存全部、更新目录、清除缓存 */
@@ -716,7 +722,8 @@ export default function ReaderScreen() {
   } | null>(null);
   const [autoReadState, setAutoReadState] = useState<'off' | 'running' | 'paused'>('off');
   const autoReadActive = autoReadState !== 'off';
-  const autoReading = autoReadState === 'running';
+  // 目录和内嵌编辑器只临时挂起自动阅读，手动暂停或定时停止的状态保持不变。
+  const autoReading = autoReadState === 'running' && !catalogOpen;
   const [autoReadOpen, setAutoReadOpen] = useState(false);
   const [ttsOpen, setTtsOpen] = useState(false);
   const [ttsFullscreenOpen, setTtsFullscreenOpen] = useState(false);
@@ -1046,7 +1053,7 @@ export default function ReaderScreen() {
       pendingSourceSwitchRef.current = true;
       setCatalogOpen(false);
       setSessionToken((token) => token + 1);
-    }, [bookId]),
+    }, [bookId, setCatalogOpen]),
   );
 
   useEffect(() => {
@@ -2547,6 +2554,8 @@ export default function ReaderScreen() {
 
   const handleWebBoundary = useCallback(
     (direction: 1 | -1) => {
+      if (catalogOpenRef.current) return;
+
       const index = chapterIndexRef.current;
       const current = sessionRef.current;
 
@@ -2873,7 +2882,7 @@ export default function ReaderScreen() {
       content: contentText,
       editedByUser,
     });
-  }, [chapterContent, contentText, stopSpeech]);
+  }, [chapterContent, contentText, setCatalogOpen, stopSpeech]);
 
   /** 保存正文编辑，写入章节缓存并打上编辑标记 */
   const handleEditorSave = useCallback(
@@ -3805,7 +3814,7 @@ export default function ReaderScreen() {
       };
       void goToChapter(highlight.chapterIndex, 0);
     },
-    [displayFormatted, goToChapter, highlightResolution],
+    [displayFormatted, goToChapter, highlightResolution, setCatalogOpen],
   );
 
   /** 在划线列表里删除一条，同时同步当前章的划线状态 */
@@ -4229,6 +4238,15 @@ export default function ReaderScreen() {
     setAutoReadState('running');
   }, [autoReadActive, autoReadMode, mode, setMode, stopSpeech, tts.active]);
 
+  const openCatalog = useCallback(() => {
+    setCatalogTab('catalog');
+    setCatalogKeyword('');
+    setCatalogMenuOpen(false);
+    setCollapsedBranches(new Set());
+    setCatalogOpen(true);
+    void refreshSessionFromDatabase().catch(() => undefined);
+  }, [refreshSessionFromDatabase, setCatalogOpen]);
+
   /** 点击区域配置为章节、书签、目录、搜索或朗读动作时在这里执行 */
   const handleTapAction = useCallback(
     (action: ReaderClickAction) => {
@@ -4253,12 +4271,7 @@ export default function ReaderScreen() {
           void handleToggleBookmark();
           break;
         case 10:
-          setCatalogTab('catalog');
-          setCatalogKeyword('');
-          setCatalogMenuOpen(false);
-          setCollapsedBranches(new Set());
-          setCatalogOpen(true);
-          void refreshSessionFromDatabase().catch(() => undefined);
+          openCatalog();
           break;
         case 11:
           openSearch();
@@ -4282,10 +4295,10 @@ export default function ReaderScreen() {
       handleToggleBookmark,
       handleWebBoundary,
       nextSpeech,
+      openCatalog,
       openSearch,
       pauseSpeech,
       previousSpeech,
-      refreshSessionFromDatabase,
       resumeSpeech,
       startTts,
       tts.active,
@@ -4318,6 +4331,8 @@ export default function ReaderScreen() {
     }
 
     const timer = setInterval(() => {
+      if (catalogOpenRef.current) return;
+
       const total = totalPagesRef.current;
 
       if (total <= 0) {
@@ -4668,14 +4683,7 @@ export default function ReaderScreen() {
               symbol="list.bullet"
               color={palette.text}
               label="目录"
-              onPress={() => {
-                setCatalogTab('catalog');
-                setCatalogKeyword('');
-                setCatalogMenuOpen(false);
-                setCollapsedBranches(new Set());
-                setCatalogOpen(true);
-                void refreshSessionFromDatabase().catch(() => undefined);
-              }}
+              onPress={openCatalog}
               selectedBackgroundColor={bottomToolbarActiveBackground}
             />
           );
@@ -4686,7 +4694,8 @@ export default function ReaderScreen() {
             return null;
           }
 
-          const ttsAction = tts.active ? openTtsPanel : handleTtsToggle;
+          const needsEngine = speechEngine === 'http' && !httpTtsConfig.url.trim();
+          const showSettings = tts.active || needsEngine;
 
           return (
             <ReaderToolbarButton
@@ -4694,10 +4703,12 @@ export default function ReaderScreen() {
               symbol="headphones"
               color={tts.active ? theme.colors.accent : palette.text}
               label="朗读"
+              accessibilityHint={showSettings ? '打开朗读设置' : '轻点开始朗读，长按打开朗读设置'}
               selected={tts.active}
               selectedColor={theme.colors.accent}
               selectedBackgroundColor={bottomToolbarActiveBackground}
-              onPress={ttsAction}
+              onPress={showSettings ? openTtsPanel : handleTtsToggle}
+              onLongPress={openTtsPanel}
             />
           );
         }

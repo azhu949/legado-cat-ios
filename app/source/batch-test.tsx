@@ -230,7 +230,8 @@ export default function SourceBatchTestScreen() {
     setLoading(true);
 
     try {
-      const data = await loadSourceOptions({ limit: 10000 });
+      // 与书源管理页的全选范围一致，避免预选的书源被查询上限截掉。
+      const data = await loadSourceOptions({ limit: -1 });
       setSources(data);
 
       const presetIds = (params.ids ?? '')

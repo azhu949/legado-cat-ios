@@ -5,7 +5,11 @@ import { hasRuleBookUrl } from '@/engine/source/legadoSearch';
 import { deleteBookCoverFile, materializeBookCover } from '@/services/bookCover';
 import { parseWordCount } from '@/services/onlineBook';
 import { loadSourceCatalog } from '@/services/sourcePreview';
-import { searchAcrossSources, type MultiSourceSearchResult } from '@/services/sourceSearch';
+import {
+  searchAcrossSources,
+  type MultiSourceSearchResult,
+  type SearchAcrossSourcesOptions,
+} from '@/services/sourceSearch';
 import { AppError, getErrorMessage, toAppError } from '@/utils/errors';
 
 /**
@@ -181,9 +185,33 @@ export interface PreviewSwitchCandidates {
   failedSources: number;
 }
 
+type SwitchSearchOptions = Pick<SearchAcrossSourcesOptions, 'signal' | 'shouldCancel'>;
+
+function isSwitchSearchCanceled(options: SwitchSearchOptions): boolean {
+  return Boolean(options.signal?.aborted || options.shouldCancel?.());
+}
+
+async function searchSwitchSources(
+  title: string,
+  onProgress: ((done: number, total: number) => void) | undefined,
+  options: SwitchSearchOptions,
+) {
+  if (isSwitchSearchCanceled(options)) {
+    throw new AppError('CANCELLED', '已取消换源搜索');
+  }
+
+  const result = await searchAcrossSources(title, onProgress, options);
+  // 取消时搜索服务可能返回部分结果，不能拿它们为批量换源选定最佳候选。
+  if (result.canceled || isSwitchSearchCanceled(options)) {
+    throw new AppError('CANCELLED', '已取消换源搜索');
+  }
+  return result;
+}
+
 export async function loadPreviewSwitchCandidates(
   input: { sourceId: string; bookUrl: string; title: string; author: string | null },
   onProgress?: (done: number, total: number) => void,
+  options: SwitchSearchOptions = {},
 ): Promise<PreviewSwitchCandidates> {
   const title = input.title.trim();
 
@@ -192,7 +220,7 @@ export async function loadPreviewSwitchCandidates(
   }
 
   try {
-    const result = await searchAcrossSources(title, onProgress);
+    const result = await searchSwitchSources(title, onProgress, options);
     const candidates = collectSwitchCandidates(result, {
       sourceId: input.sourceId,
       originUrl: input.bookUrl,
@@ -217,6 +245,7 @@ export async function loadPreviewSwitchCandidates(
 export async function loadSwitchCandidates(
   bookId: string,
   onProgress?: (done: number, total: number) => void,
+  options: SwitchSearchOptions = {},
 ): Promise<SwitchSourceCandidates> {
   try {
     const db = await getDatabase();
@@ -232,7 +261,7 @@ export async function loadSwitchCandidates(
     }
 
     const currentSource = await repositories.sources.getById(book.sourceId);
-    const result = await searchAcrossSources(book.title, onProgress);
+    const result = await searchSwitchSources(book.title, onProgress, options);
     const candidates = collectSwitchCandidates(result, {
       sourceId: book.sourceId,
       originUrl: book.originUrl,
@@ -483,9 +512,8 @@ export interface BatchSwitchPlan {
   skippedCount: number;
 }
 
-export interface LoadBatchSwitchPlanOptions {
+export interface LoadBatchSwitchPlanOptions extends SwitchSearchOptions {
   onProgress?: (done: number, total: number) => void;
-  shouldCancel?: () => boolean;
 }
 
 const BATCH_SWITCH_INTERVAL_MS = 300;
@@ -517,7 +545,7 @@ export async function loadBatchSwitchPlan(
   const items: BatchSwitchPlanItem[] = [];
 
   for (let index = 0; index < uniqueIds.length; index += 1) {
-    if (options.shouldCancel?.()) {
+    if (isSwitchSearchCanceled(options)) {
       break;
     }
 
@@ -530,6 +558,8 @@ export async function loadBatchSwitchPlan(
     }
 
     const book = await repositories.books.getById(bookId);
+
+    if (isSwitchSearchCanceled(options)) break;
 
     if (!book) {
       items.push({
@@ -566,11 +596,12 @@ export async function loadBatchSwitchPlan(
         await delayBatchSwitch(BATCH_SWITCH_INTERVAL_MS);
       }
 
-      if (options.shouldCancel?.()) {
+      if (isSwitchSearchCanceled(options)) {
         break;
       }
 
-      const result = await loadSwitchCandidates(book.id);
+      const result = await loadSwitchCandidates(book.id, undefined, options);
+      if (isSwitchSearchCanceled(options)) break;
       const candidate = result.candidates[0] ?? null;
 
       items.push({
@@ -585,6 +616,12 @@ export async function loadBatchSwitchPlan(
         reason: candidate ? null : '没有书名、作者一致的可换书源',
       });
     } catch (error) {
+      if (
+        isSwitchSearchCanceled(options) ||
+        (error instanceof AppError && error.code === 'CANCELLED')
+      ) {
+        break;
+      }
       items.push({
         bookId: book.id,
         title: book.title,
@@ -599,7 +636,9 @@ export async function loadBatchSwitchPlan(
     }
   }
 
-  options.onProgress?.(items.length, uniqueIds.length);
+  if (!isSwitchSearchCanceled(options)) {
+    options.onProgress?.(items.length, uniqueIds.length);
+  }
 
   const readyCount = items.filter((item) => item.status === 'ready').length;
 

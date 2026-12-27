@@ -227,9 +227,9 @@ async function importLegadoSourcesTextUnsafe(
     await db.withExclusiveTransactionAsync(async (tx) => {
       const repositories = createRepositories(tx);
       const groupIds = new Map<string, string>();
-      const sourceByUrl = new Map<string, BookSource>();
+      const sourceByUrl = new Map<string, Omit<BookSource, 'rawConfig'>>();
       const existingGroups = await repositories.sources.listGroups();
-      const existingSources = await repositories.sources.list({ limit: 5000 });
+      const existingSources = await repositories.sources.listForImport();
 
       existingGroups.forEach((group) => {
         groupIds.set(group.name, group.id);

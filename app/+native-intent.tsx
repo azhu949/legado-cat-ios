@@ -1,4 +1,5 @@
 import {
+  httpTtsImportParams,
   isLegadoBookSourceLink,
   isLegadoDeepLink,
   isLegadoHttpTtsLink,
@@ -23,8 +24,9 @@ export function redirectSystemPath({ path }: { path: string; initial: boolean })
     if (isLegadoHttpTtsLink(path)) {
       const ruleUrl = readLegadoDeepLinkSource(path);
 
-      if (/^https?:\/\//i.test(ruleUrl ?? '')) {
-        return `/tts-engines?mode=deeplink&url=${encodeURIComponent(ruleUrl!)}&ts=${Date.now()}`;
+      if (ruleUrl && /^https?:\/\//i.test(ruleUrl)) {
+        const { mode, url64, ts } = httpTtsImportParams(ruleUrl);
+        return `/tts-engines?mode=${mode}&url64=${url64}&ts=${ts}`;
       }
 
       return '/tts-engines';

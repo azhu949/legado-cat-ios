@@ -1,6 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
 import { DEFAULT_HTTP_TTS_BODY, type PersistedHttpTtsMethod } from '@/services/preferences';
+import { parseHttpTtsHeaders } from '@/utils/httpTtsHeaders';
 
 /**
  * HTTP TTS 引擎。
@@ -54,36 +55,6 @@ export function renderHttpTtsTemplate(template: string, text: string, speed: num
       }
     },
   );
-}
-
-function parseHeaders(raw: string): Record<string, string> {
-  const trimmed = raw.trim();
-
-  if (!trimmed) {
-    return {};
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    throw new Error('请求头需要是 JSON 对象，例如 {"Authorization":"Bearer ..."}');
-  }
-
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('请求头需要是 JSON 对象，例如 {"Authorization":"Bearer ..."}');
-  }
-
-  const headers: Record<string, string> = {};
-
-  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-    if (typeof value === 'string' || typeof value === 'number') {
-      headers[key] = String(value);
-    }
-  }
-
-  return headers;
 }
 
 function resolveAudioExtension(contentType: string): string {
@@ -158,7 +129,7 @@ export async function requestHttpTtsAudio(
     throw new Error('接口地址过长，请改用 POST 请求体传递正文。');
   }
 
-  const headers = parseHeaders(config.headers);
+  const headers = parseHttpTtsHeaders(config.headers);
   let body: string | undefined;
 
   if (config.method === 'POST') {

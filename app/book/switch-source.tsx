@@ -64,27 +64,28 @@ export default function SwitchSourceScreen() {
       return;
     }
 
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
 
-    loadSwitchCandidates(bookId, (done, total) => {
-      if (active) {
-        setProgress({ done, total });
-      }
-    })
+    loadSwitchCandidates(
+      bookId,
+      (done, total) => {
+        if (!signal.aborted) setProgress({ done, total });
+      },
+      { signal },
+    )
       .then((data) => {
-        if (active) {
+        if (!signal.aborted) {
           setState({ status: 'success', data, error: null });
         }
       })
       .catch((loadError) => {
-        if (active) {
+        if (!signal.aborted) {
           setState({ status: 'error', data: null, error: getErrorMessage(loadError) });
         }
       });
 
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [bookId, bootstrapStatus, missingParams, reloadToken]);
 
   const goBack = () => {

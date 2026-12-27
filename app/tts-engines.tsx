@@ -1,6 +1,6 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { AudioLines, ChevronLeft, Plus, Trash, X } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,7 +12,7 @@ import { FormField } from '@/components/ui/FormField';
 import { IconButton } from '@/components/ui/IconButton';
 import { Screen } from '@/components/ui/Screen';
 import { HTTP_TTS_PLACEHOLDER_HINT } from '@/features/reader/tts/httpTts';
-import { importHttpTtsRulesFromUrl } from '@/services/httpTtsImport';
+import { useHttpTtsImport } from '@/features/reader/tts/useHttpTtsImport';
 import { DEFAULT_HTTP_TTS_BODY, HTTP_TTS_ENGINE_LIMIT } from '@/services/preferences';
 import {
   HTTP_TTS_METHOD_ORDER,
@@ -21,6 +21,7 @@ import {
   useReaderSettingsStore,
 } from '@/stores/readerSettingsStore';
 import { useAppTheme } from '@/theme';
+import { parseHttpTtsHeaders } from '@/utils/httpTtsHeaders';
 
 const EMPTY_DRAFT: HttpTtsEngineInput = {
   name: '',
@@ -40,7 +41,7 @@ export default function TtsEnginesScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ mode?: string; url?: string; ts?: string }>();
+  useHttpTtsImport();
 
   const engines = useReaderSettingsStore((state) => state.httpTtsEngines);
   const activeEngineId = useReaderSettingsStore((state) => state.httpTtsEngineId);
@@ -48,93 +49,10 @@ export default function TtsEnginesScreen() {
   const updateHttpTtsEngine = useReaderSettingsStore((state) => state.updateHttpTtsEngine);
   const removeHttpTtsEngine = useReaderSettingsStore((state) => state.removeHttpTtsEngine);
   const setHttpTtsEngineId = useReaderSettingsStore((state) => state.setHttpTtsEngineId);
-  const deepLinkHandledRef = useRef<string | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<HttpTtsEngineInput>(EMPTY_DRAFT);
-
-  useEffect(() => {
-    if (params.mode !== 'deeplink') {
-      return;
-    }
-
-    const rawUrl = typeof params.url === 'string' ? params.url.trim() : '';
-    let targetUrl = rawUrl;
-
-    try {
-      targetUrl = decodeURIComponent(rawUrl);
-    } catch {
-      // Expo Router 通常已经完成解码，失败时沿用原值。
-    }
-
-    if (!/^https?:\/\//i.test(targetUrl)) {
-      return;
-    }
-
-    const handledKey = `${targetUrl}#${params.ts ?? ''}`;
-
-    if (deepLinkHandledRef.current === handledKey) {
-      return;
-    }
-
-    deepLinkHandledRef.current = handledKey;
-
-    void (async () => {
-      try {
-        const result = await importHttpTtsRulesFromUrl(targetUrl);
-        const initialEngines = useReaderSettingsStore.getState().httpTtsEngines;
-        const processedUrls = new Set<string>();
-        let added = 0;
-        let updated = 0;
-        let skippedByLimit = 0;
-
-        for (const engine of result.engines) {
-          const normalizedUrl = engine.url.trim();
-
-          if (processedUrls.has(normalizedUrl)) {
-            continue;
-          }
-
-          processedUrls.add(normalizedUrl);
-          const existing = initialEngines.find((item) => item.url.trim() === normalizedUrl);
-
-          if (existing) {
-            updateHttpTtsEngine(existing.id, engine);
-            updated += 1;
-            continue;
-          }
-
-          if (initialEngines.length + added >= HTTP_TTS_ENGINE_LIMIT) {
-            skippedByLimit += 1;
-            continue;
-          }
-
-          addHttpTtsEngine(engine);
-          added += 1;
-        }
-
-        const lines = [`新增 ${added} 个`, `更新 ${updated} 个`];
-
-        if (result.skipped > 0) {
-          lines.push(`规则无效 ${result.skipped} 个`);
-        }
-
-        if (skippedByLimit > 0) {
-          lines.push(`超出上限 ${skippedByLimit} 个`);
-        }
-
-        Alert.alert('TTS 规则导入完成', lines.join(' · '));
-      } catch (error) {
-        Alert.alert(
-          'TTS 规则导入失败',
-          error instanceof Error ? error.message : '无法读取规则文件',
-        );
-      } finally {
-        router.replace('/tts-engines');
-      }
-    })();
-  }, [addHttpTtsEngine, params.mode, params.ts, params.url, router, updateHttpTtsEngine]);
 
   const selectedId = activeEngineId || engines[0]?.id || '';
 
@@ -190,16 +108,9 @@ export default function TtsEnginesScreen() {
 
     if (headers) {
       try {
-        const parsed: unknown = JSON.parse(headers);
-
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error('not object');
-        }
-      } catch {
-        Alert.alert(
-          '请求头格式有误',
-          '请求头需要是 JSON 对象，例如 {"Authorization":"Bearer ..."}。',
-        );
+        parseHttpTtsHeaders(headers);
+      } catch (error) {
+        Alert.alert('请求头格式有误', error instanceof Error ? error.message : '请检查请求头。');
         return;
       }
     }
