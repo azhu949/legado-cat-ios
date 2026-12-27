@@ -42,8 +42,15 @@ export function SourceIconButton({
 }: SourceIconButtonProps) {
   const theme = useAppTheme();
 
+  // 安全区由外层页面处理，避免从二级页返回时已滚出屏幕的图标被额外下推。
   return (
-    <Host matchContents colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+    <Host
+      style={{ width: boxSize, height: boxSize }}
+      ignoreSafeArea="container"
+      alignment="center"
+      colorScheme={theme.scheme}
+      seedColor={theme.colors.accent}
+    >
       <Button
         onPress={onPress}
         modifiers={[buttonStyle('plain'), disabledModifier(disabled), accessibilityLabel(label)]}

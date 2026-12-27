@@ -31,7 +31,12 @@ export function BookstoreModeSwitch({ mode, onChange }: BookstoreModeSwitchProps
   ];
 
   return (
-    <Host matchContents colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+    <Host
+      matchContents
+      ignoreSafeArea="container"
+      colorScheme={theme.scheme}
+      seedColor={theme.colors.accent}
+    >
       <HStack
         spacing={theme.spacing.lg}
         alignment="center"

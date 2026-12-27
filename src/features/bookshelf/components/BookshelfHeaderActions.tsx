@@ -73,7 +73,13 @@ export function BookshelfHeaderActions({
 
   return (
     <BookshelfGlass style={styles.capsule}>
-      <Host matchContents colorScheme={theme.scheme}>
+      {/* 安全区由书架的 ScrollView 处理，返回时离屏的按钮仍在胶囊内居中。 */}
+      <Host
+        style={styles.host}
+        ignoreSafeArea="container"
+        alignment="center"
+        colorScheme={theme.scheme}
+      >
         <HStack spacing={0}>
           <Button
             onPress={onSearch}
@@ -141,5 +147,9 @@ export function BookshelfHeaderActions({
 const styles = StyleSheet.create({
   capsule: {
     borderRadius: BOOKSHELF_CONTROL_SIZE / 2,
+  },
+  host: {
+    width: BOOKSHELF_CONTROL_SIZE * 3,
+    height: BOOKSHELF_CONTROL_SIZE,
   },
 });
