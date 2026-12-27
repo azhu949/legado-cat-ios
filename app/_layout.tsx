@@ -137,6 +137,8 @@ function RootNavigator() {
   const profileHeader = (title: string) => ({
     ...nativeHeader(title),
     headerLeft: profileHeaderLeft,
+    // 从无导航栏的「我的」推入时保留右侧滑入，跳过原生导航栏单独的横向转场。
+    ...(Platform.OS === 'ios' && { animation: 'simple_push' as const }),
   });
   // 带 .ios.tsx 的页面在其他平台使用页内自绘标题栏。
   const iosProfileHeader = (title: string) =>

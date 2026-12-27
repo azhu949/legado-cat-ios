@@ -95,7 +95,7 @@ export const READER_MODE_LABELS: Record<ReaderMode, string> = {
   cover: '覆盖翻页',
 };
 
-export const READER_MODE_ORDER: readonly ReaderMode[] = ['scroll', 'slide', 'simulation', 'cover'];
+export const READER_MODE_ORDER: readonly ReaderMode[] = ['simulation', 'cover', 'slide', 'scroll'];
 
 export const FONT_SIZE_RANGE = { min: 12, max: 32 } as const;
 export const LINE_HEIGHT_RANGE = { min: 1.2, max: 2.4 } as const;

@@ -194,7 +194,7 @@ CREATE INDEX IF NOT EXISTS idx_chapter_highlights_book ON chapter_highlights(boo
 const readerSettings = `
 CREATE TABLE IF NOT EXISTS reader_settings (
   id TEXT PRIMARY KEY NOT NULL,
-  mode TEXT NOT NULL DEFAULT 'scroll',
+  mode TEXT NOT NULL DEFAULT 'simulation',
   font_size REAL NOT NULL DEFAULT 18,
   line_height REAL NOT NULL DEFAULT 1.6,
   paragraph_spacing REAL NOT NULL DEFAULT 0.6,

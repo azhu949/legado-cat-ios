@@ -59,7 +59,7 @@ export type PersistedHttpTtsMethod = 'GET' | 'POST';
 export type PersistedFirstLineIndent = 0 | 2 | 4;
 export type PersistedTitleWeight = 400 | 500 | 600 | 700;
 
-export const DEFAULT_READER_MODE: PersistedReaderMode = 'cover';
+export const DEFAULT_READER_MODE: PersistedReaderMode = 'simulation';
 export const DEFAULT_AUTO_READ_MODE: PersistedAutoReadMode = 'follow';
 export const DEFAULT_READER_FONT_SIZE = 22;
 export const DEFAULT_READER_THEME: PersistedReaderTheme = 'sepia';
@@ -215,7 +215,7 @@ const READER_SETTINGS_KEY = 'preferences.reader';
 const BOOKSHELF_PREFERENCES_KEY = 'preferences.bookshelf';
 const WRITE_DEBOUNCE_MS = 250;
 
-const READER_MODES: readonly PersistedReaderMode[] = ['scroll', 'slide', 'simulation', 'cover'];
+const READER_MODES: readonly PersistedReaderMode[] = ['simulation', 'cover', 'slide', 'scroll'];
 const READER_THEMES: readonly PersistedReaderTheme[] = [
   'paper',
   'sepia',

@@ -12,7 +12,7 @@
  * 三种模式：
  * - slide：长卷整体平移，当前页与目标页同时移动；
  * - cover：底层长卷停在目标页，上层只显示当前页并跟手移出；
- * - simulation：向前翻页时绕左边缘透视翻转。
+ * - simulation：按 iOS 风格在对应边缘进行双向透视翻转。
  */
 export const READER_DOCUMENT = `<!doctype html>
 <html lang="zh-CN">
@@ -425,6 +425,8 @@ body {
   overflow: hidden;
   transform-origin: left center;
   -webkit-transform-origin: left center;
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
   backface-visibility: visible;
   -webkit-backface-visibility: visible;
   background-color: var(--bg);
@@ -446,6 +448,8 @@ body {
   -webkit-column-fill: auto;
   column-fill: auto;
   filter: brightness(0.92);
+  transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
   will-change: transform;
 }
 #turnShade {
@@ -1299,21 +1303,34 @@ body {
 
   function hideTurn() {
     turn.style.display = 'none';
+    turnPage.style.transformOrigin = 'left center';
+    turnPage.style.webkitTransformOrigin = 'left center';
     turnShade.style.opacity = '0';
     turnPage.style.transform = 'rotateY(0deg)';
   }
 
   /**
-   * 仿真翻页的下一页：当前页绕左边缘做 0 到 180 度的透视翻转。
-   * 90 度前看到正面，90 度后看到纸背的镜像，折线处叠一条阴影。
+   * iOS 风格的双向 3D 翻页。
+   *
+   * 下一页时，当前页从右边缘向右翻开，下一页在底层从左到右显露。
+   * 上一页时，上一页从左侧折入并覆盖当前页，避免当前页继续压在上层。
    */
-  function updateTurn(progress) {
+  function updateTurn(progress, direction) {
     var ratio = clamp(progress, 0, 1);
-    var angle = 180 * ratio;
+    var isNext = direction === 1;
+    var sheetPage = isNext ? state.page : clamp(state.page - 1, 0, state.total - 1);
+    var angle = isNext ? 180 * ratio : -180 * (1 - ratio);
 
     turnTrack.style.transform =
-      'translateX(' + (-state.page * state.width) + 'px)';
+      'translateX(' + (-sheetPage * state.width) + 'px)';
+    turnPage.style.transformOrigin = isNext ? 'right center' : 'left center';
+    turnPage.style.webkitTransformOrigin = isNext ? 'right center' : 'left center';
     turnPage.style.transform = 'rotateY(' + angle + 'deg)';
+    turnShade.style.left = isNext ? 'auto' : '0';
+    turnShade.style.right = isNext ? '0' : 'auto';
+    turnShade.style.background = isNext
+      ? 'linear-gradient(to left, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0))'
+      : 'linear-gradient(to right, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0))';
     turnShade.style.opacity = String(Math.sin(Math.PI * ratio) * 0.9);
   }
 
@@ -1355,18 +1372,27 @@ body {
 
     var direction = offset <= 0 ? 1 : -1;
     var target = clamp(state.page + direction, 0, state.total - 1);
-    placeBase(target, false);
 
-    if (state.mode === 'simulation' && direction === 1) {
+    if (state.mode === 'simulation') {
       leaf.style.display = 'none';
       turn.style.display = 'block';
-      updateTurn(Math.abs(offset) / state.width);
+      // 上一页是上层纸张从左侧折入，底层仍保持当前页。
+      placeBase(direction === 1 ? target : state.page, false);
+      updateTurn(Math.abs(offset) / state.width, direction);
       return;
     }
 
     hideTurn();
     leaf.style.display = 'block';
-    placeLeaf(state.page, offset, false);
+    if (direction === 1) {
+      // 下一页：目标页在底层，当前页向左滑出。
+      placeBase(target, false);
+      placeLeaf(state.page, offset, false);
+    } else {
+      // 上一页：当前页在底层，目标页从左侧作为上层进入。
+      placeBase(state.page, false);
+      placeLeaf(target, -state.width + offset, false);
+    }
     setShadow(direction, Math.abs(offset) / state.width);
   }
 
@@ -1412,18 +1438,19 @@ body {
       return;
     }
 
-    if (mode === 'simulation' && direction === 1) {
+    if (mode === 'simulation') {
       var turnStart = 0;
 
       turn.style.display = 'block';
-      placeBase(target, false);
+      // 下一页翻开当前页，上一页折入目标页。两者都让目标页保持在正确的底层。
+      placeBase(direction === 1 ? target : state.page, false);
 
       var turnFrame = function (now) {
         if (state.activeTurn !== animation) return;
         var t = Math.min(1, (now - turnStart) / SETTLE_MS);
         var eased = t * t * (3 - 2 * t);
 
-        updateTurn(eased);
+        updateTurn(eased, direction);
 
         if (t < 1) {
           requestAnimationFrame(turnFrame);
@@ -1439,16 +1466,27 @@ body {
       return;
     }
 
-    var endOffset = direction === 1 ? -state.width : state.width;
-
     leaf.style.display = 'block';
-    placeBase(target, false);
-    placeLeaf(state.page, state.drag, false);
+    var leafPage = state.page;
+    var endOffset;
+
+    if (direction === 1) {
+      // 下一页：当前页在上层，从当前跟手位置滑到左侧屏外。
+      placeBase(target, false);
+      placeLeaf(leafPage, state.drag, false);
+      endOffset = -state.width;
+    } else {
+      // 上一页：上一页在上层，从左侧屏外滑到完整覆盖当前页。
+      placeBase(state.page, false);
+      leafPage = target;
+      placeLeaf(leafPage, -state.width + state.drag, false);
+      endOffset = 0;
+    }
     setShadow(direction, 1);
 
     // 先应用松手位置（点按时为 0），再从这里过渡到页外。
     leaf.getBoundingClientRect();
-    placeLeaf(state.page, endOffset, true);
+    placeLeaf(leafPage, endOffset, true);
     window.setTimeout(completeTurn, SETTLE_MS + 10);
   }
 
@@ -1466,7 +1504,13 @@ body {
     if (state.mode === 'slide') {
       placeBase(state.page, true);
     } else {
-      placeLeaf(state.page, 0, true);
+      if (state.drag > 0) {
+        // 上一页未达到阈值时，目标页仍在上层，从当前位置退回左侧屏外。
+        placeLeaf(clamp(state.page - 1, 0, state.total - 1), -state.width, true);
+      } else {
+        // 下一页未达到阈值时，当前页回到原位。
+        placeLeaf(state.page, 0, true);
+      }
     }
     window.setTimeout(function () {
       if (state.activeTurn === rebound) settle(rebound.target);

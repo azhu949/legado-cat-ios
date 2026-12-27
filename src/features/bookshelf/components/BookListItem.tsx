@@ -9,8 +9,9 @@ import { coverToneIndex } from '../utils/coverTone';
 import { BookCover } from './BookCover';
 import { BOOK_SELECTION_MARK_SIZE, BookSelectionMark } from './BookSelectionMark';
 
-const COVER_WIDTH = 52;
-const COVER_HEIGHT = 74;
+// 列表封面稍微加宽，并减少行内上下留白，让封面在信息密集的列表里更醒目。
+const COVER_WIDTH = 60;
+const COVER_HEIGHT = 82;
 
 interface BookListItemProps {
   book: BookWithProgress;
@@ -60,7 +61,7 @@ export function BookListItem({
       onPressOut={() => setPressed(false)}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${book.title}，${book.author ?? '未知作者'}，${progressText}`}
+      accessibilityLabel={`${book.title}，${book.author ?? '未知作者'}，共 ${book.totalChapters} 章，${progressText}`}
       accessibilityHint={selectionMode ? '点击选择或取消选择' : '长按显示更多操作'}
       accessibilityState={selectionMode ? { selected } : undefined}
       // 不能写成函数式 style：外层长按菜单的链接用 Slot 合并 props 时会把函数展开成空对象，行布局与底色会丢
@@ -68,7 +69,7 @@ export function BookListItem({
         styles.container,
         {
           paddingHorizontal: theme.layout.cardPadding,
-          paddingVertical: theme.spacing.md,
+          paddingVertical: theme.spacing.sm,
           // 与所在卡片同色，按下时换成填充色；长按弹出菜单时被抬起的整行也带着这层底色
           backgroundColor: pressed ? theme.colors.fill : theme.colors.surface,
         },
@@ -112,11 +113,12 @@ export function BookListItem({
             {book.author ?? '未知作者'}
           </AppText>
 
-          {isOnlineBook ? (
-            <AppText variant="subheadline" color="secondaryLabel" numberOfLines={1}>
-              共 {book.totalChapters} 章
-            </AppText>
-          ) : null}
+          <AppText variant="subheadline" color="tertiaryLabel" style={styles.authorSeparator}>
+            ·
+          </AppText>
+          <AppText variant="subheadline" color="secondaryLabel" numberOfLines={1}>
+            共 {book.totalChapters} 章
+          </AppText>
         </View>
 
         <AppText
@@ -198,8 +200,11 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   author: {
-    marginTop: 2,
     flex: 1,
+    flexShrink: 1,
+  },
+  authorSeparator: {
+    marginHorizontal: 6,
   },
   authorRow: {
     flexDirection: 'row',
