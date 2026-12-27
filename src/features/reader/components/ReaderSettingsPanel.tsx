@@ -29,6 +29,7 @@ import {
   useReaderPanelColors,
 } from '@/features/reader/components/ReaderSettingsControls';
 import { useSystemBrightness } from '@/features/reader/useReaderBrightness';
+import { useAppTheme } from '@/theme';
 import { deleteReaderFontFile, pickReaderFontFile } from '@/services/readerFonts';
 import {
   deleteReaderBackgroundFile,
@@ -65,6 +66,7 @@ import {
   READER_BACKGROUND_SWATCHES,
   READER_CUSTOM_COLORS_DEFAULT,
   READER_CUSTOM_THEME_LIMIT,
+  resolveEffectiveReaderTheme,
   resolveReaderPalette,
   type ReaderCustomThemeRecord,
   type ReaderPalette,
@@ -249,6 +251,7 @@ export function ReaderSettingsPanel({
   onClose,
 }: ReaderSettingsPanelProps) {
   const colors = useReaderPanelColors(palette);
+  const appTheme = useAppTheme();
   const systemScheme = useColorScheme();
   const brightness = useReaderSettingsStore((state) => state.brightness);
   const setBrightness = useReaderSettingsStore((state) => state.setBrightness);
@@ -428,13 +431,22 @@ export function ReaderSettingsPanel({
   const customThemeLimitReached = customThemes.length >= READER_CUSTOM_THEME_LIMIT;
   const canDecreaseFont = fontSize > FONT_SIZE_RANGE.min;
   const canIncreaseFont = fontSize < FONT_SIZE_RANGE.max;
-  /** 跟随系统且系统为深色时，正文固定使用夜间主题，所选主题暂不生效 */
-  const forcedNight = followSystemAppearance && systemScheme === 'dark';
-  const followSystemFooter = followSystemAppearance
-    ? systemScheme === 'dark'
-      ? '系统为深色，正在使用夜间主题'
-      : '系统切为深色时自动使用夜间主题'
-    : '开启后，系统为深色时自动使用夜间主题';
+  /** 应用深色外观或启用跟随系统且系统为深色时，正文固定使用夜间主题。 */
+  const effectiveReaderTheme = resolveEffectiveReaderTheme(
+    readerTheme,
+    appTheme.scheme,
+    followSystemAppearance,
+    systemScheme,
+  );
+  const forcedNight = effectiveReaderTheme === 'night' && readerTheme !== 'night';
+  const followSystemFooter =
+    appTheme.scheme === 'dark'
+      ? '应用为深色，正在使用夜间主题'
+      : followSystemAppearance
+        ? systemScheme === 'dark'
+          ? '系统为深色，正在使用夜间主题'
+          : '系统切为深色时自动使用夜间主题'
+        : '开启后，应用或系统为深色时自动使用夜间主题';
 
   const handlePickFont = async () => {
     if (fontBusy || fontLimitReached) {
@@ -782,7 +794,9 @@ export function ReaderSettingsPanel({
 
         {forcedNight ? (
           <AppText variant="footnote" style={[styles.inlineNote, { color: colors.secondary }]}>
-            系统为深色，正在使用夜间主题
+            {appTheme.scheme === 'dark'
+              ? '应用为深色，正在使用夜间主题'
+              : '系统为深色，正在使用夜间主题'}
           </AppText>
         ) : null}
       </View>

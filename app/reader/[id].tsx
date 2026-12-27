@@ -206,6 +206,7 @@ import {
   getReaderFontStack,
   isDarkReaderBackground,
   resolveReadingHighlightColor,
+  resolveEffectiveReaderTheme,
   resolveReaderPalette,
   useAppTheme,
   withReaderColorAlpha,
@@ -479,9 +480,13 @@ export default function ReaderScreen() {
     customThemes.find((item) => item.id === activeCustomThemeId) ?? customThemes[0];
   const activeCustomBackground =
     activeCustomTheme?.background ?? READER_CUSTOM_COLORS_DEFAULT.background;
-  // 跟随系统外观时，系统深色下统一使用夜间配色，切回浅色恢复所选主题
-  const effectiveReaderTheme =
-    followSystemAppearance && systemScheme === 'dark' ? 'night' : readerTheme;
+  // 应用进入深色外观时统一使用夜间配色，切回浅色恢复所选阅读主题。
+  const effectiveReaderTheme = resolveEffectiveReaderTheme(
+    readerTheme,
+    theme.scheme,
+    followSystemAppearance,
+    systemScheme,
+  );
   const palette = useMemo(
     () => resolveReaderPalette(effectiveReaderTheme, { background: activeCustomBackground }),
     [activeCustomBackground, effectiveReaderTheme],

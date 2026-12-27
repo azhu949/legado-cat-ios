@@ -45,7 +45,9 @@ export function Screen({
     return (
       <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
         <ScrollView
-          contentInsetAdjustmentBehavior={systemInsets ? 'automatic' : undefined}
+          // 非 Tab 页面由 Screen 手动补安全区，禁止 iOS 在进栈后再次调整内容位置。
+          automaticallyAdjustContentInsets={systemInsets}
+          contentInsetAdjustmentBehavior={systemInsets ? 'automatic' : 'never'}
           contentContainerStyle={[
             styles.scrollContent,
             { paddingTop, paddingBottom: theme.spacing.huge },

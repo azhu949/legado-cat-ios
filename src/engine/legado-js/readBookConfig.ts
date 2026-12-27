@@ -14,6 +14,7 @@ import { getColors } from '@/theme/colors';
 import {
   isDarkReaderBackground,
   READER_CUSTOM_COLORS_DEFAULT,
+  resolveEffectiveReaderTheme,
   resolveReaderPalette,
   type ReaderPalette,
 } from '@/theme/readerTheme';
@@ -94,10 +95,22 @@ function currentReaderPalette() {
   const customColors = customTheme
     ? { background: customTheme.background }
     : READER_CUSTOM_COLORS_DEFAULT;
-  const theme =
-    settings.followSystemAppearance && Appearance.getColorScheme() === 'dark'
-      ? 'night'
-      : settings.theme;
+  const appMode = useThemeStore.getState().mode;
+  const systemScheme = Appearance.getColorScheme();
+  const appScheme =
+    appMode === 'dark'
+      ? 'dark'
+      : appMode === 'light'
+        ? 'light'
+        : systemScheme === 'dark'
+          ? 'dark'
+          : 'light';
+  const theme = resolveEffectiveReaderTheme(
+    settings.theme,
+    appScheme,
+    settings.followSystemAppearance,
+    systemScheme,
+  );
   return resolveReaderPalette(theme, customColors);
 }
 

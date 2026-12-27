@@ -1,10 +1,12 @@
 /**
  * 阅读器配色。
  *
- * 阅读页与系统浅色/深色主题解耦，使用多套预设配色外加一套用户自定义配色，
- * 由 readerSettingsStore 记录用户选择。所有色值集中在此文件，
+ * 阅读页保留独立的阅读主题选择，同时在应用进入深色外观时统一使用夜间配色，
+ * 这样全局外观切换可以覆盖正文、工具栏和原生弹层。所有色值集中在此文件，
  * 页面只能通过 resolveReaderPalette 读取。
  */
+
+import type { ColorSchemeName } from './colors';
 
 export type ReaderThemeKey =
   'paper' | 'sepia' | 'night' | 'green' | 'wechat' | 'blue' | 'purple' | 'brown' | 'ink' | 'custom';
@@ -96,6 +98,26 @@ export const READER_THEME_ORDER: readonly ReaderThemeKey[] = [
   'ink',
   'custom',
 ];
+
+/**
+ * 解析阅读页最终使用的主题。
+ *
+ * 应用深色外观优先使用夜间配色，应用浅色外观下仍保留用户选择的阅读主题。
+ * 当用户开启阅读器的系统外观开关时，显式的系统深色也会切到夜间配色，
+ * 兼容用户将应用外观固定为浅色但希望阅读器跟随系统的场景。
+ */
+export function resolveEffectiveReaderTheme(
+  readerTheme: ReaderThemeKey,
+  appScheme: ColorSchemeName,
+  followSystemAppearance: boolean,
+  systemScheme: ColorSchemeName | null | undefined,
+): ReaderThemeKey {
+  if (appScheme === 'dark' || (followSystemAppearance && systemScheme === 'dark')) {
+    return 'night';
+  }
+
+  return readerTheme;
+}
 
 export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPalette> = {
   paper: {
