@@ -4,6 +4,29 @@
 段落标题使用 `## [x.y.z] - YYYY-MM-DD`，小节固定为 New Features、Improvements、
 Bug Fixes、What's Changed。
 
+## [0.1.15] - 2026-12-27
+
+### New Features
+
+- 书架列表新增在线书来源、总章数与最新章节时间，未读章节数改为右上角角标
+- 书架右上角胶囊常驻网格与列表布局切换
+- 阅读页快捷入口新增主题切换按钮
+- 阅读目录支持正序与倒序切换
+
+### Improvements
+
+- 书架详情与搜索预览共用头部、封面区与主操作栏，次要操作收进导航栏「更多」菜单
+- 阅读器状态栏改由原生导航栈管理，进入与离开阅读页时不再互相覆盖
+- 阅读目录操作菜单项补充线性图标，搜索正文入口改用 SF Symbols
+
+### Bug Fixes
+
+- 无
+
+### What's Changed
+
+- 完整变更对比：https://github.com/azhu949/read-flow/compare/v0.1.14...v0.1.15
+
 ## [0.1.14] - 2026-12-27
 
 ### New Features
