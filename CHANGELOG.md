@@ -4,6 +4,27 @@
 段落标题使用 `## [x.y.z] - YYYY-MM-DD`，小节固定为 New Features、Improvements、
 Bug Fixes、What's Changed。
 
+## [0.1.13] - 2026-12-27
+
+### New Features
+
+- 无
+
+### Improvements
+
+- TTS 引擎页在 iOS 上使用原生列表与 SwiftUI 编辑表单，其他平台保持原界面
+- 备份、WebDAV、离线书籍、存储管理与 RSS 页面在 iOS 上使用原生界面
+- 将上述页面的业务逻辑抽取为共用 hooks，各平台共用同一套增删改与校验逻辑
+
+### Bug Fixes
+
+- 修复 iOS 上从二级页返回后书架顶部按钮、书城模式切换与书源图标被安全区额外下推的问题
+- 修复新建朗读引擎保存时未重新检查数量上限的问题，被删除的引擎不再保持选中
+
+### What's Changed
+
+- 完整变更对比：https://github.com/azhu949/read-flow/compare/v0.1.12...v0.1.13
+
 ## [0.1.12] - 2026-12-27
 
 ### New Features
