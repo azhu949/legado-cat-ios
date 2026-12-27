@@ -1,4 +1,4 @@
-import { CircleCheck, LocateFixed, Search, X } from 'lucide-react-native';
+import { ArrowDownAZ, ArrowDownZA, CircleCheck, LocateFixed, Search, X } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -52,13 +52,14 @@ export function ReaderCatalogList({
   const positioned = useRef<number | null>(null);
   const [viewport, setViewport] = useState(0);
   const [scrollY] = useState(() => new Animated.Value(0));
+  const [descending, setDescending] = useState(false);
   const offset = useRef(0);
   const dragStart = useRef({ offset: 0, pageY: 0 });
   const query = keyword.trim().toLowerCase();
   const items = useMemo(() => buildCatalogItems(chapters), [chapters]);
   const visible = useMemo(
-    () => filterCatalogItems(items, collapsed, query),
-    [items, collapsed, query],
+    () => filterCatalogItems(items, collapsed, query, descending),
+    [items, collapsed, query, descending],
   );
   const layout = useMemo(() => buildCatalogLayout(visible, fontScale), [visible, fontScale]);
   const last = layout[layout.length - 1];
@@ -102,10 +103,11 @@ export function ReaderCatalogList({
   };
 
   const renderRow = ({ item, index }: { item: CatalogListItem; index: number }) => {
-    const indent = query ? 0 : Math.min(5, item.level) * 12;
+    const flatCatalog = Boolean(query) || descending;
+    const indent = flatCatalog ? 0 : Math.min(5, item.level) * 12;
     const height = layout[index].length;
     const disclosure =
-      item.hasChildren && !query ? (
+      item.hasChildren && !flatCatalog ? (
         <CatalogDisclosure
           item={item}
           trailing
@@ -202,6 +204,25 @@ export function ReaderCatalogList({
             </Pressable>
           ) : null}
         </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`目录${descending ? '倒序' : '正序'}，点击切换`}
+          accessibilityHint="切换章节排列顺序"
+          onPress={() => {
+            positioned.current = null;
+            setDescending((current) => !current);
+          }}
+          style={({ pressed }) => [styles.sort, pressed && { opacity: 0.55 }]}
+        >
+          {descending ? (
+            <ArrowDownZA size={17} color={colors.text} />
+          ) : (
+            <ArrowDownAZ size={17} color={colors.text} />
+          )}
+          <AppText variant="footnote" style={{ color: colors.text }}>
+            {descending ? '倒序' : '正序'}
+          </AppText>
+        </Pressable>
         {chapters[chapterIndex] ? (
           <Pressable
             accessibilityRole="button"
@@ -308,6 +329,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   locate: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    gap: 5,
+  },
+  sort: {
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',

@@ -1,4 +1,4 @@
-import { Button, HStack, Host, Image, Label, Menu, Picker, Section, Text } from '@expo/ui/swift-ui';
+import { Button, HStack, Host, Image, Menu, Picker, Section, Text } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
@@ -41,9 +41,9 @@ interface BookshelfHeaderActionsProps {
 }
 
 /**
- * 书架右上角的玻璃胶囊：搜索、添加、更多。
+ * 书架右上角的玻璃胶囊：搜索、布局切换、添加、更多。
  * 「添加」「更多」用 @expo/ui 的 SwiftUI Menu 弹出系统下拉菜单；搜索也放进同一个宿主视图，
- * 三个图标由同一套字号与粗细绘制，大小一致。
+ * 四个图标由同一套字号与粗细绘制，大小一致。布局切换常驻在胶囊里，避免用户每次都要展开更多菜单。
  */
 export function BookshelfHeaderActions({
   viewMode,
@@ -88,6 +88,20 @@ export function BookshelfHeaderActions({
             {renderIcon('magnifyingglass')}
           </Button>
 
+          <Button
+            onPress={() => onViewModeChange(viewMode === 'grid' ? 'list' : 'grid')}
+            modifiers={[
+              buttonStyle('plain'),
+              accessibilityLabel(
+                viewMode === 'grid'
+                  ? '当前为网格视图，点击切换到列表视图'
+                  : '当前为列表视图，点击切换到网格视图',
+              ),
+            ]}
+          >
+            {renderIcon(viewMode === 'grid' ? 'square.grid.2x2.fill' : 'list.bullet')}
+          </Button>
+
           <Menu label={renderIcon('plus')} modifiers={[accessibilityLabel('添加书籍')]}>
             <Button
               label="导入 TXT / EPUB 文件"
@@ -100,19 +114,6 @@ export function BookshelfHeaderActions({
           <Menu label={renderIcon('ellipsis')} modifiers={[accessibilityLabel('更多操作')]}>
             <Section>
               <Button label="选择书籍" systemImage="checkmark.circle" onPress={onSelectBooks} />
-            </Section>
-
-            <Section>
-              {/* 内联样式：两种显示方式直接列在菜单里，当前项带勾 */}
-              <Picker
-                label="显示方式"
-                selection={viewMode}
-                onSelectionChange={onViewModeChange}
-                modifiers={[pickerStyle('inline')]}
-              >
-                <Label title="网格" systemImage="square.grid.2x2" modifiers={[tag('grid')]} />
-                <Label title="列表" systemImage="list.bullet" modifiers={[tag('list')]} />
-              </Picker>
             </Section>
 
             <Section>
@@ -149,7 +150,7 @@ const styles = StyleSheet.create({
     borderRadius: BOOKSHELF_CONTROL_SIZE / 2,
   },
   host: {
-    width: BOOKSHELF_CONTROL_SIZE * 3,
+    width: BOOKSHELF_CONTROL_SIZE * 4,
     height: BOOKSHELF_CONTROL_SIZE,
   },
 });

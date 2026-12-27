@@ -94,9 +94,21 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
       const rows = await db.getAllAsync<BookWithProgressRow>(
         `SELECT ${BOOK_COLUMNS_ALIASED},
            p.percent AS percent,
-           COALESCE(p.chapter_index, 0) AS progress_chapter_index
+           COALESCE(p.chapter_index, 0) AS progress_chapter_index,
+           s.name AS source_name,
+           COALESCE(
+             (
+               SELECT c.updated_at
+               FROM chapters c
+               WHERE c.book_id = b.id
+               ORDER BY c.chapter_index DESC
+               LIMIT 1
+             ),
+             b.updated_at
+           ) AS latest_chapter_updated_at
          FROM books b
          LEFT JOIN reading_progress p ON p.book_id = b.id
+         LEFT JOIN book_sources s ON s.id = b.source_id
          ${where}
          ORDER BY ${resolveOrderBy(query.sortKey)}
          LIMIT ?`,

@@ -3,6 +3,7 @@ import {
   accessibilityLabel,
   buttonStyle,
   contentShape,
+  disabled as disabledModifier,
   font,
   foregroundStyle,
   frame,
@@ -27,7 +28,13 @@ interface SourceEntryRowProps {
   symbol: SourceEntrySymbol;
   title: string;
   subtitle?: string;
-  onPress: () => void;
+  onPress?: () => void;
+  /** 右侧状态文案，例如「已收藏」或「处理中」。 */
+  trailing?: string;
+  /** 只展示信息，不允许触发操作。 */
+  disabled?: boolean;
+  /** 危险操作使用系统语义红色。 */
+  destructive?: boolean;
   showDivider?: boolean;
 }
 
@@ -39,10 +46,15 @@ export function SourceEntryRow({
   title,
   subtitle,
   onPress,
+  trailing,
+  disabled = false,
+  destructive = false,
   showDivider = false,
 }: SourceEntryRowProps) {
   const theme = useAppTheme();
   const dividerInset = theme.layout.cardPadding + ICON_SLOT + theme.spacing.md;
+  const inactive = disabled || !onPress;
+  const rowColor = destructive ? theme.colors.danger : theme.colors.label;
 
   return (
     <View>
@@ -54,7 +66,10 @@ export function SourceEntryRow({
         seedColor={theme.colors.accent}
         style={styles.host}
       >
-        <Button onPress={onPress} modifiers={[buttonStyle('plain'), accessibilityLabel(title)]}>
+        <Button
+          onPress={onPress ?? (() => undefined)}
+          modifiers={[buttonStyle('plain'), disabledModifier(inactive), accessibilityLabel(title)]}
+        >
           <HStack
             spacing={theme.spacing.md}
             alignment="center"
@@ -69,7 +84,7 @@ export function SourceEntryRow({
           >
             <Image
               systemName={symbol}
-              color={theme.colors.label}
+              color={rowColor}
               modifiers={[
                 font({ size: 19, weight: 'regular' }),
                 frame({ width: ICON_SLOT, alignment: 'center' }),
@@ -84,7 +99,7 @@ export function SourceEntryRow({
               <Text
                 modifiers={[
                   font({ size: theme.typography.body.fontSize, weight: 'regular' }),
-                  foregroundStyle(theme.colors.label),
+                  foregroundStyle(rowColor),
                 ]}
               >
                 {title}
@@ -103,11 +118,24 @@ export function SourceEntryRow({
               ) : null}
             </VStack>
 
-            <Image
-              systemName="chevron.right"
-              color={theme.colors.tertiaryLabel}
-              modifiers={[font({ size: 13, weight: 'semibold' })]}
-            />
+            {trailing ? (
+              <Text
+                modifiers={[
+                  font({ size: theme.typography.subheadline.fontSize, weight: 'regular' }),
+                  foregroundStyle(theme.colors.secondaryLabel),
+                ]}
+              >
+                {trailing}
+              </Text>
+            ) : null}
+
+            {!inactive ? (
+              <Image
+                systemName="chevron.right"
+                color={theme.colors.tertiaryLabel}
+                modifiers={[font({ size: 13, weight: 'semibold' })]}
+              />
+            ) : null}
           </HStack>
         </Button>
       </Host>

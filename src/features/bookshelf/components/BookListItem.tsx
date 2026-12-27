@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { AppText } from '@/components/ui/AppText';
 import type { BookWithProgress } from '@/domain';
 import { useAppTheme } from '@/theme';
-import { formatPercent } from '@/utils/format';
+import { formatPercent, formatRelativeTime } from '@/utils/format';
 import { coverToneIndex } from '../utils/coverTone';
 import { BookCover } from './BookCover';
 import { BOOK_SELECTION_MARK_SIZE, BookSelectionMark } from './BookSelectionMark';
@@ -36,12 +36,20 @@ export function BookListItem({
   const theme = useAppTheme();
   const [pressed, setPressed] = useState(false);
   const toneIndex = coverToneIndex(book.id, theme.coverTones.length);
+  const isOnlineBook = book.format === 'online';
   // 打开过就算开始阅读，哪怕进度四舍五入后还是 0%
   const started = book.lastReadAt !== null || book.percent > 0;
   const progressText = started ? `已读 ${formatPercent(book.percent)}` : '未读';
-  const detailText = book.latestChapterTitle
-    ? `${progressText} · ${book.latestChapterTitle}`
-    : progressText;
+  const detailText =
+    !isOnlineBook && book.latestChapterTitle
+      ? `${progressText} · ${book.latestChapterTitle}`
+      : progressText;
+  const unreadChapterCount = Math.max(0, book.newChapterCount);
+  const unreadChapterLabel = unreadChapterCount > 99 ? '99+' : `${unreadChapterCount}`;
+  const latestChapterText = book.latestChapterTitle
+    ? `${formatRelativeTime(book.latestChapterUpdatedAt ?? book.updatedAt).replace(/\s+/g, '')}：${book.latestChapterTitle}`
+    : null;
+  const contentPaddingRight = !selectionMode && isOnlineBook && unreadChapterCount > 0 ? 42 : 0;
   // 分隔线与 iOS 列表一样从书名起始处开始，选择模式下行首多出勾选标记
   const markInset = selectionMode ? BOOK_SELECTION_MARK_SIZE + theme.spacing.md : 0;
   const dividerInset = theme.layout.cardPadding + markInset + COVER_WIDTH + theme.spacing.md;
@@ -81,19 +89,35 @@ export function BookListItem({
         borderRadius={theme.radius.xs}
       />
 
-      <View style={[styles.content, { marginLeft: theme.spacing.md }]}>
+      <View
+        style={[
+          styles.content,
+          {
+            marginLeft: theme.spacing.md,
+            paddingRight: contentPaddingRight,
+          },
+        ]}
+      >
         <AppText variant="headline" numberOfLines={1}>
           {book.title}
         </AppText>
 
-        <AppText
-          variant="subheadline"
-          color="secondaryLabel"
-          numberOfLines={1}
-          style={styles.author}
-        >
-          {book.author ?? '未知作者'}
-        </AppText>
+        <View style={styles.authorRow}>
+          <AppText
+            variant="subheadline"
+            color="secondaryLabel"
+            numberOfLines={1}
+            style={styles.author}
+          >
+            {book.author ?? '未知作者'}
+          </AppText>
+
+          {isOnlineBook ? (
+            <AppText variant="subheadline" color="secondaryLabel" numberOfLines={1}>
+              共 {book.totalChapters} 章
+            </AppText>
+          ) : null}
+        </View>
 
         <AppText
           variant="footnote"
@@ -103,21 +127,46 @@ export function BookListItem({
         >
           {detailText}
         </AppText>
+
+        {isOnlineBook ? (
+          <>
+            <AppText
+              variant="footnote"
+              color="tertiaryLabel"
+              numberOfLines={1}
+              style={{ marginTop: theme.spacing.xs }}
+            >
+              来源：{book.sourceName ?? '未知来源'}
+            </AppText>
+
+            {latestChapterText ? (
+              <AppText
+                variant="footnote"
+                color="tertiaryLabel"
+                numberOfLines={1}
+                style={{ marginTop: theme.spacing.xs }}
+              >
+                {latestChapterText}
+              </AppText>
+            ) : null}
+          </>
+        ) : null}
       </View>
 
-      {!selectionMode && book.newChapterCount > 0 ? (
+      {!selectionMode && isOnlineBook && unreadChapterCount > 0 ? (
         <View
           style={[
             styles.updateBadge,
             {
-              marginLeft: theme.spacing.md,
+              top: theme.spacing.sm,
+              right: theme.layout.cardPadding,
               borderRadius: theme.radius.pill,
               backgroundColor: theme.colors.accent,
             },
           ]}
         >
           <AppText variant="caption2" color="onAccent" style={styles.badgeLabel}>
-            +{book.newChapterCount}
+            {unreadChapterLabel}
           </AppText>
         </View>
       ) : null}
@@ -143,14 +192,22 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
+    position: 'relative',
   },
   content: {
     flex: 1,
   },
   author: {
     marginTop: 2,
+    flex: 1,
+  },
+  authorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
   },
   updateBadge: {
+    position: 'absolute',
     minWidth: 22,
     paddingHorizontal: 6,
     paddingVertical: 1,

@@ -55,6 +55,10 @@ export interface BookWithProgress extends Book {
   /** 0 到 1 的阅读进度 */
   percent: number;
   progressChapterIndex: number;
+  /** 在线书籍关联的书源名称；本地书籍与缺失书源为 null */
+  sourceName?: string | null;
+  /** 最新章节记录的更新时间；没有章节记录时回退到书籍更新时间 */
+  latestChapterUpdatedAt?: number | null;
 }
 
 export const chapterSchema = z.object({

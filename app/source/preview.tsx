@@ -35,6 +35,9 @@ import type { Book } from '@/domain';
 import { createLegadoBookContext, type SourceChapter } from '@/engine/source/legadoBook';
 import { validateLegadoBookType } from '@/engine/source/legadoConfig';
 import { BookInfoEditModal } from '@/features/book/components/BookInfoEditModal';
+import { BookDetailActionBar } from '@/features/book/components/BookDetailActionBar';
+import { BookDetailHeader } from '@/features/book/components/BookDetailHeader';
+import { BookDetailHero } from '@/features/book/components/BookDetailHero';
 import { BookIntroduction } from '@/features/book/components/BookIntroduction';
 import { RelatedBooks } from '@/features/book/components/RelatedBooks';
 import { BookCover } from '@/features/bookshelf/components/BookCover';
@@ -43,9 +46,6 @@ import { BookshelfGlass } from '@/features/bookshelf/components/BookshelfGlass';
 import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { BookstoreSearchField } from '@/features/bookstore/components/BookstoreSearchField';
 import { computeTocScrollRuler } from '@/features/reader/utils/tocScrollRuler';
-import { SourceActionButton } from '@/features/source/components/SourceActionButton';
-import { SourceEntryRow } from '@/features/source/components/SourceEntryRow';
-import { SourceGlassIconButton } from '@/features/source/components/SourceGlassIconButton';
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
 import { addOnlineBook, findShelfBookId } from '@/services/onlineBook';
 import { loadReaderSession } from '@/services/reader';
@@ -512,27 +512,22 @@ export default function SourcePreviewScreen() {
 
   return (
     <Screen scroll>
-      <View style={[styles.headerRow, { paddingTop: theme.spacing.md }]}>
-        <SourceGlassIconButton symbol="chevron.left" label="返回" onPress={goBack} />
-
-        {data ? (
-          <PreviewHeaderActions
-            onOpenToc={() => {
-              setTocKeyword('');
-              setTocTab('catalog');
-              setTocOpen(true);
-            }}
-            onSwitchSource={handleSwitchSource}
-            onEditInfo={handleEditInfo}
-          />
-        ) : (
-          <View style={styles.headerSpacer} />
-        )}
-      </View>
-
-      <AppText variant="largeTitle" style={{ marginTop: theme.spacing.md }}>
-        书籍详情
-      </AppText>
+      <BookDetailHeader
+        onBack={goBack}
+        right={
+          data ? (
+            <PreviewHeaderActions
+              onOpenToc={() => {
+                setTocKeyword('');
+                setTocTab('catalog');
+                setTocOpen(true);
+              }}
+              onSwitchSource={handleSwitchSource}
+              onEditInfo={handleEditInfo}
+            />
+          ) : null
+        }
+      />
 
       {missingParams ? (
         <SourceEmptyState
@@ -557,127 +552,49 @@ export default function SourcePreviewScreen() {
         </View>
       ) : (
         <>
-          <View style={[styles.hero, { marginTop: theme.spacing.lg }]}>
-            <View
-              style={[
-                styles.coverWrap,
-                {
-                  borderRadius: theme.radius.xs,
-                  backgroundColor: theme.colors.surface,
-                  shadowColor: theme.colors.shadow,
-                },
-              ]}
-            >
-              {coverUrl && coverUrl !== failedCoverUrl ? (
-                <Image
-                  source={{ uri: coverUrl }}
-                  style={[styles.cover, { borderRadius: theme.radius.xs }]}
-                  contentFit="cover"
-                  transition={150}
-                  onError={() => setFailedCoverUrl(coverUrl)}
-                />
-              ) : (
-                <BookCover
-                  title={displayTitle}
-                  author={displayAuthor ?? undefined}
-                  toneIndex={coverToneIndex(bookUrl, theme.coverTones.length)}
-                  width={104}
-                  height={148}
-                  borderRadius={theme.radius.xs}
-                />
-              )}
-            </View>
+          <BookDetailHero
+            title={displayTitle}
+            author={displayAuthor}
+            coverUrl={coverUrl}
+            toneKey={bookUrl}
+            kind={detail?.kind}
+            chapterCount={chapterCount}
+            wordCount={detail?.wordCount}
+            latestChapter={detail?.lastChapter}
+            updateTime={detail?.updateTime}
+          />
 
-            <View style={styles.heroInfo}>
-              <AppText variant="title2" numberOfLines={2}>
-                {displayTitle}
-              </AppText>
-
-              <AppText
-                variant="subheadline"
-                color="secondaryLabel"
-                numberOfLines={1}
-                style={{ marginTop: theme.spacing.xs }}
-              >
-                {[displayAuthor, detail?.kind].filter((value) => Boolean(value)).join(' · ') ||
-                  '未知作者'}
-              </AppText>
-
-              <AppText
-                variant="footnote"
-                color="tertiaryLabel"
-                style={{ marginTop: theme.spacing.xs }}
-              >
-                {[`${chapterCount} 章`, detail?.wordCount ? `${detail.wordCount} 字` : '']
-                  .filter((value) => Boolean(value))
-                  .join(' · ')}
-              </AppText>
-
-              {detail?.lastChapter ? (
-                <AppText
-                  variant="footnote"
-                  color="secondaryLabel"
-                  numberOfLines={2}
-                  style={{ marginTop: theme.spacing.xs }}
-                >
-                  最新：{detail.lastChapter}
-                </AppText>
-              ) : null}
-
-              {detail?.updateTime ? (
-                <AppText
-                  variant="footnote"
-                  color="tertiaryLabel"
-                  numberOfLines={1}
-                  style={{ marginTop: theme.spacing.xs }}
-                >
-                  更新：{detail.updateTime}
-                </AppText>
-              ) : null}
-            </View>
-          </View>
-
-          <View style={[styles.actionRow, { marginTop: theme.spacing.xl, gap: theme.spacing.md }]}>
-            <SourceActionButton
-              label={
-                shelfBookId
-                  ? '继续阅读'
-                  : isFileSource
-                    ? '暂不支持加入书架'
-                    : adding
-                      ? '正在加入书架'
-                      : '加入书架'
+          <BookDetailActionBar
+            primaryLabel={
+              shelfBookId
+                ? '继续阅读'
+                : isFileSource
+                  ? '暂不支持加入书架'
+                  : adding
+                    ? '正在加入书架'
+                    : '加入书架'
+            }
+            primarySymbol={shelfBookId ? 'book.fill' : 'plus'}
+            primaryBusy={adding && !shelfBookId}
+            primaryDisabled={(adding && !shelfBookId) || (!shelfBookId && isFileSource)}
+            onPrimary={() => {
+              if (shelfBookId) {
+                router.push({ pathname: '/reader/[id]', params: { id: shelfBookId } });
+                return;
               }
-              symbol={shelfBookId ? 'book.fill' : 'plus'}
-              busy={adding && !shelfBookId}
-              disabled={(adding && !shelfBookId) || (!shelfBookId && isFileSource)}
-              flex
-              onPress={() => {
-                if (shelfBookId) {
-                  router.push({ pathname: '/reader/[id]', params: { id: shelfBookId } });
-                  return;
-                }
 
-                if (isFileSource) {
-                  return;
-                }
-
+              if (!isFileSource) {
                 void handleAddToShelf();
-              }}
-            />
-
-            <SourceActionButton
-              label="目录"
-              symbol="list.bullet"
-              variant="secondary"
-              flex
-              onPress={() => {
-                setTocKeyword('');
-                setTocTab('catalog');
-                setTocOpen(true);
-              }}
-            />
-          </View>
+              }
+            }}
+            secondaryLabel="目录"
+            secondarySymbol="list.bullet"
+            onSecondary={() => {
+              setTocKeyword('');
+              setTocTab('catalog');
+              setTocOpen(true);
+            }}
+          />
 
           {isFileSource && !shelfBookId ? (
             <View style={{ marginTop: theme.spacing.sm }}>
@@ -744,27 +661,6 @@ export default function SourcePreviewScreen() {
               ) : null}
             </View>
           ) : null}
-
-          <Card padded={false} style={{ marginTop: theme.spacing.md }}>
-            <SourceEntryRow
-              symbol="arrow.triangle.2.circlepath"
-              title="换源"
-              subtitle={
-                shelfBookId
-                  ? '在其它书源中查找同名书籍，保留进度与书签'
-                  : '按书名与作者查找其它书源并预览'
-              }
-              onPress={handleSwitchSource}
-              showDivider
-            />
-
-            <SourceEntryRow
-              symbol="pencil"
-              title="编辑信息"
-              subtitle={shelfBookId ? '修改书名、作者、封面与简介' : '加入书架后可修改书籍信息'}
-              onPress={handleEditInfo}
-            />
-          </Card>
 
           {displayIntro ? <BookIntroduction sourceId={sourceId} intro={displayIntro} /> : null}
           {relatedBook ? <RelatedBooks sourceId={sourceId} book={relatedBook} /> : null}
@@ -1226,39 +1122,12 @@ function PreviewHeaderActions({
 }
 
 const styles = StyleSheet.create({
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerSpacer: {
-    width: CONTROL_SIZE,
-  },
   actionCapsule: {
     borderRadius: CONTROL_SIZE / 2,
   },
   loading: {
     alignItems: 'center',
     gap: 8,
-  },
-  hero: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 16,
-  },
-  coverWrap: {
-    width: 104,
-    height: 148,
-    shadowOpacity: 1,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-  },
-  cover: {
-    width: 104,
-    height: 148,
-  },
-  heroInfo: {
-    flex: 1,
   },
   downloadHeader: {
     flexDirection: 'row',
@@ -1275,10 +1144,6 @@ const styles = StyleSheet.create({
   },
   downloadUrl: {
     flex: 1,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
   },
   sheetHeader: {
     flexDirection: 'row',

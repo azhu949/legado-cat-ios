@@ -127,6 +127,8 @@ export const BOOK_COLUMNS_ALIASED = `
 export interface BookWithProgressRow extends BookRow {
   percent: number | null;
   progress_chapter_index: number | null;
+  source_name?: string | null;
+  latest_chapter_updated_at?: number | null;
 }
 
 export function mapBookRow(row: BookRow): Book {
@@ -188,6 +190,8 @@ export function mapBookWithProgressRow(row: BookWithProgressRow): BookWithProgre
     ...mapBookRow(row),
     percent: row.percent ?? 0,
     progressChapterIndex: row.progress_chapter_index ?? 0,
+    sourceName: row.source_name ?? null,
+    latestChapterUpdatedAt: row.latest_chapter_updated_at ?? null,
   };
 }
 

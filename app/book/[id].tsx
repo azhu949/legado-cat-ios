@@ -1,24 +1,17 @@
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
+import { Button, Host, Image as SwiftImage, Menu, Section } from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  contentShape,
+  disabled as disabledModifier,
+  font,
+  frame,
+  shapes,
+} from '@expo/ui/swift-ui/modifiers';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { SymbolView } from 'expo-symbols';
-import {
-  BookOpen,
-  CircleDot,
-  Copy,
-  Download,
-  FileText,
-  Heart,
-  Layers,
-  Link2,
-  Pencil,
-  RefreshCw,
-  Share,
-  Sparkles,
-  Trash2,
-  Upload,
-} from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
 import { CatalogDisclosure } from '@/features/reader/components/CatalogDisclosure';
@@ -32,8 +25,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ActionSheet, type ActionSheetOption } from '@/components/ui/ActionSheet';
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
-import { Chip } from '@/components/ui/Chip';
-import { ListRow } from '@/components/ui/ListRow';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Screen } from '@/components/ui/Screen';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
@@ -41,15 +32,15 @@ import { Spinner } from '@/components/ui/Spinner';
 import type { Book, BookStatus, ReadingProgress } from '@/domain';
 import type { LegadoJsAction } from '@/engine/legado-js/types';
 import { splitBookKind } from '@/engine/source/legadoBookFields';
+import { BookDetailActionBar } from '@/features/book/components/BookDetailActionBar';
+import { BookDetailHeader } from '@/features/book/components/BookDetailHeader';
+import { BookDetailHero } from '@/features/book/components/BookDetailHero';
 import { BookInfoEditModal } from '@/features/book/components/BookInfoEditModal';
 import { BookIntroduction } from '@/features/book/components/BookIntroduction';
 import { RelatedBooks } from '@/features/book/components/RelatedBooks';
-import { BookCover } from '@/features/bookshelf/components/BookCover';
-import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { BookstoreSearchField } from '@/features/bookstore/components/BookstoreSearchField';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
-import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { deleteBook, loadBookOverview, setBookFavorite, setBookStatus } from '@/services/bookshelf';
 import { loadLocalBookDetails, type LocalBookDetails } from '@/services/localBooks';
 import { replaceLocalBookFile } from '@/services/localBookReplace';
@@ -136,6 +127,160 @@ function LocalInfoRow({ label, value }: { label: string; value: string }) {
         {value}
       </AppText>
     </View>
+  );
+}
+
+interface BookDetailMoreMenuProps {
+  customButtonAvailable: boolean;
+  statusBusy: boolean;
+  updateBusy: boolean;
+  offlineRowTitle: string;
+  offlineRowPressable?: () => void;
+  replaceBusy: boolean;
+  rebuildBusy: boolean;
+  exportBusy: boolean;
+  deleteBusy: boolean;
+  isOnlineBook: boolean;
+  isLocalBook: boolean;
+  isTxtBook: boolean;
+  isRssBook: boolean;
+  onOpenStatus: () => void;
+  onCopyBookUrl: () => void;
+  onCopyTocUrl: () => void;
+  onSourceCustomButton: () => void;
+  onSwitchSource: () => void;
+  onCheckUpdates: () => void;
+  onReplaceFile: () => void;
+  onRebuildChapters: () => void;
+  onExportBook: () => void;
+  onEdit: () => void;
+  onRemove: () => void;
+}
+
+/** 详情页的次要操作收进导航栏菜单，避免长列表把正文信息推到屏幕下方。 */
+function BookDetailMoreMenu({
+  customButtonAvailable,
+  statusBusy,
+  updateBusy,
+  offlineRowTitle,
+  offlineRowPressable,
+  replaceBusy,
+  rebuildBusy,
+  exportBusy,
+  deleteBusy,
+  isOnlineBook,
+  isLocalBook,
+  isTxtBook,
+  isRssBook,
+  onOpenStatus,
+  onCopyBookUrl,
+  onCopyTocUrl,
+  onSourceCustomButton,
+  onSwitchSource,
+  onCheckUpdates,
+  onReplaceFile,
+  onRebuildChapters,
+  onExportBook,
+  onEdit,
+  onRemove,
+}: BookDetailMoreMenuProps) {
+  const theme = useAppTheme();
+
+  return (
+    <Host matchContents colorScheme={theme.scheme}>
+      <Menu
+        label={
+          <SwiftImage
+            systemName="ellipsis"
+            color={theme.colors.label}
+            modifiers={[
+              font({ size: 17, weight: 'medium' }),
+              frame({ width: 44, height: 44 }),
+              contentShape(shapes.circle()),
+            ]}
+          />
+        }
+        modifiers={[accessibilityLabel('更多操作')]}
+      >
+        <Section>
+          <Button
+            label={statusBusy ? '正在更新阅读状态' : '阅读状态'}
+            systemImage="circle.dashed"
+            modifiers={[disabledModifier(statusBusy)]}
+            onPress={onOpenStatus}
+          />
+
+          {isOnlineBook ? (
+            <>
+              <Button label="复制书籍地址" systemImage="doc.on.doc" onPress={onCopyBookUrl} />
+              <Button label="复制目录地址" systemImage="link" onPress={onCopyTocUrl} />
+              {customButtonAvailable ? (
+                <Button label="书源按钮" systemImage="sparkles" onPress={onSourceCustomButton} />
+              ) : null}
+              <Button
+                label="换源"
+                systemImage="arrow.triangle.2.circlepath"
+                onPress={onSwitchSource}
+              />
+            </>
+          ) : null}
+
+          {isOnlineBook || isRssBook ? (
+            <Button
+              label={updateBusy ? '正在检查更新' : isRssBook ? '同步目录' : '更新目录'}
+              systemImage="arrow.clockwise"
+              modifiers={[disabledModifier(updateBusy)]}
+              onPress={onCheckUpdates}
+            />
+          ) : null}
+
+          {isOnlineBook ? (
+            <Button
+              label={offlineRowTitle}
+              systemImage="arrow.down.circle"
+              modifiers={[disabledModifier(!offlineRowPressable)]}
+              onPress={() => offlineRowPressable?.()}
+            />
+          ) : null}
+
+          {isLocalBook ? (
+            <Button
+              label={replaceBusy ? '正在替换文件' : '替换文件'}
+              systemImage="arrow.up.doc"
+              modifiers={[disabledModifier(replaceBusy)]}
+              onPress={onReplaceFile}
+            />
+          ) : null}
+
+          {isTxtBook ? (
+            <Button
+              label={rebuildBusy ? '正在重新分章' : '重新分章'}
+              systemImage="text.badge.plus"
+              modifiers={[disabledModifier(rebuildBusy)]}
+              onPress={onRebuildChapters}
+            />
+          ) : null}
+
+          <Button
+            label={exportBusy ? '正在导出' : '导出书籍'}
+            systemImage="square.and.arrow.up"
+            modifiers={[disabledModifier(exportBusy)]}
+            onPress={onExportBook}
+          />
+          <Button label="编辑书籍信息" systemImage="pencil" onPress={onEdit} />
+        </Section>
+
+        <Section>
+          <Button
+            label={deleteBusy ? '正在移出书架' : '移出书架'}
+            systemImage="trash"
+            role="destructive"
+            modifiers={[disabledModifier(deleteBusy)]}
+            onPress={onRemove}
+          />
+        </Section>
+      </Menu>
+    </Host>
   );
 }
 
@@ -272,6 +417,9 @@ export default function BookDetailScreen() {
   const book = data?.book ?? null;
   const progress = data?.progress ?? null;
   const isLocalBook = book !== null && (book.format === 'txt' || book.format === 'epub');
+  const isOnlineBook = book?.format === 'online' && Boolean(book.sourceId);
+  const isRssBook = book?.format === 'rss';
+  const isTxtBook = book?.format === 'txt';
   const localDetailsLoaded = localDetails?.bookId === bookId;
   const localData = localDetailsLoaded ? localDetails.data : null;
   const localFile = localData?.file ?? null;
@@ -861,18 +1009,9 @@ export default function BookDetailScreen() {
 
   const offlineInfoLoaded = offlineInfo?.bookId === bookId;
   const offlineStats = offlineInfoLoaded ? (offlineInfo?.stats ?? null) : null;
-  const offlineTotal = offlineStats?.totalChapters ?? totalChapters;
-  const offlineCached = offlineStats?.cachedChapters ?? 0;
   const offlinePending = offlineStats?.pendingChapters ?? 0;
-  const offlineBytes = offlineStats?.cachedBytes ?? 0;
   const offlineComplete = offlineStats !== null && isBookOffline(offlineStats);
   const activeOfflineTask = offlineTask && offlineTask.bookId === bookId ? offlineTask : null;
-  const offlineTaskProcessed = activeOfflineTask
-    ? Math.min(
-        activeOfflineTask.baseCached + activeOfflineTask.done,
-        activeOfflineTask.totalChapters,
-      )
-    : 0;
 
   const handleStartOffline = async () => {
     if (!book || book.format !== 'online' || !book.sourceId) {
@@ -920,40 +1059,6 @@ export default function BookDetailScreen() {
       : '正在整书离线'
     : '整书离线';
 
-  const offlineRowSubtitle = activeOfflineTask
-    ? activeOfflineTask.status === 'queued'
-      ? `已缓存 ${offlineCached} / ${activeOfflineTask.totalChapters} 章，等待前面的任务完成`
-      : activeOfflineTask.canceling
-        ? '正在取消，已缓存章节会保留'
-        : `进度 ${offlineTaskProcessed} / ${activeOfflineTask.totalChapters} 章 · 点按取消`
-    : !offlineInfoLoaded
-      ? '正在读取离线状态'
-      : offlineStats === null
-        ? '离线状态读取失败，点按重试'
-        : offlineComplete
-          ? `已离线 · 共 ${offlineTotal} 章 · 占用 ${formatFileSize(offlineBytes)}`
-          : offlineStats.outdatedChapters > 0
-            ? `已缓存 ${offlineCached} / ${offlineTotal} 章 · ${offlineStats.outdatedChapters} 章待更新配色`
-            : offlinePending === 0 && offlineTotal > 0
-              ? `已缓存 ${offlineCached} / ${offlineTotal} 章，没有可下载的章节`
-              : `已缓存 ${offlineCached} / ${offlineTotal} 章${offlineBytes > 0 ? ` · 占用 ${formatFileSize(offlineBytes)}` : ''}`;
-
-  const offlineRowTrailing = activeOfflineTask
-    ? activeOfflineTask.canceling
-      ? '取消中'
-      : '取消'
-    : !offlineInfoLoaded
-      ? undefined
-      : offlineStats === null
-        ? '重试'
-        : offlineComplete
-          ? '已离线'
-          : offlinePending === 0
-            ? '无可下载'
-            : offlineCached > 0
-              ? '继续离线'
-              : '开始离线';
-
   const offlineRowPressable = activeOfflineTask
     ? activeOfflineTask.canceling
       ? undefined
@@ -972,22 +1077,47 @@ export default function BookDetailScreen() {
 
   return (
     <Screen scroll>
-      <View style={styles.header}>
-        <SourceNavButton symbol="chevron.left" label="返回" onPress={goBack} />
-
-        <AppText variant="headline">书籍详情</AppText>
-
-        {book ? (
-          <SourceIconButton
-            symbol={book.isFavorite ? 'heart.fill' : 'heart'}
-            label={book.isFavorite ? '取消收藏' : '收藏'}
-            tintColor={book.isFavorite ? theme.colors.accent : theme.colors.label}
-            onPress={() => void handleToggleFavorite()}
-          />
-        ) : (
-          <View style={styles.headerSpacer} />
-        )}
-      </View>
+      <BookDetailHeader
+        onBack={goBack}
+        right={
+          book ? (
+            <View style={styles.headerActions}>
+              <SourceIconButton
+                symbol={book.isFavorite ? 'heart.fill' : 'heart'}
+                label={book.isFavorite ? '取消收藏' : '收藏'}
+                tintColor={book.isFavorite ? theme.colors.accent : theme.colors.label}
+                onPress={() => void handleToggleFavorite()}
+              />
+              <BookDetailMoreMenu
+                customButtonAvailable={customButtonAvailable}
+                statusBusy={statusBusy}
+                updateBusy={updateBusy}
+                offlineRowTitle={offlineRowTitle}
+                offlineRowPressable={offlineRowPressable}
+                replaceBusy={replaceBusy}
+                rebuildBusy={rebuildBusy}
+                exportBusy={exportBusy}
+                deleteBusy={deleteBusy}
+                isOnlineBook={isOnlineBook}
+                isLocalBook={isLocalBook}
+                isTxtBook={isTxtBook}
+                isRssBook={isRssBook}
+                onOpenStatus={() => setStatusSheetOpen(true)}
+                onCopyBookUrl={() => void handleCopyBookUrl()}
+                onCopyTocUrl={() => void handleCopyTocUrl()}
+                onSourceCustomButton={handleSourceCustomButton}
+                onSwitchSource={openSwitchSource}
+                onCheckUpdates={() => void handleCheckUpdates()}
+                onReplaceFile={handleReplaceFile}
+                onRebuildChapters={handleRebuildChapters}
+                onExportBook={() => void handleExportBook()}
+                onEdit={openEdit}
+                onRemove={handleRemove}
+              />
+            </View>
+          ) : null
+        }
+      />
 
       {missingParams ? (
         <SourceEmptyState
@@ -1012,89 +1142,47 @@ export default function BookDetailScreen() {
         </View>
       ) : (
         <>
-          <Card style={{ marginTop: theme.spacing.lg }}>
-            <View style={styles.hero}>
-              <BookCover
-                title={book.title}
-                author={book.author ?? undefined}
-                coverUrl={book.coverUrl}
-                toneIndex={coverToneIndex(book.id, theme.coverTones.length)}
-                width={96}
-                height={132}
-                borderRadius={theme.radius.sm}
-              />
+          <BookDetailHero
+            title={book.title}
+            author={book.author}
+            coverUrl={book.coverUrl}
+            toneKey={book.originUrl ?? book.id}
+            tags={[
+              { label: STATUS_LABELS[book.status] },
+              { label: FORMAT_LABELS[book.format] },
+              ...(isLocalBook && localFile?.encoding ? [{ label: localFile.encoding }] : []),
+              ...kindLabels.map((label) => ({
+                label,
+                onPress: () => void handleBookLabelPress(label),
+                onLongPress: () => handleBookLabelLongPress(label),
+              })),
+            ]}
+            chapterCount={totalChapters}
+            wordCount={book.wordCount ? formatCount(book.wordCount) : null}
+            latestChapter={book.latestChapterTitle}
+            notice={book.newChapterCount > 0 ? `有新 ${book.newChapterCount} 章` : null}
+            onTitlePress={() =>
+              dispatchBookCallback(SOURCE_CALLBACK_EVENTS.clickBookName, book.title)
+            }
+            onTitleLongPress={() =>
+              dispatchBookCallback(SOURCE_CALLBACK_EVENTS.longClickBookName, book.title)
+            }
+            onAuthorPress={() =>
+              dispatchBookCallback(SOURCE_CALLBACK_EVENTS.clickAuthor, book.author ?? null)
+            }
+            onAuthorLongPress={() =>
+              dispatchBookCallback(SOURCE_CALLBACK_EVENTS.longClickAuthor, book.author ?? null)
+            }
+          />
 
-              <View style={styles.heroInfo}>
-                <Pressable
-                  onPress={() =>
-                    dispatchBookCallback(SOURCE_CALLBACK_EVENTS.clickBookName, book.title)
-                  }
-                  onLongPress={() =>
-                    dispatchBookCallback(SOURCE_CALLBACK_EVENTS.longClickBookName, book.title)
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel={`书名 ${book.title}`}
-                >
-                  <AppText variant="title2" numberOfLines={3}>
-                    {book.title}
-                  </AppText>
-                </Pressable>
-
-                <Pressable
-                  onPress={() =>
-                    dispatchBookCallback(SOURCE_CALLBACK_EVENTS.clickAuthor, book.author ?? null)
-                  }
-                  onLongPress={() =>
-                    dispatchBookCallback(
-                      SOURCE_CALLBACK_EVENTS.longClickAuthor,
-                      book.author ?? null,
-                    )
-                  }
-                  accessibilityRole="button"
-                  accessibilityLabel={`作者 ${book.author ?? '未知作者'}`}
-                >
-                  <AppText variant="footnote" color="secondaryLabel" numberOfLines={1}>
-                    {book.author ?? '未知作者'}
-                  </AppText>
-                </Pressable>
-
-                <View style={styles.tagRow}>
-                  <Chip label={STATUS_LABELS[book.status]} />
-                  <Chip label={FORMAT_LABELS[book.format]} />
-                  {isLocalBook && localFile?.encoding ? <Chip label={localFile.encoding} /> : null}
-                  {kindLabels.map((label) => (
-                    <Chip
-                      key={label}
-                      label={label}
-                      onPress={() => void handleBookLabelPress(label)}
-                      onLongPress={() => handleBookLabelLongPress(label)}
-                    />
-                  ))}
-                </View>
-
-                <AppText variant="caption1" color="tertiaryLabel">
-                  {[
-                    `${totalChapters} 章`,
-                    book.wordCount ? `${formatCount(book.wordCount)} 字` : '',
-                  ]
-                    .filter((value) => Boolean(value))
-                    .join(' · ')}
-                </AppText>
-
-                {book.latestChapterTitle ? (
-                  <AppText variant="caption2" color="tertiaryLabel" numberOfLines={1}>
-                    最新：{book.latestChapterTitle}
-                  </AppText>
-                ) : null}
-
-                {book.newChapterCount > 0 ? (
-                  <AppText variant="caption2" color="accent">
-                    有新 {book.newChapterCount} 章
-                  </AppText>
-                ) : null}
-              </View>
-            </View>
-          </Card>
+          <BookDetailActionBar
+            primaryLabel={progress ? '继续阅读' : '开始阅读'}
+            primarySymbol="book.fill"
+            onPrimary={openReader}
+            secondaryLabel={isLocalBook ? '目录' : undefined}
+            secondarySymbol="list.bullet"
+            onSecondary={isLocalBook ? openFullCatalog : undefined}
+          />
 
           {isLocalBook ? (
             <Card style={{ marginTop: theme.spacing.md }}>
@@ -1225,161 +1313,11 @@ export default function BookDetailScreen() {
             </View>
           ) : null}
 
-          <Card padded={false} style={{ marginTop: theme.spacing.md }}>
-            <ListRow
-              icon={BookOpen}
-              title={progress ? '继续阅读' : '开始阅读'}
-              subtitle={progress ? `第 ${readChapter} 章 / 共 ${totalChapters} 章` : '从第一章开始'}
-              onPress={openReader}
-              showDivider
-            />
-
-            <ListRow
-              icon={Heart}
-              title="收藏"
-              subtitle="收藏后可在书架按收藏筛选"
-              trailing={book.isFavorite ? '已收藏' : '未收藏'}
-              onPress={() => void handleToggleFavorite()}
-              showDivider
-            />
-
-            <ListRow
-              icon={CircleDot}
-              title="阅读状态"
-              subtitle="标记未读、在读、完结或弃书"
-              trailing={statusBusy ? '更新中' : STATUS_LABELS[book.status]}
-              onPress={() => setStatusSheetOpen(true)}
-              showDivider
-            />
-
-            {book.format === 'online' && book.sourceId ? (
-              <>
-                <ListRow
-                  icon={Copy}
-                  title="复制书籍地址"
-                  subtitle="复制当前书籍在书源里的详情页地址"
-                  onPress={() => void handleCopyBookUrl()}
-                  showDivider
-                />
-
-                <ListRow
-                  icon={Link2}
-                  title="复制目录地址"
-                  subtitle="复制当前书源目录页地址"
-                  onPress={() => void handleCopyTocUrl()}
-                  showDivider
-                />
-
-                {customButtonAvailable ? (
-                  <ListRow
-                    icon={Sparkles}
-                    title="书源按钮"
-                    subtitle="执行书源提供的自定义操作"
-                    onPress={handleSourceCustomButton}
-                    showDivider
-                  />
-                ) : null}
-
-                <ListRow
-                  icon={RefreshCw}
-                  title="换源"
-                  subtitle="在其它书源中查找同名书籍，保留进度与书签"
-                  onPress={openSwitchSource}
-                  showDivider
-                />
-              </>
-            ) : null}
-
-            {(book.format === 'online' && book.sourceId) || book.format === 'rss' ? (
-              <ListRow
-                icon={Download}
-                title={
-                  updateBusy ? '正在检查更新' : book.format === 'rss' ? '同步目录' : '更新目录'
-                }
-                subtitle={
-                  book.format === 'rss'
-                    ? book.newChapterCount > 0
-                      ? `发现 ${book.newChapterCount} 个新章节，可继续阅读`
-                      : '重新拉取订阅源并补全新文章'
-                    : book.newChapterCount > 0
-                      ? `发现 ${book.newChapterCount} 个新章节，可继续阅读`
-                      : '重新抓取目录并补全新章节'
-                }
-                trailing={updateBusy ? '检查中' : book.newChapterCount > 0 ? '有更新' : undefined}
-                onPress={updateBusy ? undefined : () => void handleCheckUpdates()}
-                showDivider
-              />
-            ) : null}
-
-            {book.format === 'online' && book.sourceId ? (
-              <ListRow
-                icon={Layers}
-                title={offlineRowTitle}
-                subtitle={offlineRowSubtitle}
-                trailing={offlineRowTrailing}
-                onPress={offlineRowPressable}
-                showDivider
-              />
-            ) : null}
-
-            {isLocalBook ? (
-              <ListRow
-                icon={Upload}
-                title={replaceBusy ? '正在替换文件' : '替换文件'}
-                subtitle="选择新的 TXT / EPUB 文件，重建目录与正文缓存"
-                trailing={replaceBusy ? '处理中' : undefined}
-                onPress={replaceBusy ? undefined : handleReplaceFile}
-                showDivider
-              />
-            ) : null}
-
-            {book.format === 'txt' ? (
-              <ListRow
-                icon={FileText}
-                title={rebuildBusy ? '正在重新分章' : '重新分章'}
-                subtitle="按 TXT 目录规则重建目录，会清空本书正文缓存"
-                trailing={rebuildBusy ? '处理中' : undefined}
-                onPress={rebuildBusy ? undefined : handleRebuildChapters}
-                showDivider
-              />
-            ) : null}
-
-            <ListRow
-              icon={Share}
-              title={exportBusy ? '正在导出' : '导出书籍'}
-              subtitle={
-                book.format === 'online' || book.format === 'rss'
-                  ? '已缓存章节拼成 TXT 分享，未缓存章节会标注'
-                  : '导出 TXT / EPUB 原始文件'
-              }
-              trailing={exportBusy ? '处理中' : undefined}
-              showDivider
-              onPress={exportBusy ? undefined : () => void handleExportBook()}
-            />
-
-            <ListRow
-              icon={Pencil}
-              title="编辑书籍信息"
-              subtitle="修改书名、作者、封面与简介"
-              onPress={openEdit}
-            />
-          </Card>
-
           <BookIntroduction sourceId={onlineSourceId} intro={book.intro} variant="footnote" />
 
           {onlineSourceId && relatedBook ? (
             <RelatedBooks sourceId={onlineSourceId} book={relatedBook} />
           ) : null}
-
-          <Card padded={false} style={{ marginTop: theme.layout.sectionGap }}>
-            <ListRow
-              icon={Trash2}
-              title={deleteBusy ? '正在移出书架' : '移出书架'}
-              subtitle="删除目录、缓存、阅读进度与书签"
-              destructive
-              onPress={deleteBusy ? undefined : handleRemove}
-            />
-          </Card>
         </>
       )}
 
@@ -1545,31 +1483,14 @@ export default function BookDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  header: {
+  headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerSpacer: {
-    width: 44,
+    gap: 2,
   },
   loading: {
     alignItems: 'center',
     gap: 8,
-  },
-  hero: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 16,
-  },
-  heroInfo: {
-    flex: 1,
-    gap: 6,
-  },
-  tagRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
   },
   progressHeader: {
     flexDirection: 'row',

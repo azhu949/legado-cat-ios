@@ -1,19 +1,25 @@
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
-import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { SymbolView } from 'expo-symbols';
 import {
+  Copy,
+  Download,
+  FilePenLine,
   BookOpen,
   Bookmark as BookmarkIcon,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Headphones,
   Highlighter,
+  MousePointerClick,
   Pencil,
+  RefreshCw,
   RotateCcw,
-  Search,
   Trash,
+  Trash2,
+  UnlockKeyhole,
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -76,6 +82,7 @@ import {
   hasChapterExtras,
 } from '@/features/reader/components/ChapterExtrasSheet';
 import { ChapterProgressBar } from '@/features/reader/components/ChapterProgressBar';
+import { SourceIconButton } from '@/features/source/components/SourceIconButton';
 import { useDanmakuSettings } from '@/features/reader/useDanmakuSettings';
 import { useReaderBrightness } from '@/features/reader/useReaderBrightness';
 import {
@@ -200,6 +207,7 @@ import {
 import { useDictRulesStore } from '@/stores/dictRulesStore';
 import { useHighlightTagRulesStore } from '@/stores/highlightTagRulesStore';
 import { useReplaceRulesStore } from '@/stores/replaceRulesStore';
+import { useThemeStore } from '@/stores/themeStore';
 import {
   READER_CUSTOM_COLORS_DEFAULT,
   buildReaderToolbarVeil,
@@ -392,6 +400,8 @@ function resolveReaderMode(
 export default function ReaderScreen() {
   const theme = useAppTheme();
   const router = useRouter();
+  const isFocused = useIsFocused();
+  const setThemeMode = useThemeStore((state) => state.setMode);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const systemScheme = useColorScheme();
@@ -669,11 +679,17 @@ export default function ReaderScreen() {
   /** 视频章节全屏：由 ChapterVideoPlayer 的 onFullscreenChange 驱动，页面据此铺满正文区并隐藏其它覆盖层 */
   const [videoFullscreen, setVideoFullscreen] = useState(false);
   /** 仅在沉浸阅读（工具栏隐藏）且对应开关开启时隐藏系统栏；视频全屏时始终隐藏 */
-  const statusBarHidden = (hideStatusBar && !chromeVisible) || videoFullscreen;
-  const homeIndicatorHidden = (hideNavigationBar && !chromeVisible) || videoFullscreen;
+  const statusBarHidden = isFocused && ((hideStatusBar && !chromeVisible) || videoFullscreen);
+  const homeIndicatorHidden =
+    isFocused && ((hideNavigationBar && !chromeVisible) || videoFullscreen);
   const screenOptions = useMemo(
-    () => ({ autoHideHomeIndicator: homeIndicatorHidden }),
-    [homeIndicatorHidden],
+    () => ({
+      autoHideHomeIndicator: homeIndicatorHidden,
+      // 由原生 Stack 管理状态栏，避免页面内 StatusBar 与导航容器互相覆盖。
+      statusBarHidden,
+      statusBarAnimation: 'fade' as const,
+    }),
+    [homeIndicatorHidden, statusBarHidden],
   );
   const [refreshing, setRefreshing] = useState(false);
   /** 正文编辑面板：打开时锁定当前章节与打开时的正文 */
@@ -991,8 +1007,7 @@ export default function ReaderScreen() {
   }, [isPaged]);
 
   // 进入阅读页按沉浸状态管理状态栏，离开时恢复显示。
-  // 用 useFocusEffect 而不是 useEffect：栈切换或返回时页面可能重新获得焦点，
-  // 每次聚焦都要重新应用当前设置。
+  // 页面可能仍挂载在导航栈中，失焦清理要显式写回系统状态。
   useFocusEffect(
     useCallback(() => {
       RNStatusBar.setHidden(statusBarHiddenRef.current, 'fade');
@@ -1006,10 +1021,10 @@ export default function ReaderScreen() {
   useEffect(() => {
     statusBarHiddenRef.current = statusBarHidden;
 
-    if (isSceneFocusedRef.current) {
+    if (isFocused) {
       RNStatusBar.setHidden(statusBarHidden, 'fade');
     }
-  }, [statusBarHidden]);
+  }, [isFocused, statusBarHidden]);
 
   // 进入阅读页按当前设置应用屏幕方向，失焦或卸载时恢复竖屏
   useFocusEffect(
@@ -5101,24 +5116,49 @@ export default function ReaderScreen() {
         />
       ) : null}
 
-      {/* 搜索入口：固定在正文右下角，工具栏显示时为底部工具栏留出空间 */}
+      {/* 阅读快捷入口：主题切换位于搜索上方，工具栏显示时为底部工具栏留出空间 */}
       {chromeVisible && displayFormatted ? (
-        <Pressable
-          onPress={openSearch}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="搜索正文"
-          style={[
-            styles.readerSearchFab,
-            {
-              bottom: readerSearchBottom,
-              backgroundColor: palette.toolbar,
-              borderColor: palette.separator,
-            },
-          ]}
-        >
-          <Search size={30} color={palette.text} strokeWidth={2} />
-        </Pressable>
+        <>
+          <View
+            style={[
+              styles.readerSearchFab,
+              {
+                bottom: readerSearchBottom + 68,
+                backgroundColor: palette.toolbar,
+                borderColor: palette.separator,
+              },
+            ]}
+          >
+            <SourceIconButton
+              symbol={theme.scheme === 'dark' ? 'sun.max.fill' : 'moon.fill'}
+              size={27}
+              boxSize={56}
+              tintColor={palette.text}
+              label={theme.scheme === 'dark' ? '切换到浅色外观' : '切换到深色外观'}
+              onPress={() => setThemeMode(theme.scheme === 'dark' ? 'light' : 'dark')}
+            />
+          </View>
+
+          <View
+            style={[
+              styles.readerSearchFab,
+              {
+                bottom: readerSearchBottom,
+                backgroundColor: palette.toolbar,
+                borderColor: palette.separator,
+              },
+            ]}
+          >
+            <SourceIconButton
+              symbol="magnifyingglass"
+              size={28}
+              boxSize={56}
+              tintColor={palette.text}
+              label="搜索正文"
+              onPress={openSearch}
+            />
+          </View>
+        </>
       ) : null}
 
       {selection && displayFormatted ? (
@@ -5915,6 +5955,11 @@ export default function ReaderScreen() {
                         accessibilityRole="button"
                         accessibilityLabel="编辑本章正文"
                       >
+                        <FilePenLine
+                          size={18}
+                          color={contentText === null ? palette.mutedText : palette.text}
+                          strokeWidth={2}
+                        />
                         <AppText
                           style={{
                             color: contentText === null ? palette.mutedText : palette.text,
@@ -5948,6 +5993,11 @@ export default function ReaderScreen() {
                         accessibilityRole="button"
                         accessibilityLabel="缓存全部章节"
                       >
+                        <Download
+                          size={18}
+                          color={catalogBusy || cacheBusy ? palette.mutedText : palette.text}
+                          strokeWidth={2}
+                        />
                         <AppText
                           style={{
                             color: catalogBusy || cacheBusy ? palette.mutedText : palette.text,
@@ -5972,6 +6022,11 @@ export default function ReaderScreen() {
                         accessibilityRole="button"
                         accessibilityLabel="更新目录"
                       >
+                        <RefreshCw
+                          size={18}
+                          color={catalogBusy || cacheBusy ? palette.mutedText : palette.text}
+                          strokeWidth={2}
+                        />
                         <AppText
                           style={{
                             color: catalogBusy || cacheBusy ? palette.mutedText : palette.text,
@@ -5998,6 +6053,11 @@ export default function ReaderScreen() {
                             accessibilityRole="button"
                             accessibilityLabel="购买或解锁本章"
                           >
+                            <UnlockKeyhole
+                              size={18}
+                              color={catalogBusy || cacheBusy ? palette.mutedText : palette.text}
+                              strokeWidth={2}
+                            />
                             <AppText
                               style={{
                                 color: catalogBusy || cacheBusy ? palette.mutedText : palette.text,
@@ -6033,6 +6093,11 @@ export default function ReaderScreen() {
                             accessibilityRole="button"
                             accessibilityLabel="执行书源自定义按钮操作，长按为长按回调"
                           >
+                            <MousePointerClick
+                              size={18}
+                              color={catalogBusy || cacheBusy ? palette.mutedText : palette.text}
+                              strokeWidth={2}
+                            />
                             <AppText
                               style={{
                                 color: catalogBusy || cacheBusy ? palette.mutedText : palette.text,
@@ -6064,6 +6129,11 @@ export default function ReaderScreen() {
                             accessibilityRole="button"
                             accessibilityLabel="复制播放地址"
                           >
+                            <Copy
+                              size={18}
+                              color={catalogBusy || cacheBusy ? palette.mutedText : palette.text}
+                              strokeWidth={2}
+                            />
                             <AppText
                               style={{
                                 color: catalogBusy || cacheBusy ? palette.mutedText : palette.text,
@@ -6106,6 +6176,11 @@ export default function ReaderScreen() {
                         accessibilityRole="button"
                         accessibilityLabel="清除正文缓存"
                       >
+                        <Trash2
+                          size={18}
+                          color={catalogBusy || cacheBusy ? palette.mutedText : palette.text}
+                          strokeWidth={2}
+                        />
                         <AppText
                           style={{
                             color: catalogBusy || cacheBusy ? palette.mutedText : palette.text,
@@ -6201,7 +6276,11 @@ export default function ReaderScreen() {
                 { backgroundColor: palette.toolbar, borderColor: palette.separator },
               ]}
             >
-              <Search size={16} color={palette.mutedText} strokeWidth={2} />
+              <SymbolView
+                name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
+                size={16}
+                tintColor={palette.mutedText}
+              />
 
               <TextInput
                 value={searchKeyword}
@@ -6658,6 +6737,9 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
   },
   catalogMenuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 12,
   },
