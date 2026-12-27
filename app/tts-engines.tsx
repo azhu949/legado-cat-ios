@@ -1,7 +1,6 @@
-import { useRouter } from 'expo-router';
 import { AudioLines, ChevronLeft, Plus, Trash, X } from 'lucide-react-native';
-import { useCallback, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppButton } from '@/components/ui/AppButton';
@@ -12,16 +11,14 @@ import { FormField } from '@/components/ui/FormField';
 import { IconButton } from '@/components/ui/IconButton';
 import { Screen } from '@/components/ui/Screen';
 import { HTTP_TTS_PLACEHOLDER_HINT } from '@/features/reader/tts/httpTts';
-import { useHttpTtsImport } from '@/features/reader/tts/useHttpTtsImport';
-import { DEFAULT_HTTP_TTS_BODY, HTTP_TTS_ENGINE_LIMIT } from '@/services/preferences';
+import { useTtsEnginesScreen } from '@/features/reader/tts/useTtsEnginesScreen';
+import { DEFAULT_HTTP_TTS_BODY } from '@/services/preferences';
 import {
   HTTP_TTS_METHOD_ORDER,
   type HttpTtsEngineInput,
   type HttpTtsEngineRecord,
-  useReaderSettingsStore,
 } from '@/stores/readerSettingsStore';
 import { useAppTheme } from '@/theme';
-import { parseHttpTtsHeaders } from '@/utils/httpTtsHeaders';
 
 const EMPTY_DRAFT: HttpTtsEngineInput = {
   name: '',
@@ -39,116 +36,30 @@ const EMPTY_DRAFT: HttpTtsEngineInput = {
  */
 export default function TtsEnginesScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
-  useHttpTtsImport();
-
-  const engines = useReaderSettingsStore((state) => state.httpTtsEngines);
-  const activeEngineId = useReaderSettingsStore((state) => state.httpTtsEngineId);
-  const addHttpTtsEngine = useReaderSettingsStore((state) => state.addHttpTtsEngine);
-  const updateHttpTtsEngine = useReaderSettingsStore((state) => state.updateHttpTtsEngine);
-  const removeHttpTtsEngine = useReaderSettingsStore((state) => state.removeHttpTtsEngine);
-  const setHttpTtsEngineId = useReaderSettingsStore((state) => state.setHttpTtsEngineId);
-
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
+  const {
+    engines,
+    selectedId,
+    setHttpTtsEngineId,
+    goBack,
+    editorOpen,
+    editingEngine,
+    openEditor,
+    closeEditor,
+    handleSave,
+    handleDelete,
+  } = useTtsEnginesScreen();
   const [draft, setDraft] = useState<HttpTtsEngineInput>(EMPTY_DRAFT);
 
-  const selectedId = activeEngineId || engines[0]?.id || '';
-
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/(tabs)/profile');
-  };
-
-  const openCreate = useCallback(() => {
-    if (engines.length >= HTTP_TTS_ENGINE_LIMIT) {
-      Alert.alert(
-        '引擎已达上限',
-        `最多支持 ${HTTP_TTS_ENGINE_LIMIT} 个 HTTP TTS 引擎，请先删除不用的引擎。`,
-      );
-      return;
-    }
-
-    setEditingId(null);
+  const openCreate = () => {
     setDraft(EMPTY_DRAFT);
-    setEditorOpen(true);
-  }, [engines.length]);
-
-  const openEditor = (engine: HttpTtsEngineRecord) => {
-    setEditingId(engine.id);
-    setDraft({
-      name: engine.name,
-      url: engine.url,
-      method: engine.method,
-      headers: engine.headers,
-      body: engine.body,
-    });
-    setEditorOpen(true);
+    openEditor(null);
   };
 
-  const closeEditor = () => {
-    setEditorOpen(false);
-    setEditingId(null);
-  };
-
-  const handleSave = () => {
-    const url = draft.url.trim();
-
-    if (!/^https?:\/\//i.test(url)) {
-      Alert.alert('无法保存', '请填写 http 或 https 开头的接口地址。');
-      return;
-    }
-
-    const headers = draft.headers.trim();
-
-    if (headers) {
-      try {
-        parseHttpTtsHeaders(headers);
-      } catch (error) {
-        Alert.alert('请求头格式有误', error instanceof Error ? error.message : '请检查请求头。');
-        return;
-      }
-    }
-
-    const payload: HttpTtsEngineInput = {
-      ...draft,
-      name: draft.name.trim(),
-      url,
-      headers,
-    };
-
-    if (editingId) {
-      updateHttpTtsEngine(editingId, payload);
-    } else {
-      addHttpTtsEngine(payload);
-    }
-
-    closeEditor();
-  };
-
-  const handleDelete = () => {
-    if (!editingId) {
-      return;
-    }
-
-    const target = engines.find((engine) => engine.id === editingId);
-
-    Alert.alert('删除引擎', `确定删除「${target?.name || target?.url || '这个引擎'}」？`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '删除',
-        style: 'destructive',
-        onPress: () => {
-          removeHttpTtsEngine(editingId);
-          closeEditor();
-        },
-      },
-    ]);
+  const openEdit = (engine: HttpTtsEngineRecord) => {
+    const { name, url, method, headers, body } = engine;
+    setDraft({ name, url, method, headers, body });
+    openEditor(engine);
   };
 
   return (
@@ -199,7 +110,7 @@ export default function TtsEnginesScreen() {
                 ]}
               >
                 <Pressable
-                  onPress={() => openEditor(engine)}
+                  onPress={() => openEdit(engine)}
                   accessibilityRole="button"
                   accessibilityLabel={`编辑引擎 ${engine.name || engine.url}`}
                   style={styles.engineMain}
@@ -266,7 +177,7 @@ export default function TtsEnginesScreen() {
             ]}
           >
             <View style={[styles.sheetHeader, { borderBottomColor: theme.colors.separator }]}>
-              <AppText variant="headline">{editingId ? '编辑引擎' : '新建引擎'}</AppText>
+              <AppText variant="headline">{editingEngine ? '编辑引擎' : '新建引擎'}</AppText>
 
               <Pressable onPress={closeEditor} hitSlop={10} accessibilityLabel="关闭">
                 <X size={20} color={theme.colors.label} strokeWidth={2} />
@@ -355,12 +266,12 @@ export default function TtsEnginesScreen() {
               ) : null}
 
               <AppButton
-                label={editingId ? '保存修改' : '添加引擎'}
-                onPress={handleSave}
+                label={editingEngine ? '保存修改' : '添加引擎'}
+                onPress={() => handleSave(draft)}
                 fullWidth
               />
 
-              {editingId ? (
+              {editingEngine ? (
                 <AppButton
                   label="删除引擎"
                   icon={Trash}
