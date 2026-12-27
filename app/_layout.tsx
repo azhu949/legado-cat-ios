@@ -1,6 +1,7 @@
 import {
   DarkTheme,
   DefaultTheme,
+  router,
   Stack,
   ThemeProvider as NavigationThemeProvider,
   usePathname,
@@ -8,7 +9,7 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -16,6 +17,8 @@ import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { SourceBrowserHost } from '@/components/ui/SourceBrowserHost';
 import { SourceWebViewHost } from '@/components/ui/SourceWebViewHost';
+import { SourceEditButton } from '@/features/source/components/SourceEditButton';
+import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { useDatabaseBootstrap } from '@/hooks/useDatabaseBootstrap';
 import { lockPortraitOrientation } from '@/services/screenOrientation';
 import { AppThemeProvider, useAppTheme } from '@/theme';
@@ -26,6 +29,18 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 });
 
 installGlobalErrorLogging();
+
+// 用当前栈项的返回状态，避免转场时读到上一页的 router.canGoBack()。
+function fallbackBackButton(path: '/(tabs)/profile' | '/backup', label: string) {
+  return function HeaderLeft({ canGoBack }: { canGoBack?: boolean }) {
+    return canGoBack ? null : (
+      <SourceNavButton symbol="chevron.left" label={label} onPress={() => router.replace(path)} />
+    );
+  };
+}
+
+const profileHeaderLeft = fallbackBackButton('/(tabs)/profile', '返回我的页面');
+const webDavHeaderLeft = fallbackBackButton('/backup', '返回备份与恢复');
 
 export default function RootLayout() {
   return (
@@ -109,6 +124,24 @@ function RootNavigator() {
     );
   }
 
+  // 在入栈时就确定导航栏和返回键的布局，页面只负责搜索、操作按钮等动态内容。
+  const nativeHeader = (title: string) => ({
+    title,
+    headerShown: true,
+    headerBackButtonDisplayMode: 'minimal' as const,
+    headerTintColor: theme.colors.label,
+    headerStyle: { backgroundColor: theme.colors.background },
+    headerShadowVisible: false,
+    headerTransparent: false,
+  });
+  const profileHeader = (title: string) => ({
+    ...nativeHeader(title),
+    headerLeft: profileHeaderLeft,
+  });
+  // 带 .ios.tsx 的页面在其他平台使用页内自绘标题栏。
+  const iosProfileHeader = (title: string) =>
+    Platform.OS === 'ios' ? profileHeader(title) : undefined;
+
   return (
     <NavigationThemeProvider value={navigationTheme}>
       <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />
@@ -136,7 +169,19 @@ function RootNavigator() {
           name="reader/[id]"
           options={{ gestureResponseDistance: { start: 0, end: 40 } }}
         />
-        <Stack.Screen name="source/[id]" />
+        <Stack.Screen
+          name="source/[id]"
+          options={{
+            ...nativeHeader('书源详情'),
+            headerTitleStyle: {
+              color: theme.colors.label,
+              fontSize: theme.typography.headline.fontSize,
+              fontWeight: '600',
+            },
+            // 提前占用编辑按钮的位置，书源加载后只改变可用状态。
+            headerRight: () => <SourceEditButton />,
+          }}
+        />
         <Stack.Screen name="source/groups" />
         <Stack.Screen name="source/order" />
         <Stack.Screen name="source/test/[id]" />
@@ -152,25 +197,36 @@ function RootNavigator() {
         <Stack.Screen name="source/batch-test" />
         <Stack.Screen name="source/subscriptions" />
         <Stack.Screen name="source/rules/[id]" />
-        <Stack.Screen name="replace-rules" />
-        <Stack.Screen name="txt-toc-rules" />
-        <Stack.Screen name="highlight-tag-rules" />
-        <Stack.Screen name="dict-rules" />
+        <Stack.Screen name="replace-rules" options={profileHeader('替换净化')} />
+        <Stack.Screen name="txt-toc-rules" options={profileHeader('TXT 目录规则')} />
+        <Stack.Screen name="highlight-tag-rules" options={profileHeader('高亮标签规则')} />
+        <Stack.Screen name="dict-rules" options={iosProfileHeader('词典规则')} />
+        <Stack.Screen name="tts-engines" options={iosProfileHeader('朗读引擎')} />
         <Stack.Screen name="dict-query" />
-        <Stack.Screen name="rss" />
+        <Stack.Screen name="rss" options={iosProfileHeader('RSS 订阅')} />
         <Stack.Screen name="rss-sources" />
         <Stack.Screen name="rss-source-edit" />
         <Stack.Screen name="rss-favorites" />
         <Stack.Screen name="rss-article" />
-        <Stack.Screen name="backup" />
-        <Stack.Screen name="storage" />
+        <Stack.Screen name="offline-books" options={iosProfileHeader('离线管理')} />
+        <Stack.Screen name="backup" options={iosProfileHeader('备份与恢复')} />
+        <Stack.Screen name="storage" options={iosProfileHeader('存储管理')} />
         <Stack.Screen name="diagnostics" />
-        <Stack.Screen name="webdav" />
+        <Stack.Screen
+          name="webdav"
+          options={
+            Platform.OS === 'ios'
+              ? { ...nativeHeader('WebDAV 设置'), headerLeft: webDavHeaderLeft }
+              : undefined
+          }
+        />
         <Stack.Screen name="network" />
         <Stack.Screen name="bookshelf-settings" />
         <Stack.Screen name="settings" />
-        <Stack.Screen name="bookmarks" />
-        <Stack.Screen name="highlights" />
+        <Stack.Screen name="bookmarks" options={profileHeader('书签')} />
+        <Stack.Screen name="highlights" options={profileHeader('划线')} />
+        <Stack.Screen name="reading-history" options={profileHeader('阅读历史')} />
+        <Stack.Screen name="local-books" options={profileHeader('本地书籍')} />
       </Stack>
 
       {/* 全局书源网页弹层与后台 WebView，任意入口的 startBrowser / java.webView 共用 */}

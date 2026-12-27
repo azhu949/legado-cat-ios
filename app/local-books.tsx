@@ -17,7 +17,6 @@ import type { BookWithProgress } from '@/domain';
 import { LocalBookRow } from '@/features/local-books/components/LocalBookRow';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
-import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { deleteBook } from '@/services/bookshelf';
 import { loadLocalBookList, type LocalBookListItem } from '@/services/localBooks';
 import { useAppTheme } from '@/theme';
@@ -107,21 +106,6 @@ export default function LocalBooksScreen() {
     <>
       <Stack.Screen
         options={{
-          headerShown: true,
-          title: '本地书籍',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-          headerLeft: router.canGoBack()
-            ? undefined
-            : () => (
-                <SourceNavButton
-                  symbol="chevron.left"
-                  label="返回我的页面"
-                  onPress={() => router.replace('/(tabs)/profile')}
-                />
-              ),
           headerRight: () => (
             <SourceIconButton
               symbol="doc.text"

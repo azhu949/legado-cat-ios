@@ -28,6 +28,7 @@ import {
   SettingsSwitchRow,
   useReaderPanelColors,
 } from '@/features/reader/components/ReaderSettingsControls';
+import { useSystemBrightness } from '@/features/reader/useReaderBrightness';
 import { deleteReaderFontFile, pickReaderFontFile } from '@/services/readerFonts';
 import {
   deleteReaderBackgroundFile,
@@ -48,6 +49,7 @@ import {
   READER_MODE_ORDER,
   READER_THEME_LABELS,
   READER_THEME_ORDER,
+  SYSTEM_BRIGHTNESS,
   TITLE_SCALE_RANGE,
   TITLE_WEIGHT_LABELS,
   TITLE_WEIGHT_OPTIONS,
@@ -95,10 +97,7 @@ interface ReaderSettingsPanelProps {
   visible: boolean;
   palette: ReaderPalette;
   bottomInset: number;
-  /** 当前实际亮度，0 表示跟随系统 */
-  brightness: number;
   eyeCareStrength: number;
-  onBrightnessChange: (value: number) => void;
   onEyeCareChange: (value: number) => void;
   onClose: () => void;
 }
@@ -245,14 +244,20 @@ export function ReaderSettingsPanel({
   visible,
   palette,
   bottomInset,
-  brightness,
   eyeCareStrength,
-  onBrightnessChange,
   onEyeCareChange,
   onClose,
 }: ReaderSettingsPanelProps) {
   const colors = useReaderPanelColors(palette);
   const systemScheme = useColorScheme();
+  const brightness = useReaderSettingsStore((state) => state.brightness);
+  const setBrightness = useReaderSettingsStore((state) => state.setBrightness);
+  const followsSystem = brightness === SYSTEM_BRIGHTNESS;
+  const systemBrightness = useSystemBrightness(visible && followsSystem);
+  const sliderBrightness = Math.max(
+    BRIGHTNESS_RANGE.min,
+    followsSystem ? systemBrightness : brightness,
+  );
   const mode = useReaderSettingsStore((state) => state.mode);
   const fontSize = useReaderSettingsStore((state) => state.fontSize);
   const lineHeight = useReaderSettingsStore((state) => state.lineHeight);
@@ -717,18 +722,52 @@ export function ReaderSettingsPanel({
       </View>
 
       <View style={[styles.brightnessBar, { backgroundColor: colors.group }]}>
-        <SymbolView name="sun.min" size={15} weight="medium" tintColor={colors.secondary} />
+        <SymbolView
+          name={{ ios: 'sun.min', android: 'brightness_low', web: 'brightness_low' }}
+          size={15}
+          weight="medium"
+          tintColor={colors.secondary}
+        />
         <ReaderPanelSlider
           colors={colors}
-          value={brightness}
+          value={sliderBrightness}
           min={BRIGHTNESS_RANGE.min}
           max={BRIGHTNESS_RANGE.max}
           step={BRIGHTNESS_RANGE.step}
           accessibilityLabel="亮度"
-          onPreview={onBrightnessChange}
-          onCommit={onBrightnessChange}
+          onPreview={setBrightness}
+          onCommit={setBrightness}
         />
-        <SymbolView name="sun.max" size={20} weight="medium" tintColor={colors.secondary} />
+        <SymbolView
+          name={{ ios: 'sun.max', android: 'brightness_high', web: 'brightness_high' }}
+          size={20}
+          weight="medium"
+          tintColor={colors.secondary}
+        />
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityLabel="亮度跟随系统"
+          accessibilityState={{ checked: followsSystem }}
+          onPress={() => setBrightness(followsSystem ? sliderBrightness : SYSTEM_BRIGHTNESS)}
+          style={({ pressed }) => [styles.followBrightness, pressed && styles.pressed]}
+        >
+          <SymbolView
+            name={
+              followsSystem
+                ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }
+                : {
+                    ios: 'circle',
+                    android: 'radio_button_unchecked',
+                    web: 'radio_button_unchecked',
+                  }
+            }
+            size={17}
+            tintColor={followsSystem ? colors.accent : colors.secondary}
+          />
+          <AppText variant="footnote" numberOfLines={1} style={{ color: colors.text }}>
+            跟随系统
+          </AppText>
+        </Pressable>
       </View>
 
       <View>
@@ -1460,6 +1499,12 @@ const styles = StyleSheet.create({
     height: 48,
     paddingHorizontal: 14,
     borderRadius: 14,
+  },
+  followBrightness: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'stretch',
+    gap: 4,
   },
   themeScroller: {
     marginHorizontal: -16,

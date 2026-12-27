@@ -157,7 +157,6 @@ export default function BackupScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const {
-    goBack,
     busy,
     webdavConfigured,
     webdavListOpen,
@@ -186,21 +185,9 @@ export default function BackupScreen() {
     <>
       <Stack.Screen
         options={{
-          headerShown: true,
           title: busy === 'restore' ? '正在恢复备份' : '备份与恢复',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
         }}
       />
-      {!router.canGoBack() ? (
-        <Stack.Toolbar placement="left">
-          <Stack.Toolbar.Button icon="chevron.left" onPress={goBack}>
-            返回
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
-      ) : null}
 
       <Host style={{ flex: 1 }} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
         <List modifiers={[listStyle('insetGrouped')]}>

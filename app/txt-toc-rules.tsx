@@ -26,7 +26,7 @@ import {
   shapes,
   toggleStyle,
 } from '@expo/ui/swift-ui/modifiers';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert } from 'react-native';
 
@@ -47,7 +47,6 @@ const RULE_HELP = `导入 TXT 和「重新分章」时，按顺序逐行匹配�
 
 export default function TxtTocRulesScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
   const rules = useTxtTocRulesStore((state) => state.rules);
   const loaded = useTxtTocRulesStore((state) => state.loaded);
   const load = useTxtTocRulesStore((state) => state.load);
@@ -173,26 +172,6 @@ export default function TxtTocRulesScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: 'TXT 目录规则',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-        }}
-      />
-      {!router.canGoBack() ? (
-        <Stack.Toolbar placement="left">
-          <Stack.Toolbar.Button
-            icon="chevron.left"
-            onPress={() => router.replace('/(tabs)/profile')}
-          >
-            返回
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
-      ) : null}
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="导入或导出规则" disabled={!loaded}>
           <Stack.Toolbar.MenuAction

@@ -24,7 +24,7 @@ import {
   scrollContentBackground,
   scrollDismissesKeyboard,
 } from '@expo/ui/swift-ui/modifiers';
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from 'expo-router';
 import { useCallback } from 'react';
 import { Platform, View } from 'react-native';
 
@@ -47,10 +47,8 @@ function rowKey(items: RssArticle[]) {
 
 export default function RssScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
   const screen = useRssScreen();
   const {
-    goBack,
     openLogin,
     openFavorites,
     openSources,
@@ -84,23 +82,6 @@ export default function RssScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: 'RSS 订阅',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-        }}
-      />
-      {!router.canGoBack() ? (
-        <Stack.Toolbar placement="left">
-          <Stack.Toolbar.Button icon="chevron.left" onPress={goBack}>
-            返回
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
-      ) : null}
       <Stack.Toolbar placement="right">
         {openLogin ? (
           <Stack.Toolbar.Button icon="person.crop.circle" onPress={openLogin}>

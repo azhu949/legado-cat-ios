@@ -28,7 +28,7 @@ import {
   toggleStyle,
   truncationMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from 'expo-router';
 import { useState } from 'react';
 
 import { DictRuleEditor, DictRuleImportSheet } from '@/features/dictRules/DictRuleSheets';
@@ -42,13 +42,11 @@ function ruleKey(rule: DictRule) {
 
 export default function DictRulesScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
   const [importOpen, setImportOpen] = useState(false);
   const {
     rules,
     loaded,
     enabledCount,
-    goBack,
     setRuleEnabled,
     moveRule,
     editorOpen,
@@ -142,23 +140,6 @@ export default function DictRulesScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: '词典规则',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-        }}
-      />
-      {!router.canGoBack() ? (
-        <Stack.Toolbar placement="left">
-          <Stack.Toolbar.Button icon="chevron.left" onPress={goBack}>
-            返回
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
-      ) : null}
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="更多操作" disabled={!loaded}>
           <Stack.Toolbar.MenuAction icon="square.and.arrow.down" onPress={openImport}>

@@ -24,8 +24,10 @@ import {
   AUTO_READ_MODE_LABELS,
   AUTO_READ_MODE_ORDER,
   AUTO_READ_SECONDS_RANGE,
+  READER_MODE_LABELS,
   SLEEP_TIMER_OPTIONS,
   type AutoReadMode,
+  type ReaderMode,
 } from '@/stores/readerSettingsStore';
 import type { ReaderPalette } from '@/theme/readerTheme';
 
@@ -36,6 +38,7 @@ interface AutoReadPanelProps {
   accent: string;
   active: boolean;
   mode: AutoReadMode;
+  manualMode: ReaderMode;
   /** 翻页间隔秒数；滚动方式下表示滚完一屏的秒数 */
   seconds: number;
   /** 当前选择的睡眠定时分钟数，0 表示关闭 */
@@ -111,6 +114,7 @@ export function AutoReadPanel({
   bottomInset,
   active,
   mode,
+  manualMode,
   seconds,
   sleepMinutes,
   sleepUntil,
@@ -122,10 +126,11 @@ export function AutoReadPanel({
 }: AutoReadPanelProps) {
   const colors = useReaderPanelColors(palette);
   const { navigation } = useReaderSettingsPages(visible, 'main');
+  const scrolling = (mode === 'follow' ? manualMode : mode) === 'scroll';
   const modeDescription =
-    mode === 'scroll'
-      ? `约 ${seconds} 秒滚完一屏，读到章末自动进入下一章。`
-      : `每 ${seconds} 秒翻一页，翻页前会显示进度；读到章末自动进入下一章。`;
+    mode === 'follow'
+      ? `跟随手动阅读设置，当前为${READER_MODE_LABELS[manualMode]}。`
+      : `仅在自动阅读时生效，手动阅读仍为${READER_MODE_LABELS[manualMode]}。`;
 
   return (
     <ReaderSettingsSheet
@@ -170,10 +175,15 @@ export function AutoReadPanel({
         />
       </SettingsGroup>
 
-      <SettingsGroup colors={colors} inset={false} header="翻页间隔">
+      <SettingsGroup
+        colors={colors}
+        inset={false}
+        header={scrolling ? '滚动速度' : '翻页间隔'}
+        footer={scrolling ? '读到章末自动进入下一章。' : '翻页前显示进度，读到章末自动进入下一章。'}
+      >
         <SettingsSliderRow
           colors={colors}
-          label={mode === 'scroll' ? '滚动一屏' : '翻页间隔'}
+          label={scrolling ? '滚动一屏' : '翻页间隔'}
           value={seconds}
           valueText={`${seconds} 秒`}
           {...AUTO_READ_SECONDS_RANGE}

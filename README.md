@@ -1,108 +1,102 @@
-# ReadFlow
+<h1 align="center">ReadFlow</h1>
 
-ReadFlow 是一款面向 iPhone 的阅读应用，兼容 Legado（阅读）书源规则，并提供 iOS 原生风格的阅读体验。支持在线搜书与阅读、本地 TXT / EPUB 阅读、RSS 订阅和语音朗读，阅读数据保存在本机。
+<p align="center">
+  为 iPhone 打造的开源阅读器，兼容 Legado（阅读）书源。<br />
+  本地电子书、网络连载和 RSS 订阅，都能放进同一个书架。
+</p>
 
-## 功能特性
+<p align="center">
+  <a href="https://github.com/azhu949/read-flow/releases/latest"><strong>下载 iOS 版（未签名 IPA）</strong></a>
+  &nbsp;·&nbsp; <a href="#开始阅读">开始阅读</a>
+  &nbsp;·&nbsp; <a href="CHANGELOG.md">更新日志</a>
+  &nbsp;·&nbsp; <a href="#本地开发">本地开发</a>
+</p>
 
-### 书架
+<p align="center"><strong>浅色模式</strong></p>
 
-- 网格与列表视图，支持分组、自动分组、排序、搜索与批量操作
-- 启动时检查更新，并可自动缓存新章节
-- 整本离线缓存，离线书籍可导出为 TXT
-- 书籍信息可编辑，支持整本换源与批量换源
+<p align="center">
+  <img src=".github/readme/ios-bookshelf-light.webp" width="30%" alt="浅色书架，显示最近阅读的《灯塔以北》、进度和书封" />
+  <img src=".github/readme/ios-reader-light.webp" width="30%" alt="浅色阅读页，展示纸张主题、正文划线和页脚进度" />
+  <img src=".github/readme/ios-profile-light.webp" width="30%" alt="浅色「我的」，展示阅读语录、书签和最近阅读" />
+</p>
 
-### 书城
+<p align="center"><strong>深色模式</strong></p>
 
-- 多书源并发搜索，结果陆续展示，同名书籍自动聚合
-- 发现分类按多书源聚合展示
-- 支持搜索历史、结果缓存与筛选，可通过书籍链接导入
+<p align="center">
+  <img src=".github/readme/ios-bookshelf-dark.webp" width="30%" alt="深色书架，显示最近阅读的《灯塔以北》、进度和书封" />
+  <img src=".github/readme/ios-reader-dark.webp" width="30%" alt="深色阅读页，展示夜间主题、正文划线和页脚进度" />
+  <img src=".github/readme/ios-profile-dark.webp" width="30%" alt="深色「我的」，展示阅读语录、书签和最近阅读" />
+</p>
 
-### 书源管理
+<p align="center"><sub>iOS 界面示意图 · 书架、阅读页与「我的」 · 书籍和阅读记录为示例</sub></p>
 
-- 兼容 Legado 书源规则：CSS、XPath、JSONPath、正则与 JavaScript
-- 支持文件、剪贴板、网络地址与扫码导入，可生成二维码分享
-- 提供测源、订阅、分组、排序、规则编辑与调试工具
+## 开始阅读
 
-### 阅读器
+从 [最新发布页](https://github.com/azhu949/read-flow/releases/latest) 的 **Assets** 下载 `ReadFlow-*-unsigned.ipa`。安装包未签名，需要用 AltStore 或 Sideloadly 等工具签名后安装到 iPhone。
 
-- 上下滚动、普通翻页、仿真翻页、覆盖翻页四种阅读模式
-- 字号、行距、字体、主题、背景图与中文排版可调
-- 支持书签、划线、替换净化、段评与本章说
-- 支持系统语音、Edge 在线语音与自定义 HTTP TTS 朗读，可后台播放
+**只想读本地书？** 直接导入 TXT 或 EPUB 就能开读，无需配置书源。
 
-### 本地阅读与 RSS
+| 想读什么   | 从哪里开始                                                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 本地电子书 | 在 **书架 → ＋ → 导入 TXT / EPUB 文件** 中选书。TXT 可以按目录规则重新分章，EPUB 会保留原书排版。                                  |
+| 在线连载   | 在 **书源 → ＋** 导入并启用可信的 Legado 书源，再到 **书城** 搜索书名或作者。支持文件、剪贴板、网址和扫码导入。                    |
+| RSS / Atom | 打开 **我的 → RSS 订阅 → 管理订阅源**，添加订阅地址。文章加载后点 **转为书籍**，每篇文章就是一章。后续点 **同步新文章** 即可续读。 |
 
-- 导入 TXT 与 EPUB，保留 EPUB 原书排版，TXT 可按规则重新分章
-- RSS 订阅源管理、文章阅读与收藏，文章可转为书籍阅读
+## 日常阅读
 
-### 数据
+- **继续阅读**　在书架顶部点开最近读过的书，从上次停下的地方继续。想重读某一段，可以从「我的」里的书签或划线跳回对应章节。
+- **追更与换源**　书城同时搜索多个书源，把同一本书的不同来源合在一起。遇到缺章，可以直接在阅读页换源。
+- **离线阅读**　下拉书架检查更新，或开启启动时自动检查并缓存新章节。出发前，在书籍详情页点 **开始离线** 可缓存整本书。已缓存的章节也能导出为 TXT。
+- **排版与翻页**　导入喜欢的字体，调整字号、行距和背景。可以上下滚动，也可以用普通、仿真或覆盖翻页，还支持音量键翻页和自动阅读。
+- **锁屏听书**　可选系统语音、Edge 在线语音或自定义 HTTP TTS。调好语速，设置定时停止，锁屏后也能继续听。
 
-- 本地备份与恢复，兼容 Legado 备份格式
-- WebDAV 同步
-- 书籍导出与书单导入导出
+## 书源与备份
 
-## 技术栈
+**管理书源**　可以给书源分组、订阅更新，也可以在 **书源 → … → 批量测源** 中检查可用性。内置编辑和调试工具，支持 CSS、XPath、JSONPath、正则表达式和 JavaScript。部分规则会执行脚本，请只导入可信来源的配置。
 
-- Expo SDK 58、React Native 0.88、React 19
-- TypeScript（strict 模式）
-- Expo Router（文件路由）
-- Zustand（状态管理）
-- expo-sqlite（本地存储与迁移）
-- Zod（数据校验）
-- React Native Reanimated 与 Gesture Handler（手势和动画）
-- React Native WebView（正文排版渲染）
-- @expo/ui（原生 SwiftUI 组件）
-- Lucide React Native（图标）
+**换机或恢复**　阅读数据保存在本机。在 **我的 → 备份恢复** 中可以导出 ZIP 备份、从安卓端 Legado 备份恢复，或通过自己的 WebDAV 服务上传和恢复备份。
 
-## 快速开始
+> 备份包含书架、书源、规则、阅读设置和划线。**本地 TXT / EPUB 原文件不在备份中**，换机时请单独保存并重新导入。
 
-环境要求：Node.js 22 LTS、npm 10+，以及 iPhone 上的 Expo Go。
+## 本地开发
+
+准备好 Node.js 22 和 npm，在仓库根目录安装依赖并启动开发服务器。
 
 ```bash
-npm install
-npx expo start
+npm ci
+npm start
 ```
 
-用 iPhone 相机扫描终端中的二维码，即可通过 Expo Go 打开应用。
-
-构建原生安装包需要 macOS 与 Xcode：
+用 iPhone 相机扫描终端中的二维码，通过 Expo Go 预览。要使用音量键翻页等依赖[本地原生模块](modules/)的功能，请在装有 Xcode 的 Mac 上构建 iOS 版。
 
 ```bash
 npx expo prebuild --platform ios
 npx expo run:ios
 ```
 
-## 常用命令
+<details>
+<summary>技术栈、代码入口与检查命令</summary>
+
+项目基于 Expo、React Native 和 TypeScript，使用 Expo Router 管理路由、Zustand 管理状态、SQLite 存储本地数据。部分 iOS 界面使用 SwiftUI，阅读正文由 WebView 排版。
+
+| 目录                                         | 内容                             |
+| -------------------------------------------- | -------------------------------- |
+| [app/](app/)                                 | 书架、书城、书源、我的与各级页面 |
+| [src/features/reader/](src/features/reader/) | 阅读排版、翻页、划线和朗读       |
+| [src/engine/](src/engine/)                   | 书源规则解析、脚本运行与网络请求 |
+| [src/database/](src/database/)               | SQLite 表结构、迁移和数据访问    |
+| [src/services/](src/services/)               | 书籍导入、更新、缓存与备份       |
+| [modules/](modules/)                         | iOS 网络设置与音量键翻页         |
 
 ```bash
-npm run typecheck     # TypeScript 类型检查
-npm run lint          # ESLint 检查
-npm run lint:fix      # ESLint 自动修复
-npm run format        # Prettier 格式化
-npm run format:check  # Prettier 校验
-npm run verify        # 类型检查与 ESLint
+npm run verify        # TypeScript 类型检查和 ESLint
+npm run format:check  # Prettier 格式检查
 ```
 
-## 目录结构
+未签名 IPA 的构建和发布流程见 [iOS Unsigned IPA](.github/workflows/ios-unsigned.yml)。
 
-```text
-app/                 Expo Router 路由（书架、书城、书源、我的四个 Tab 与二级页面）
-src/
-  components/ui/     通用 UI 组件
-  features/          业务模块（书架、书城、书源、阅读器、本地书籍等）
-  engine/            书源引擎（规则解析、脚本运行时、网络请求）
-  database/          SQLite 连接、表结构、迁移与 Repository
-  domain/            领域模型与校验
-  services/          应用服务层
-  stores/            Zustand 状态
-  hooks/             通用 Hook
-  theme/             设计系统 Token 与 Provider
-  types/             通用类型
-  utils/             错误处理、格式化等工具
-modules/             本地原生模块
-assets/              图片、图标、字体与音效
-```
+</details>
 
 ## 许可证
 
-本项目基于 [MIT 许可证](LICENSE) 开源。
+[MIT](LICENSE) © azhu949

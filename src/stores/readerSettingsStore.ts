@@ -1,11 +1,17 @@
 import { create } from 'zustand';
 
 import {
+  DEFAULT_AUTO_READ_MODE,
   DEFAULT_HTTP_TTS_BODY,
+  DEFAULT_READER_FONT_SIZE,
+  DEFAULT_READER_MODE,
+  DEFAULT_READER_THEME,
   HTTP_TTS_ENGINE_LIMIT,
+  READER_AUTO_READ_MODES,
   normalizeReaderImageStyle,
   queueReaderSettingsSave,
   type HttpTtsEngineDraft,
+  type PersistedAutoReadMode,
   type PersistedHttpTtsEngine,
   type PersistedHttpTtsMethod,
   type PersistedReaderImageStyle,
@@ -146,11 +152,13 @@ export const AUTO_CACHE_COUNT_OPTIONS = [
   0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
 ] as const;
 
-export type AutoReadMode = 'scroll' | 'cover' | 'direct';
+export type AutoReadMode = PersistedAutoReadMode;
+export type ResolvedAutoReadMode = ReaderMode | 'direct';
 
-export const AUTO_READ_MODE_ORDER: readonly AutoReadMode[] = ['scroll', 'cover', 'direct'];
+export const AUTO_READ_MODE_ORDER = READER_AUTO_READ_MODES;
 
 export const AUTO_READ_MODE_LABELS: Record<AutoReadMode, string> = {
+  follow: '跟随',
   scroll: '滚动',
   cover: '覆盖',
   direct: '直接翻页',
@@ -161,7 +169,8 @@ export const AUTO_READ_SECONDS_RANGE = { min: 1, max: 60, step: 1 } as const;
 
 export const AUTO_READ_DEFAULT_SECONDS = 10;
 
-/** 亮度调节范围；store 里 0 表示跟随系统 */
+/** 默认跟随系统，和手动滑杆的最低亮度区分开。 */
+export const SYSTEM_BRIGHTNESS = 0;
 export const BRIGHTNESS_RANGE = { min: 0.2, max: 1, step: 0.05 } as const;
 
 /** 护眼遮罩强度上限，0 表示关闭 */
@@ -366,8 +375,8 @@ export interface ReaderSettingsState {
 }
 
 const defaultSettings = {
-  mode: 'scroll' as ReaderMode,
-  fontSize: 18,
+  mode: DEFAULT_READER_MODE,
+  fontSize: DEFAULT_READER_FONT_SIZE,
   lineHeight: 1.6,
   paragraphSpacing: 0.6,
   paddingHorizontal: 20,
@@ -379,7 +388,7 @@ const defaultSettings = {
   titleWeight: 600 as TitleWeight,
   fontFamily: READER_SYSTEM_FONT_ID,
   customFonts: [] as ReaderFontRecord[],
-  theme: 'paper' as ReaderThemeKey,
+  theme: DEFAULT_READER_THEME,
   customThemes: [...READER_CUSTOM_THEMES_DEFAULT],
   activeCustomThemeId: READER_CUSTOM_THEMES_DEFAULT[0].id,
   followSystemAppearance: false,
@@ -399,9 +408,9 @@ const defaultSettings = {
   autoCacheEnabled: true,
   autoCacheCount: 5,
   autoCachePreviousCount: 0,
-  autoReadMode: 'scroll' as AutoReadMode,
+  autoReadMode: DEFAULT_AUTO_READ_MODE,
   autoReadSeconds: AUTO_READ_DEFAULT_SECONDS,
-  brightness: 0,
+  brightness: SYSTEM_BRIGHTNESS,
   eyeCareStrength: 0,
   clickActions: [...READER_CLICK_ACTION_DEFAULT] as ReaderClickAction[],
   doubleTapAction: READER_DOUBLE_TAP_ACTION_DEFAULT,
@@ -417,7 +426,7 @@ const defaultSettings = {
   toolbarBottomActions: [...READER_BOTTOM_TOOLBAR_DEFAULT] as ReaderBottomToolbarAction[],
   pageTurnVibration: false,
   pageTurnSound: false,
-};
+} satisfies Partial<ReaderSettingsState>;
 
 export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
   ...defaultSettings,
@@ -797,8 +806,8 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
   setBrightness: (brightness) =>
     set({
       brightness:
-        brightness <= 0
-          ? 0
+        brightness <= SYSTEM_BRIGHTNESS
+          ? SYSTEM_BRIGHTNESS
           : clamp(roundTwoDecimals(brightness), BRIGHTNESS_RANGE.min, BRIGHTNESS_RANGE.max),
     }),
 

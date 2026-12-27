@@ -10,7 +10,6 @@ import type { Bookmark } from '@/domain';
 import { BookmarkEditPanel } from '@/features/bookmarks/BookmarkEditPanel';
 import { BookmarkList, type BookmarkGroup } from '@/features/bookmarks/BookmarkList';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
-import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { loadAllBookmarks, type BookmarkWithBook } from '@/services/bookmarks';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
@@ -153,22 +152,6 @@ export default function BookmarksScreen() {
     <>
       <Stack.Screen
         options={{
-          headerShown: true,
-          title: '书签',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-          headerTransparent: false,
-          headerLeft: router.canGoBack()
-            ? undefined
-            : () => (
-                <SourceNavButton
-                  symbol="chevron.left"
-                  label="返回"
-                  onPress={() => router.replace('/(tabs)/profile')}
-                />
-              ),
           headerSearchBarOptions:
             totalCount > 0
               ? {

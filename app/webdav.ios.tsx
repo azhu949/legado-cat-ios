@@ -17,7 +17,6 @@ import {
   scrollDismissesKeyboard,
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
-import { Stack, useRouter } from 'expo-router';
 
 import { useWebDavScreen } from '@/features/backup/useWebDavScreen';
 import { WEBDAV_DEFAULT_DIRECTORY, type WebDavConfig } from '@/services/webdav';
@@ -109,42 +108,22 @@ function WebDavForm({
 
 export default function WebDavScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
-  const { initialConfig, goBack, ...actions } = useWebDavScreen();
+  const { initialConfig, ...actions } = useWebDavScreen();
 
   return (
-    <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: 'WebDAV 设置',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-        }}
-      />
-      {!router.canGoBack() ? (
-        <Stack.Toolbar placement="left">
-          <Stack.Toolbar.Button icon="chevron.left" onPress={goBack}>
-            返回
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
-      ) : null}
-      <Host
-        style={{ flex: 1 }}
-        alignment="center"
-        colorScheme={theme.scheme}
-        seedColor={theme.colors.accent}
-      >
-        {initialConfig ? (
-          <WebDavForm initialConfig={initialConfig} {...actions} />
-        ) : (
-          <ProgressView>
-            <Text>正在读取 WebDAV 设置</Text>
-          </ProgressView>
-        )}
-      </Host>
-    </>
+    <Host
+      style={{ flex: 1 }}
+      alignment="center"
+      colorScheme={theme.scheme}
+      seedColor={theme.colors.accent}
+    >
+      {initialConfig ? (
+        <WebDavForm initialConfig={initialConfig} {...actions} />
+      ) : (
+        <ProgressView>
+          <Text>正在读取 WebDAV 设置</Text>
+        </ProgressView>
+      )}
+    </Host>
   );
 }

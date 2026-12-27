@@ -180,6 +180,16 @@ function blockStyleAttr(block: ChapterBlock, options: BlockStyleOptions = {}): s
   return parts.length > 0 ? ` style="${escapeAttribute(parts.join(';'))}"` : '';
 }
 
+/** 章末卡片由书源以整行操作图或静态 SVG 提供，普通 FULL 漫画页仍可贴边。 */
+function isChapterCard(block: ChapterBlock): boolean {
+  if (block.imageStyle === 'SINGLE') return false;
+  if (/神评论|本章说|作家说/.test(block.imageAlt ?? '')) return true;
+  if (block.imageStyle !== 'FULL') return false;
+
+  if (block.imageClick || block.imageJs || block.imageActionSrc) return true;
+  return /^data:image\/svg\+xml|\.svg(?:[?#]|$)/i.test(block.imageSrc ?? '');
+}
+
 function imageActionLabel(block: ChapterBlock): string {
   if (block.imageAlt) return escapeAttribute(block.imageAlt);
   const action = block.imageClick || block.imageJs || '';
@@ -269,9 +279,9 @@ export function buildBlocksHtml(
         block.imageAlign && block.imageAlign !== 'center'
           ? ` style="text-align:${block.imageAlign}"`
           : '';
-      const figureClass = block.imageStyle
-        ? `block-image block-image-${block.imageStyle.toLowerCase()}`
-        : 'block-image';
+      let figureClass = 'block-image';
+      if (block.imageStyle) figureClass += ` block-image-${block.imageStyle.toLowerCase()}`;
+      if (isChapterCard(block)) figureClass += ' chapter-card';
       const imageStyles: string[] = [];
 
       if (block.imageWidth) {

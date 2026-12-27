@@ -40,9 +40,8 @@ function readRuleItems(value: unknown): unknown[] {
 }
 
 /**
- * Legado HTTP TTS 规则把朗读文本放在 URL 的模板里。
- * 含遇见使用的 {{speakText}} / {{speakSpeed}} 是 Legado 的内嵌 JS 写法，
- * ReadFlow 的 HTTP TTS 引擎用同义占位符表达，导入时直接归一化即可。
+ * 含遇见等 Legado 规则用 {{speakText}} / {{speakSpeed}} 传递正文和语速。
+ * 保留 speakSpeed 的单位（1 倍速为 10），避免和 ReadFlow 的 {speed} 混用。
  */
 export function normalizeHttpTtsUrl(value: string): string {
   return normalizePlaceholders(value, '{text}');
@@ -51,7 +50,7 @@ export function normalizeHttpTtsUrl(value: string): string {
 function normalizePlaceholders(value: string, text: string): string {
   return value
     .replace(/\{\{\s*speakText\s*\}\}|\{\s*speakText\s*\}/gi, text)
-    .replace(/\{\{\s*speakSpeed\s*\}\}|\{\s*speakSpeed\s*\}/gi, '{speed}');
+    .replace(/\{\{\s*speakSpeed\s*\}\}|\{\s*speakSpeed\s*\}/gi, '{speakSpeed}');
 }
 
 function normalizeBody(body: string, contentType: string): string {
@@ -184,7 +183,12 @@ export function planHttpTtsImport(
       continue;
     }
     seen.add(key);
-    const matches = existing.filter((item) => item.name === draft.name && item.url === draft.url);
+    let matches = existing.filter((item) => item.name === draft.name && item.url === draft.url);
+    // 旧版导入会把 speakSpeed 保存为 {speed}。仅在重新导入时提示覆盖，保留手填倍速模板。
+    if (!matches.length && draft.url.includes('{speakSpeed}')) {
+      const oldUrl = draft.url.replace(/\{speakSpeed\}/g, '{speed}');
+      matches = existing.filter((item) => item.name === draft.name && item.url === oldUrl);
+    }
     if (matches.length === 1 && !matched.has(matches[0].id)) {
       matched.add(matches[0].id);
       plan.conflicts.push({ id: matches[0].id, draft });

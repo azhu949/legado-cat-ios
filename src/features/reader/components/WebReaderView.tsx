@@ -41,6 +41,7 @@ import { READER_DOCUMENT } from '../web/readerDocument';
 import type { ReaderPageStart } from '../tts/pageSpeech';
 
 export type WebPageTurnMode = 'slide' | 'cover' | 'simulation' | 'scroll';
+type AutoPageAnimation = Exclude<WebPageTurnMode, 'scroll'> | 'none';
 
 /** 正文里可点击的评论气泡类型：段评或本章说 */
 export type ReaderReviewKind = 'para' | 'chapter';
@@ -198,8 +199,8 @@ export interface WebReaderHandle {
   startAutoScroll: (screensPerSecond: number) => void;
   /** 停止平滑自动滚动 */
   stopAutoScroll: () => void;
-  /** 自动阅读按指定动画翻到下一页：cover 覆盖动画，none 直接切换 */
-  turnPage: (animation: 'cover' | 'none') => void;
+  /** 自动翻页单独指定动画，none 表示直接切换。 */
+  turnPage: (animation: AutoPageAnimation) => void;
   /** 音量键翻页：1 下一页，-1 上一页；到章首/章尾时交给 RN 切章 */
   flipPage: (direction: 1 | -1) => void;
   /** 跳到指定段落的指定字符位置 */
@@ -406,6 +407,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
   );
 
   const contentRef = useRef({
+    chapterKey,
     html,
     textLength,
     startPage,
@@ -415,7 +417,6 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
     layout: layoutMode,
   });
   const styleRef = useRef(style);
-  const sentLayoutRef = useRef<string | null>(null);
   /** 已注入正文 HTML，替换规则变化后正文内容不同也要重新注入 */
   const sentHtmlRef = useRef<string | null>(null);
   /** Web 端当前页与滚动比例，仅内容更新（如替换规则变化）时用来保留位置 */
@@ -423,6 +424,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
 
   useEffect(() => {
     contentRef.current = {
+      chapterKey,
       html,
       textLength,
       startPage,
@@ -432,7 +434,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       layout: layoutMode,
     };
     styleRef.current = style;
-  }, [contentKey, html, layoutMode, mode, startPage, startRatio, style, textLength]);
+  }, [chapterKey, contentKey, html, layoutMode, mode, startPage, startRatio, style, textLength]);
 
   const inject = useCallback((script: string) => {
     webRef.current?.injectJavaScript(script);
@@ -642,7 +644,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
 
         inject('window.__reader.stopAutoScroll(); true;');
       },
-      turnPage: (animation: 'cover' | 'none') => {
+      turnPage: (animation: AutoPageAnimation) => {
         if (!readyRef.current) {
           return;
         }
@@ -745,12 +747,10 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       }
 
       const current = contentRef.current;
-      const layoutChanged =
-        sentLayoutRef.current !== null && sentLayoutRef.current !== current.layout;
       const keepPosition = options?.keepPosition === true;
       const live = livePositionRef.current;
       // 同一章内正文内容变化（例如改了替换规则）时按 Web 端当前位置重注入，避免跳回章首；
-      // 切章、切换布局仍使用传入的起始页与比例
+      // 同章切换布局由 Web 端换算位置，切章则使用新章的起始页与比例。
       const startPage = keepPosition
         ? current.layout === 'scroll'
           ? 0
@@ -765,6 +765,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       inject(
         `window.__reader.setContent(${toScriptArgument({
           html: current.html,
+          chapterKey: current.chapterKey,
           contentKey: current.key,
           textLength: current.textLength,
           startPage,
@@ -773,11 +774,9 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
           animateIn: !keepPosition,
           style: styleRef.current,
           mode: current.mode,
-          layoutChanged: layoutChanged,
         })}); true;`,
       );
 
-      sentLayoutRef.current = current.layout;
       sentContentRef.current = current.key;
       sentHtmlRef.current = current.html;
     },

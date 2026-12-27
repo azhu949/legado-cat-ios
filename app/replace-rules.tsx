@@ -26,7 +26,7 @@ import {
   shapes,
   toggleStyle,
 } from '@expo/ui/swift-ui/modifiers';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert } from 'react-native';
 
@@ -52,7 +52,6 @@ function ruleKey(rule: ReplaceRule) {
 
 export default function ReplaceRulesScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
   const rules = useReplaceRulesStore((state) => state.rules);
   const loaded = useReplaceRulesStore((state) => state.loaded);
   const load = useReplaceRulesStore((state) => state.load);
@@ -184,26 +183,6 @@ export default function ReplaceRulesScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: '替换净化',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-        }}
-      />
-      {!router.canGoBack() ? (
-        <Stack.Toolbar placement="left">
-          <Stack.Toolbar.Button
-            icon="chevron.left"
-            onPress={() => router.replace('/(tabs)/profile')}
-          >
-            返回
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
-      ) : null}
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="导入或导出规则" disabled={!loaded}>
           <Stack.Toolbar.MenuAction icon="link" onPress={() => setImportOpen(true)}>

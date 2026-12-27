@@ -49,7 +49,7 @@ async function importEngines(url: string, signal: AbortSignal) {
     .join('、');
   Alert.alert(
     '发现同名 TTS 引擎',
-    `${names}${conflicts.length > 3 ? '等' : ''}共 ${conflicts.length} 个引擎与本地名称和地址相同，但配置不同。另存为新引擎会保留原配置，超过 ${HTTP_TTS_ENGINE_LIMIT} 个的部分将跳过。`,
+    `${names}${conflicts.length > 3 ? '等' : ''}共 ${conflicts.length} 个引擎与本地引擎同名，接口地址相同或仅语速占位符不同。另存为新引擎会保留原配置，超过 ${HTTP_TTS_ENGINE_LIMIT} 个的部分将跳过。`,
     [
       { text: '取消导入', style: 'cancel' },
       { text: '另存为新引擎', onPress: () => apply(false) },

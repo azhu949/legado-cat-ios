@@ -13,7 +13,8 @@ import { parseHttpTtsHeaders } from '@/utils/httpTtsHeaders';
  * - {text} / {speakText} URL 编码后的正文，适合 query 与表单
  * - {rawText} 正文原文
  * - {jsonText} JSON 字符串转义后的正文（不含外层引号）
- * - {speed}   语速倍数，两位小数
+ * - {speed} 语速倍数，两位小数
+ * - {speakSpeed} 阅读的整数语速，1 倍速为 10
  */
 
 export type HttpTtsMethod = PersistedHttpTtsMethod;
@@ -31,15 +32,15 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const URL_LENGTH_LIMIT = 8000;
 
 export const HTTP_TTS_PLACEHOLDER_HINT =
-  '可用占位符：{text} URL 编码正文、{rawText} 正文原文、{jsonText} JSON 转义正文、{speed} 语速倍数。';
+  '正文可用 {text}（URL 编码）、{rawText}（原文）或 {jsonText}（JSON 转义）。语速可用 {speed}（1.5 倍传 1.50）或 {speakSpeed}（阅读规则，1.5 倍传 15）。';
 
 export function renderHttpTtsTemplate(template: string, text: string, speed: number): string {
   const jsonText = JSON.stringify(text).slice(1, -1);
 
   return template.replace(
-    /\{(text|speakText|rawText|jsonText|speed|speakSpeed)\}/g,
-    (match, key: string) => {
-      switch (key) {
+    /\{\{\s*(speakText|speakSpeed)\s*\}\}|\{(text|speakText|rawText|jsonText|speed|speakSpeed)\}/g,
+    (match, legadoKey: string | undefined, key: string | undefined) => {
+      switch (legadoKey ?? key) {
         case 'text':
         case 'speakText':
           return encodeURIComponent(text);
@@ -48,8 +49,9 @@ export function renderHttpTtsTemplate(template: string, text: string, speed: num
         case 'jsonText':
           return jsonText;
         case 'speed':
-        case 'speakSpeed':
           return speed.toFixed(2);
+        case 'speakSpeed':
+          return String(Math.round(speed * 10));
         default:
           return match;
       }

@@ -14,7 +14,7 @@ import {
   listStyle,
   scrollContentBackground,
 } from '@expo/ui/swift-ui/modifiers';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
+import { Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, Platform, StyleSheet } from 'react-native';
 
@@ -42,7 +42,6 @@ function ruleKey(rule: HighlightTagRule) {
 
 export default function HighlightTagRulesScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
   const rules = useHighlightTagRulesStore((state) => state.rules);
   const loaded = useHighlightTagRulesStore((state) => state.loaded);
   const load = useHighlightTagRulesStore((state) => state.load);
@@ -90,26 +89,6 @@ export default function HighlightTagRulesScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: '高亮标签规则',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-        }}
-      />
-      {!router.canGoBack() ? (
-        <Stack.Toolbar placement="left">
-          <Stack.Toolbar.Button
-            icon="chevron.left"
-            onPress={() => router.replace('/(tabs)/profile')}
-          >
-            返回
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
-      ) : null}
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="导入或导出规则" disabled={!loaded}>
           <Stack.Toolbar.MenuAction

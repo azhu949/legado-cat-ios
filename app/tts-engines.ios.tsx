@@ -21,7 +21,7 @@ import {
   shapes,
   truncationMode,
 } from '@expo/ui/swift-ui/modifiers';
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from 'expo-router';
 
 import { TtsEngineEditor } from '@/features/reader/tts/TtsEngineEditor';
 import { useTtsEnginesScreen } from '@/features/reader/tts/useTtsEnginesScreen';
@@ -34,12 +34,10 @@ function engineKey(engine: HttpTtsEngineRecord) {
 
 export default function TtsEnginesScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
   const {
     engines,
     selectedId,
     setHttpTtsEngineId,
-    goBack,
     editorOpen,
     editingEngine,
     openEditor,
@@ -104,23 +102,6 @@ export default function TtsEnginesScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: '朗读引擎',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-        }}
-      />
-      {!router.canGoBack() ? (
-        <Stack.Toolbar placement="left">
-          <Stack.Toolbar.Button icon="chevron.left" onPress={goBack}>
-            返回
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
-      ) : null}
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button icon="plus" onPress={openCreate}>
           新建引擎

@@ -7,9 +7,9 @@ import { AppText, type TextColorRole } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { Screen } from '@/components/ui/Screen';
 import { SourceCookiesModal } from '@/features/source/components/SourceCookiesModal';
+import { SourceEditButton } from '@/features/source/components/SourceEditButton';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { SourceEntryRow } from '@/features/source/components/SourceEntryRow';
-import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { SourceQrShareModal } from '@/features/source/components/SourceQrShareModal';
 import { SourceVariablesModal } from '@/features/source/components/SourceVariablesModal';
 import {
@@ -74,6 +74,11 @@ export default function SourceDetailScreen() {
   );
 
   const source = detail?.source ?? null;
+  const editableId = source ? sourceId : undefined;
+  const headerOptions = useMemo(
+    () => ({ headerRight: () => <SourceEditButton sourceId={editableId} /> }),
+    [editableId],
+  );
   const healthLevel = source ? getSourceHealthLevel(source, health ?? undefined) : 'healthy';
   const healthColor: TextColorRole =
     healthLevel === 'failed' ? 'danger' : healthLevel === 'warning' ? 'warning' : 'label';
@@ -118,32 +123,7 @@ export default function SourceDetailScreen() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: '书源详情',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerTitleStyle: {
-            color: theme.colors.label,
-            fontSize: theme.typography.headline.fontSize,
-            fontWeight: '600',
-          },
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-          headerRight: source
-            ? () => (
-                <SourceNavButton
-                  symbol="pencil"
-                  label="编辑书源"
-                  onPress={() =>
-                    router.push({ pathname: '/source/edit/[id]', params: { id: sourceId } })
-                  }
-                />
-              )
-            : undefined,
-        }}
-      />
+      <Stack.Screen options={headerOptions} />
 
       <Screen scroll topInset={false}>
         {status === 'error' ? (

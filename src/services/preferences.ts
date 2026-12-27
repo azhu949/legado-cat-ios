@@ -52,11 +52,17 @@ import {
 export type PersistedReaderMode = 'scroll' | 'slide' | 'simulation' | 'cover';
 export type PersistedReaderTheme =
   'paper' | 'sepia' | 'night' | 'green' | 'wechat' | 'blue' | 'purple' | 'brown' | 'ink' | 'custom';
-export type PersistedAutoReadMode = 'scroll' | 'cover' | 'direct';
+export const READER_AUTO_READ_MODES = ['follow', 'scroll', 'cover', 'direct'] as const;
+export type PersistedAutoReadMode = (typeof READER_AUTO_READ_MODES)[number];
 export type PersistedSpeechEngine = 'system' | 'edge' | 'http';
 export type PersistedHttpTtsMethod = 'GET' | 'POST';
 export type PersistedFirstLineIndent = 0 | 2 | 4;
 export type PersistedTitleWeight = 400 | 500 | 600 | 700;
+
+export const DEFAULT_READER_MODE: PersistedReaderMode = 'cover';
+export const DEFAULT_AUTO_READ_MODE: PersistedAutoReadMode = 'follow';
+export const DEFAULT_READER_FONT_SIZE = 22;
+export const DEFAULT_READER_THEME: PersistedReaderTheme = 'sepia';
 
 /**
  * 阅读菜单的图片样式三档。
@@ -223,7 +229,8 @@ const READER_THEMES: readonly PersistedReaderTheme[] = [
   'custom',
 ];
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-const READER_AUTO_READ_MODES: readonly PersistedAutoReadMode[] = ['scroll', 'cover', 'direct'];
+// 旧版会把默认的滚动也写入偏好，只有新版保存的滚动才是独立选择。
+const AUTO_READ_MODE_VERSION = 2;
 const SPEECH_ENGINES: readonly PersistedSpeechEngine[] = ['system', 'edge', 'http'];
 const HTTP_TTS_METHODS: readonly PersistedHttpTtsMethod[] = ['GET', 'POST'];
 const SHELF_VIEW_MODES: readonly PersistedShelfViewMode[] = ['grid', 'list'];
@@ -479,8 +486,8 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
     );
 
     return {
-      mode: isOneOf(READER_MODES, value.mode) ? value.mode : 'scroll',
-      fontSize: Math.round(clampNumber(value.fontSize, 12, 32, 18)),
+      mode: isOneOf(READER_MODES, value.mode) ? value.mode : DEFAULT_READER_MODE,
+      fontSize: Math.round(clampNumber(value.fontSize, 12, 32, DEFAULT_READER_FONT_SIZE)),
       lineHeight: clampNumber(value.lineHeight, 1.2, 2.4, 1.6),
       paragraphSpacing: clampNumber(value.paragraphSpacing, 0, 2, 0.6),
       paddingHorizontal: clampNumber(value.paddingHorizontal, 0, 60, 20),
@@ -501,7 +508,7 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
           : 600,
       fontFamily: typeof value.fontFamily === 'string' ? value.fontFamily : READER_SYSTEM_FONT_ID,
       customFonts: parseCustomFonts(value),
-      theme: isOneOf(READER_THEMES, value.theme) ? value.theme : 'paper',
+      theme: isOneOf(READER_THEMES, value.theme) ? value.theme : DEFAULT_READER_THEME,
       customThemes,
       activeCustomThemeId,
       followSystemAppearance: value.followSystemAppearance === true,
@@ -525,9 +532,11 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
       autoCacheEnabled: typeof value.autoCacheEnabled === 'boolean' ? value.autoCacheEnabled : true,
       autoCacheCount: Math.round(clampNumber(value.autoCacheCount, 0, 20, 5)),
       autoCachePreviousCount: Math.round(clampNumber(value.autoCachePreviousCount, 0, 20, 0)),
-      autoReadMode: isOneOf(READER_AUTO_READ_MODES, value.autoReadMode)
-        ? value.autoReadMode
-        : 'scroll',
+      autoReadMode:
+        isOneOf(READER_AUTO_READ_MODES, value.autoReadMode) &&
+        (value.autoReadMode !== 'scroll' || value.autoReadModeVersion === AUTO_READ_MODE_VERSION)
+          ? value.autoReadMode
+          : DEFAULT_AUTO_READ_MODE,
       autoReadSeconds: Math.round(clampNumber(value.autoReadSeconds, 1, 60, 10)),
       brightness: clampNumber(value.brightness, 0, 1, 0),
       eyeCareStrength: clampNumber(value.eyeCareStrength, 0, 0.6, 0),
@@ -560,8 +569,9 @@ export async function saveReaderSettings(settings: PersistedReaderSettings): Pro
   try {
     const db = await getDatabase();
     const repositories = createRepositories(db);
-    const persisted: PersistedReaderSettings = {
+    const persisted = {
       ...settings,
+      autoReadModeVersion: AUTO_READ_MODE_VERSION,
       backgroundImageUri: getBackgroundFileNameFromUri(settings.backgroundImageUri) ?? '',
     };
 

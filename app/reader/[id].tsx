@@ -1,4 +1,3 @@
-import * as Brightness from 'expo-brightness';
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -78,6 +77,7 @@ import {
 } from '@/features/reader/components/ChapterExtrasSheet';
 import { ChapterProgressBar } from '@/features/reader/components/ChapterProgressBar';
 import { useDanmakuSettings } from '@/features/reader/useDanmakuSettings';
+import { useReaderBrightness } from '@/features/reader/useReaderBrightness';
 import {
   READER_GLASS_CONTROL_SIZE,
   ReaderEdgeFade,
@@ -100,7 +100,6 @@ import {
   type ReaderSearchInfo,
   type ReaderSelectionInfo,
   type ReaderTagMark,
-  type WebPageTurnMode,
   type WebReaderHandle,
   type WebScrollInfo,
   type WebUserTurnInfo,
@@ -194,7 +193,8 @@ import {
 import {
   SPEECH_ENGINE_LABELS,
   useReaderSettingsStore,
-  type AutoReadMode,
+  type ReaderMode,
+  type ResolvedAutoReadMode,
   type SpeechEngine,
 } from '@/stores/readerSettingsStore';
 import { useDictRulesStore } from '@/stores/dictRulesStore';
@@ -377,6 +377,17 @@ function buildTtsParagraphs(formatted: FormattedChapterText): ReaderTtsParagraph
   return paragraphs;
 }
 
+/** 只在滚动与分页不兼容时临时切换布局。分页动画由自动翻页单独指定。 */
+function resolveReaderMode(
+  manualMode: ReaderMode,
+  autoMode: ResolvedAutoReadMode | null,
+): ReaderMode {
+  if (!autoMode) return manualMode;
+  if (autoMode === 'scroll') return 'scroll';
+  if (manualMode !== 'scroll') return manualMode;
+  return autoMode === 'cover' ? 'cover' : 'slide';
+}
+
 export default function ReaderScreen() {
   const theme = useAppTheme();
   const router = useRouter();
@@ -392,7 +403,7 @@ export default function ReaderScreen() {
     10,
   );
 
-  const mode = useReaderSettingsStore((state) => state.mode);
+  const manualMode = useReaderSettingsStore((state) => state.mode);
   const fontSize = useReaderSettingsStore((state) => state.fontSize);
   const lineHeight = useReaderSettingsStore((state) => state.lineHeight);
   const paddingHorizontal = useReaderSettingsStore((state) => state.paddingHorizontal);
@@ -431,13 +442,10 @@ export default function ReaderScreen() {
   const autoCacheEnabled = useReaderSettingsStore((state) => state.autoCacheEnabled);
   const autoCacheCount = useReaderSettingsStore((state) => state.autoCacheCount);
   const autoCachePreviousCount = useReaderSettingsStore((state) => state.autoCachePreviousCount);
-  const autoReadMode = useReaderSettingsStore((state) => state.autoReadMode);
+  const autoReadPreference = useReaderSettingsStore((state) => state.autoReadMode);
   const autoReadSeconds = useReaderSettingsStore((state) => state.autoReadSeconds);
   const setAutoReadMode = useReaderSettingsStore((state) => state.setAutoReadMode);
   const setAutoReadSeconds = useReaderSettingsStore((state) => state.setAutoReadSeconds);
-  const setMode = useReaderSettingsStore((state) => state.setMode);
-  const brightnessSetting = useReaderSettingsStore((state) => state.brightness);
-  const setBrightnessSetting = useReaderSettingsStore((state) => state.setBrightness);
   const eyeCareStrength = useReaderSettingsStore((state) => state.eyeCareStrength);
   const setEyeCareStrength = useReaderSettingsStore((state) => state.setEyeCareStrength);
   const clickActions = useReaderSettingsStore((state) => state.clickActions);
@@ -487,7 +495,6 @@ export default function ReaderScreen() {
   const toolbarDark = isDarkReaderBackground(palette.background);
   const panelColors = useReaderPanelColors(palette);
   const fontFamilyStack = getReaderFontStack(Boolean(activeFont));
-  const isPaged = mode !== 'scroll';
 
   const [sessionState, setSessionState] = useState<{ bookId: string; data: ReaderSession } | null>(
     null,
@@ -705,7 +712,9 @@ export default function ReaderScreen() {
   const [bookSearch, setBookSearch] = useState<BookSearchResult | null>(null);
   const [bookSearching, setBookSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [selection, setSelection] = useState<ReaderSelectionInfo | null>(null);
+  const [selection, setSelection] = useState<(ReaderSelectionInfo & { mode: ReaderMode }) | null>(
+    null,
+  );
   /** 搜索按钮需要避开底部悬浮工具栏，按实际渲染高度动态上移。 */
   const [bottomBarHeight, setBottomBarHeight] = useState(0);
   /** 多词典时弹出的选择面板 */
@@ -722,6 +731,11 @@ export default function ReaderScreen() {
   } | null>(null);
   const [autoReadState, setAutoReadState] = useState<'off' | 'running' | 'paused'>('off');
   const autoReadActive = autoReadState !== 'off';
+  const autoReadMode = autoReadPreference === 'follow' ? manualMode : autoReadPreference;
+  // 长按会停止自动滚动，等选区关闭后再恢复手动排版，避免重建正文丢失选区。
+  const mode =
+    selection?.mode ?? resolveReaderMode(manualMode, autoReadActive ? autoReadMode : null);
+  const isPaged = mode !== 'scroll';
   // 目录和内嵌编辑器只临时挂起自动阅读，手动暂停或定时停止的状态保持不变。
   const autoReading = autoReadState === 'running' && !catalogOpen;
   const [autoReadOpen, setAutoReadOpen] = useState(false);
@@ -730,9 +744,7 @@ export default function ReaderScreen() {
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [sleepUntil, setSleepUntil] = useState<number | null>(null);
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
-  const [systemBrightness, setSystemBrightness] = useState(1);
-  /** 已拿到进入页面时的原亮度，之后才允许覆盖，避免退出时无法恢复 */
-  const [brightnessReady, setBrightnessReady] = useState(false);
+  useReaderBrightness();
 
   const webReaderRef = useRef<WebReaderHandle>(null);
   /** 视频播放器句柄：打开歌词与弹幕面板时读取真实进度（暂停时没有 timeUpdate 事件） */
@@ -796,8 +808,6 @@ export default function ReaderScreen() {
   /** 分页总数，自动阅读的定时器里读取最新值 */
   const totalPagesRef = useRef(0);
   const sleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** 进入阅读页时的系统亮度，退出时恢复 */
-  const originalBrightnessRef = useRef<number | null>(null);
   /** 阅读计时起点；null 表示当前没有在计时（失焦、后台或已结算） */
   const readingStartedAtRef = useRef<number | null>(null);
   /** 阅读页是否处于聚焦状态 */
@@ -872,6 +882,21 @@ export default function ReaderScreen() {
     }
   }, []);
 
+  /** 自动阅读可能使用临时布局，离开时也要能在手动布局里续读。 */
+  const getReadingPosition = useCallback(() => {
+    if (modeRef.current === 'scroll') {
+      return { paragraphIndex: 0, scrollRatio: scrollRatioRef.current };
+    }
+
+    const page = pageIndexRef.current;
+    if (useReaderSettingsStore.getState().mode === 'scroll') {
+      const total = totalPagesRef.current;
+      return { paragraphIndex: 0, scrollRatio: total > 1 ? page / (total - 1) : 0 };
+    }
+
+    return { paragraphIndex: page, scrollRatio: 0 };
+  }, []);
+
   /** 保存当前进度并结算本次前台阅读时长 */
   const persistReadingProgress = useCallback(
     (pauseTimer: boolean) => {
@@ -893,8 +918,7 @@ export default function ReaderScreen() {
         chapterTitle: chapter.title,
         chapterIndex: chapterIndexRef.current,
         totalChapters: current.chapters.length,
-        paragraphIndex: modeRef.current === 'scroll' ? 0 : pageIndexRef.current,
-        scrollRatio: modeRef.current === 'scroll' ? scrollRatioRef.current : 0,
+        ...getReadingPosition(),
         readingSeconds,
       }).catch(() => undefined);
 
@@ -908,7 +932,7 @@ export default function ReaderScreen() {
         });
       }
     },
-    [takeReadingSeconds],
+    [getReadingPosition, takeReadingSeconds],
   );
 
   // 阅读计时只在阅读页聚焦且应用处于前台时进行；失焦、切后台与离开页面时结算时长
@@ -960,44 +984,6 @@ export default function ReaderScreen() {
   useEffect(() => {
     isPagedRef.current = isPaged;
   }, [isPaged]);
-
-  // 进入阅读页记录系统亮度，退出时恢复；页面内的亮度设置单独生效
-  useEffect(() => {
-    let active = true;
-
-    Brightness.getBrightnessAsync()
-      .then((value) => {
-        if (!active) {
-          return;
-        }
-
-        originalBrightnessRef.current = value;
-        setSystemBrightness(value);
-        setBrightnessReady(true);
-      })
-      .catch(() => {
-        if (active) {
-          setBrightnessReady(true);
-        }
-      });
-
-    return () => {
-      active = false;
-      const original = originalBrightnessRef.current;
-
-      if (original !== null) {
-        void Brightness.setBrightnessAsync(original).catch(() => undefined);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!brightnessReady || brightnessSetting <= 0) {
-      return;
-    }
-
-    void Brightness.setBrightnessAsync(clamp(brightnessSetting, 0.05, 1)).catch(() => undefined);
-  }, [brightnessReady, brightnessSetting]);
 
   // 进入阅读页按沉浸状态管理状态栏，离开时恢复显示。
   // 用 useFocusEffect 而不是 useEffect：栈切换或返回时页面可能重新获得焦点，
@@ -1080,10 +1066,9 @@ export default function ReaderScreen() {
             ? clamp(requestedChapter, 0, lastIndex)
             : data.initialChapterIndex;
 
+        // 上次可能在自动滚动中直接退出，分页布局也能按比例恢复。
         const resumeScrollRatio =
-          modeRef.current === 'scroll' && initialChapterIndex === data.initialChapterIndex
-            ? data.initialScrollRatio
-            : 0;
+          initialChapterIndex === data.initialChapterIndex ? data.initialScrollRatio : 0;
 
         sessionRef.current = data;
         chapterIndexRef.current = initialChapterIndex;
@@ -1744,10 +1729,6 @@ export default function ReaderScreen() {
     return replaceRules.filter((rule) => ids.has(rule.id));
   }, [replaceDisabledIds, replaceRules]);
 
-  const pageTurnMode: WebPageTurnMode =
-    mode === 'cover' ? 'cover' : mode === 'simulation' ? 'simulation' : 'slide';
-  const readerMode: WebPageTurnMode = isPaged ? pageTurnMode : 'scroll';
-
   // 划线按当前排版重新解析锚点；切换中文排版、替换规则后仍可绘制与跳转
   const highlightResolution = useMemo(() => {
     const blocks = displayFormatted?.blocks ?? [];
@@ -2331,8 +2312,7 @@ export default function ReaderScreen() {
         chapterTitle: chapter.title,
         chapterIndex: chapterIndexRef.current,
         totalChapters: current.chapters.length,
-        paragraphIndex: modeRef.current === 'scroll' ? 0 : pageIndexRef.current,
-        scrollRatio: modeRef.current === 'scroll' ? scrollRatioRef.current : 0,
+        ...getReadingPosition(),
         readingSeconds: takeReadingSeconds(false),
       }).catch(() => undefined);
     }
@@ -2388,7 +2368,7 @@ export default function ReaderScreen() {
       pageIndexRef.current = info.page;
       totalPagesRef.current = info.total;
 
-      // 用户手动翻页时清除点击命中留下的高亮，并暂停自动阅读
+      // 用户手动翻页时清除点击命中留下的高亮，并停止自动阅读
       if (info.user) {
         triggerPageTurnFeedback();
         setAutoReadState('off');
@@ -3542,7 +3522,7 @@ export default function ReaderScreen() {
 
   /** 长按选中正文：选区出现时收起工具栏，避免操作条与工具栏重叠 */
   const handleWebSelection = useCallback((info: ReaderSelectionInfo | null) => {
-    setSelection(info);
+    setSelection(info ? { ...info, mode: modeRef.current } : null);
 
     if (info) {
       setChromeVisible(false);
@@ -3902,8 +3882,8 @@ export default function ReaderScreen() {
     setTtsFullscreenOpen(false);
     skipSpeechLocateRef.current = false;
 
-    // 按页朗读：只取当前页的段落，读完自动翻页
-    if (readAloudByPage && isPaged) {
+    // 退出临时分页后若恢复滚动，从当前页首读到章末，不能只截取这一页。
+    if (readAloudByPage && isPaged && manualMode !== 'scroll') {
       const built = buildSpeechPageQueue(
         ttsParagraphs,
         pageStartsRef.current,
@@ -3938,6 +3918,7 @@ export default function ReaderScreen() {
     buildSpeechQueue,
     invalidatePendingChapterSpeech,
     isPaged,
+    manualMode,
     readAloudByPage,
     startSpeech,
     ttsParagraphs,
@@ -4199,23 +4180,9 @@ export default function ReaderScreen() {
   const isTxtBook = session?.book.format === 'txt';
   const canEditBookContent = session ? canEditChapterContent(session.book) : false;
 
-  /** 自动阅读方式决定排版：滚动用滚动布局，覆盖 / 直接翻页用分页布局 */
-  const handleAutoReadModeChange = useCallback(
-    (nextMode: AutoReadMode) => {
-      setAutoReadMode(nextMode);
-
-      if (nextMode === 'scroll') {
-        setMode('scroll');
-      } else {
-        setMode(nextMode === 'cover' ? 'cover' : 'slide');
-      }
-    },
-    [setAutoReadMode, setMode],
-  );
-
   const openAutoReadPanel = () => setAutoReadOpen(true);
 
-  /** 启动 / 停止自动阅读；启动时让朗读让路，并保证排版与方式一致 */
+  /** 启动自动阅读时停止朗读，不改写手动翻页偏好。 */
   const toggleAutoRead = useCallback(() => {
     if (autoReadActive) {
       setAutoReadState('off');
@@ -4226,17 +4193,11 @@ export default function ReaderScreen() {
       stopSpeech();
     }
 
-    if (autoReadMode === 'scroll' && mode !== 'scroll') {
-      setMode('scroll');
-    } else if (autoReadMode !== 'scroll' && mode === 'scroll') {
-      setMode(autoReadMode === 'cover' ? 'cover' : 'slide');
-    }
-
     // 开始自动阅读后收起面板与工具栏，进入沉浸阅读
     setAutoReadOpen(false);
     setChromeVisible(false);
     setAutoReadState('running');
-  }, [autoReadActive, autoReadMode, mode, setMode, stopSpeech, tts.active]);
+  }, [autoReadActive, stopSpeech, tts.active]);
 
   const openCatalog = useCallback(() => {
     setCatalogTab('catalog');
@@ -4306,18 +4267,8 @@ export default function ReaderScreen() {
     ],
   );
 
-  // 自动阅读：滚动方式在 Web 内平滑滚动，覆盖 / 直接翻页按间隔翻页
+  // 自动阅读：滚动方式在 Web 内平滑滚动，其余方式按间隔翻页。
   useEffect(() => {
-    if (!autoReadActive) {
-      return;
-    }
-
-    // 暂停时也要处理手动切换排版，避免继续时使用不匹配的翻页方式。
-    if ((autoReadMode === 'scroll') !== (mode === 'scroll')) {
-      const stopTimer = setTimeout(() => setAutoReadState('off'), 0);
-      return () => clearTimeout(stopTimer);
-    }
-
     if (!autoReading) {
       return;
     }
@@ -4355,11 +4306,11 @@ export default function ReaderScreen() {
         return;
       }
 
-      webReaderRef.current?.turnPage(autoReadMode === 'cover' ? 'cover' : 'none');
+      webReaderRef.current?.turnPage(autoReadMode === 'direct' ? 'none' : autoReadMode);
     }, autoReadSeconds * 1000);
 
     return () => clearInterval(timer);
-  }, [autoReadActive, autoReadMode, autoReadSeconds, autoReading, goToChapter, mode]);
+  }, [autoReadMode, autoReadSeconds, autoReading, goToChapter]);
   /** 睡眠定时：到点停止自动阅读与朗读 */
   const handleSleepChange = useCallback(
     (minutes: number) => {
@@ -4861,7 +4812,7 @@ export default function ReaderScreen() {
               customFontData={customFontData}
               backgroundImageData={backgroundImageData}
               palette={palette}
-              mode={readerMode}
+              mode={mode}
               clickActions={clickActions}
               doubleTapAction={doubleTapAction}
               longPressAction={longPressAction}
@@ -5135,7 +5086,7 @@ export default function ReaderScreen() {
       {/* 自动阅读倒计时：分页方式下在右侧显示距离下一次翻页的进度；视频全屏时不显示 */}
       {!videoFullscreen && autoReading && autoReadMode !== 'scroll' ? (
         <AutoReadProgressBar
-          key={`${chapterIndex}-${pageIndex}`}
+          key={`${chapterIndex}-${pageIndex}-${autoReadMode}`}
           durationMs={autoReadSeconds * 1000}
           color={theme.colors.accent}
           trackColor={palette.separator}
@@ -6526,12 +6477,13 @@ export default function ReaderScreen() {
         bottomInset={insets.bottom}
         accent={theme.colors.accent}
         active={autoReadActive}
-        mode={autoReadMode}
+        mode={autoReadPreference}
+        manualMode={manualMode}
         seconds={autoReadSeconds}
         sleepMinutes={sleepMinutes}
         sleepUntil={sleepUntil}
         onToggle={toggleAutoRead}
-        onModeChange={handleAutoReadModeChange}
+        onModeChange={setAutoReadMode}
         onSecondsChange={setAutoReadSeconds}
         onSleepChange={handleSleepChange}
         onClose={() => setAutoReadOpen(false)}
@@ -6541,9 +6493,7 @@ export default function ReaderScreen() {
         visible={settingsOpen}
         palette={palette}
         bottomInset={insets.bottom}
-        brightness={brightnessSetting > 0 ? brightnessSetting : systemBrightness}
         eyeCareStrength={eyeCareStrength}
-        onBrightnessChange={setBrightnessSetting}
         onEyeCareChange={setEyeCareStrength}
         onClose={() => setSettingsOpen(false)}
       />

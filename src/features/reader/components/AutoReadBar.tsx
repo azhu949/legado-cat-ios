@@ -12,14 +12,15 @@ import {
 import {
   AUTO_READ_MODE_LABELS,
   AUTO_READ_SECONDS_RANGE,
-  type AutoReadMode,
+  READER_MODE_LABELS,
+  type ResolvedAutoReadMode,
 } from '@/stores/readerSettingsStore';
 import { useAppTheme } from '@/theme';
 import type { ReaderPalette } from '@/theme/readerTheme';
 
 interface AutoReadBarProps {
   palette: ReaderPalette;
-  mode: AutoReadMode;
+  mode: ResolvedAutoReadMode;
   seconds: number;
   paused: boolean;
   onSecondsChange: (seconds: number) => void;
@@ -162,7 +163,7 @@ export function AutoReadBar(props: AutoReadBarProps) {
         </AppText>
       </View>
       <AppText variant="caption1" numberOfLines={1} style={{ color: colors.secondary }}>
-        {AUTO_READ_MODE_LABELS[mode]}
+        {mode === 'direct' ? AUTO_READ_MODE_LABELS.direct : READER_MODE_LABELS[mode]}
       </AppText>
     </ReaderPlaybackBar>
   );

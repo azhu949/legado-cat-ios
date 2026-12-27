@@ -31,7 +31,7 @@ import {
   shapes,
   tag,
 } from '@expo/ui/swift-ui/modifiers';
-import { Stack, useRouter } from 'expo-router';
+import { Stack } from 'expo-router';
 import { useRef } from 'react';
 import { Platform, View } from 'react-native';
 import type { SearchBarCommands } from 'react-native-screens';
@@ -73,10 +73,8 @@ function OfflineStat({ label, value }: { label: string; value: string }) {
 
 export default function OfflineBooksScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
   const searchBar = useRef<SearchBarCommands>(null);
   const {
-    goBack,
     summary,
     error,
     retry,
@@ -221,13 +219,6 @@ export default function OfflineBooksScreen() {
     <>
       <Stack.Screen
         options={{
-          headerShown: true,
-          title: '离线管理',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-          headerTransparent: false,
           headerSearchBarOptions: hasBooks
             ? {
                 ref: searchBar,
@@ -245,13 +236,6 @@ export default function OfflineBooksScreen() {
             : undefined,
         }}
       />
-      {!router.canGoBack() ? (
-        <Stack.Toolbar placement="left">
-          <Stack.Toolbar.Button icon="chevron.left" onPress={goBack}>
-            返回
-          </Stack.Toolbar.Button>
-        </Stack.Toolbar>
-      ) : null}
       {hasBooks ? (
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="批量管理缓存">

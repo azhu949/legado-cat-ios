@@ -160,21 +160,6 @@ export default function ReadingHistoryScreen() {
     <>
       <Stack.Screen
         options={{
-          headerShown: true,
-          title: '阅读历史',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-          headerLeft: router.canGoBack()
-            ? undefined
-            : () => (
-                <SourceNavButton
-                  symbol="chevron.left"
-                  label="返回"
-                  onPress={() => router.replace('/(tabs)/profile')}
-                />
-              ),
           headerRight: hasEntries
             ? () => (
                 <SourceNavButton

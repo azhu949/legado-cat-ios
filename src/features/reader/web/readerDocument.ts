@@ -5,14 +5,14 @@
  * 内容按列自动流动，不会出现半行或页面底部被裁。
  *
  * 结构：
- * - #base / #leaf 是固定的裁剪窗口；
- * - #track / #leafTrack 是按列横向排开的长卷，翻页只移动它们；
+ * - #base 是固定的裁剪窗口，#leaf 是跟手移动的单页窗口；
+ * - #track / #leafTrack 是按列横向排开的长卷；
  * - 段评是行内元素，占用真实宽度，行末放不下时自然换行。
  *
  * 三种模式：
  * - slide：长卷整体平移，当前页与目标页同时移动；
  * - cover：底层长卷停在目标页，上层只显示当前页并跟手移出；
- * - simulation：暂时复用 cover，后续替换为分片卷曲。
+ * - simulation：向前翻页时绕左边缘透视翻转。
  */
 export const READER_DOCUMENT = `<!doctype html>
 <html lang="zh-CN">
@@ -31,6 +31,7 @@ export const READER_DOCUMENT = `<!doctype html>
   --font-size: 18px;
   --line-height: 29px;
   --pad-x: 20px;
+  --card-inset: max(12px, var(--pad-x));
   --para-gap: 12px;
   --first-line-indent: 2em;
   --text-align: justify;
@@ -236,6 +237,16 @@ body {
   max-width: 100%;
   max-height: 80vh;
 }
+/* 章末卡片与正文对齐，小页边距下也保留留白。 */
+.chapter-card {
+  margin: max(10px, var(--para-gap)) var(--card-inset);
+  line-height: 0;
+}
+.chapter-card img,
+.bubble-full img,
+.bubble-full svg {
+  border-radius: 10px;
+}
 .block-image-single img {
   width: auto;
   max-width: 100%;
@@ -344,12 +355,13 @@ body {
   padding: 0 5px;
   font-weight: 600;
 }
-/* 本章说：书源标记为 FULL，独占整行、按正文宽度等比铺满 */
+/* 旧版「本章说」位于段落内，只补足两侧缺少的留白。 */
 .bubble-full {
   display: block;
-  width: 100%;
+  width: auto;
   height: auto;
-  margin: 4px 0 0;
+  margin: 8px calc(var(--card-inset) - var(--pad-x)) 0;
+  break-inside: avoid;
 }
 .bubble-full svg,
 .bubble-full img {
@@ -571,6 +583,7 @@ body {
   var markLayer = document.getElementById('marks');
 
   var state = {
+    chapterKey: null,
     page: 0,
     total: 1,
     mode: 'slide',
@@ -586,7 +599,7 @@ body {
     startTime: 0,
     horizontal: false,
     moved: false,
-    animating: false,
+    activeTurn: null,
     ignoreTouch: false,
     layout: 'paged',
     scrollRatio: 0,
@@ -598,8 +611,7 @@ body {
     ignoreScrollTouch: false,
     pinRatio: null,
     pinUntil: 0,
-    autoScrollSpeed: 0,
-    suppressUser: false
+    autoScrollSpeed: 0
   };
 
   // 本章搜索状态：matches 记录段落与段内偏移，index 指向当前命中
@@ -1311,18 +1323,18 @@ body {
     track.style.transform = 'translate3d(' + (-page * state.width) + 'px, 0, 0)';
   }
 
-  /** 上层长卷跟随拖动；offset 为 0 时正对当前页 */
+  /** 上层长卷固定在当前列，移动裁剪窗口，避免相邻列一起滑入。 */
   function placeLeaf(page, offset, animate) {
-    leafTrack.style.transition = animate ? EASING : 'none';
-    leafTrack.style.transform =
-      'translate3d(' + (-page * state.width + offset) + 'px, 0, 0)';
+    leafTrack.style.transform = 'translate3d(' + (-page * state.width) + 'px, 0, 0)';
+    leaf.style.transition = animate ? EASING : 'none';
+    leaf.style.transform = 'translate3d(' + offset + 'px, 0, 0)';
   }
 
   /** 静止态：只显示当前页，上下两层完全对齐 */
   function settle(page) {
     state.page = clamp(page, 0, state.total - 1);
     state.drag = 0;
-    state.animating = false;
+    state.activeTurn = null;
     placeBase(state.page, false);
     placeLeaf(state.page, 0, false);
     leaf.style.display = 'none';
@@ -1341,27 +1353,19 @@ body {
       return;
     }
 
-    if (state.mode === 'simulation') {
-      if (offset <= 0) {
-        leaf.style.display = 'none';
-        placeBase(clamp(state.page + 1, 0, state.total - 1), false);
-        turn.style.display = 'block';
-        updateTurn(Math.abs(offset) / state.width);
-      } else {
-        hideTurn();
-        leaf.style.display = 'block';
-        placeBase(state.page, false);
-        placeLeaf(state.page, offset, false);
-        setShadow(-1, Math.abs(offset) / state.width);
-      }
+    var direction = offset <= 0 ? 1 : -1;
+    var target = clamp(state.page + direction, 0, state.total - 1);
+    placeBase(target, false);
+
+    if (state.mode === 'simulation' && direction === 1) {
+      leaf.style.display = 'none';
+      turn.style.display = 'block';
+      updateTurn(Math.abs(offset) / state.width);
       return;
     }
 
-    var direction = offset <= 0 ? 1 : -1;
-    var target = clamp(state.page + direction, 0, state.total - 1);
-
+    hideTurn();
     leaf.style.display = 'block';
-    placeBase(target, false);
     placeLeaf(state.page, offset, false);
     setShadow(direction, Math.abs(offset) / state.width);
   }
@@ -1374,42 +1378,48 @@ body {
       total: state.total,
       startBlock: start.block,
       startOffset: start.offset,
-      user: user === true && state.suppressUser !== true
+      user: user === true
     });
   }
 
-  function animateTurn(direction) {
+  function animateTurn(direction, autoAnimation) {
+    var mode = autoAnimation || state.mode;
+    var target = state.page + direction;
+    // 每次翻页单独标识，跳页或重排后，同章旧回调也不能提交页码。
+    var animation = { target: target, user: !autoAnimation };
+
+    function completeTurn() {
+      if (state.activeTurn !== animation) return;
+      settle(target);
+      notifyPage(animation.user);
+    }
+
     // 翻页后选区坐标失效，先收起并通知 RN
     clearSelection(true);
     hideMarks();
-    state.animating = true;
+    state.activeTurn = animation;
 
     // 无动画：直接落到目标页并立即通知页码
     if (SETTLE_MS <= 0) {
-      settle(state.page + direction);
-      notifyPage(true);
+      completeTurn();
       return;
     }
 
-    if (state.mode === 'slide') {
-      var nextPage = state.page + direction;
-      state.page = nextPage;
-      placeBase(nextPage, true);
-      window.setTimeout(function () {
-        state.animating = false;
-        notifyPage(true);
-      }, SETTLE_MS + 10);
+    if (mode === 'slide') {
+      state.page = target;
+      placeBase(target, true);
+      window.setTimeout(completeTurn, SETTLE_MS + 10);
       return;
     }
 
-    if (state.mode === 'simulation' && direction === 1) {
-      var turnTarget = state.page + 1;
+    if (mode === 'simulation' && direction === 1) {
       var turnStart = 0;
 
       turn.style.display = 'block';
-      placeBase(turnTarget, false);
+      placeBase(target, false);
 
       var turnFrame = function (now) {
+        if (state.activeTurn !== animation) return;
         var t = Math.min(1, (now - turnStart) / SETTLE_MS);
         var eased = t * t * (3 - 2 * t);
 
@@ -1418,8 +1428,7 @@ body {
         if (t < 1) {
           requestAnimationFrame(turnFrame);
         } else {
-          settle(turnTarget);
-          notifyPage(true);
+          completeTurn();
         }
       };
 
@@ -1430,59 +1439,42 @@ body {
       return;
     }
 
-    var target = state.page + direction;
     var endOffset = direction === 1 ? -state.width : state.width;
 
     leaf.style.display = 'block';
     placeBase(target, false);
-    placeLeaf(state.page, 0, false);
+    placeLeaf(state.page, state.drag, false);
     setShadow(direction, 1);
 
-    window.setTimeout(function () {
-      // 触发过渡：上层长卷继续走完整页
-      leafTrack.style.transition = EASING;
-      leafTrack.style.transform =
-        'translate3d(' + (-state.page * state.width + endOffset) + 'px, 0, 0)';
-    }, 16);
-
-    window.setTimeout(function () {
-      settle(target);
-      notifyPage(true);
-    }, SETTLE_MS + 40);
+    // 先应用松手位置（点按时为 0），再从这里过渡到页外。
+    leaf.getBoundingClientRect();
+    placeLeaf(state.page, endOffset, true);
+    window.setTimeout(completeTurn, SETTLE_MS + 10);
   }
 
   function cancelTurn() {
-    // 无动画：取消翻页时直接回到当前页
-    if (SETTLE_MS <= 0) {
-      settle(state.page);
-      state.drag = 0;
-      return;
-    }
+    // 动画期间忽略的触摸被系统取消时，不打断已经松手的翻页。
+    if (state.activeTurn) return;
 
-    state.animating = true;
-
-    if (state.mode === 'simulation') {
+    if (SETTLE_MS <= 0 || state.mode === 'simulation') {
       settle(state.page);
       return;
     }
 
+    var rebound = { target: state.page, user: false };
+    state.activeTurn = rebound;
     if (state.mode === 'slide') {
       placeBase(state.page, true);
-      window.setTimeout(function () {
-        state.animating = false;
-      }, SETTLE_MS + 10);
     } else {
       placeLeaf(state.page, 0, true);
-      window.setTimeout(function () {
-        settle(state.page);
-      }, SETTLE_MS + 10);
     }
-
-    state.drag = 0;
+    window.setTimeout(function () {
+      if (state.activeTurn === rebound) settle(rebound.target);
+    }, SETTLE_MS + 10);
   }
 
   function finish(turn, direction) {
-    if (state.animating) {
+    if (state.activeTurn) {
       return;
     }
 
@@ -1500,16 +1492,8 @@ body {
     animateTurn(direction);
   }
 
-  function goToPage(page, animate) {
-    var target = clamp(page, 0, state.total - 1);
-
-    if (animate && target !== state.page) {
-      var direction = target > state.page ? 1 : -1;
-      animateTurn(direction);
-      return;
-    }
-
-    settle(target);
+  function goToPage(page) {
+    settle(page);
     notifyPage();
   }
 
@@ -2352,7 +2336,7 @@ body {
     if (isScrollLayout()) {
       state.total = 1;
       state.page = 0;
-      state.animating = false;
+      state.activeTurn = null;
 
       var targetRatio =
         typeof state.pendingRatio === 'number'
@@ -2396,15 +2380,18 @@ body {
 
     var width = Math.max(measureColumns() * state.width, track.scrollWidth, state.width);
     state.total = Math.max(1, Math.round(width / state.width));
-    state.page = keepPage ? clamp(state.page, 0, state.total - 1) : 0;
-
-    settle(state.page);
+    // 图片加载、字体变化或旋转屏幕可能在松手后触发重排。直接落到目标页，
+    // 由这次 layout 一并通知翻页来源，避免旧动画重复上报。
+    var pendingTurn = keepPage ? state.activeTurn : null;
+    var page = pendingTurn ? pendingTurn.target : state.page;
+    settle(keepPage ? page : 0);
 
     var pageStart = pageStartInfo(state.page);
     post({
       type: 'layout',
       total: state.total,
       page: state.page,
+      user: pendingTurn ? pendingTurn.user : false,
       startBlock: pageStart.block,
       startOffset: pageStart.offset,
       pageStarts: collectPageStarts()
@@ -2437,7 +2424,7 @@ body {
     longPressTimer = window.setTimeout(function () {
       longPressTimer = null;
 
-      if (state.moved || state.animating) {
+      if (state.moved || state.activeTurn) {
         return;
       }
 
@@ -2445,14 +2432,16 @@ body {
         return;
       }
 
+      // 先上报选区，让 RN 在停止自动滚动前保留当前布局。
+      var selecting = state.longPressAction === 'selection';
+      if (selecting) {
+        beginSelection(touch.clientX, touch.clientY);
+      }
+
       if (state.autoScrollSpeed > 0) {
         endAutoScroll(true);
       }
-
-      if (state.longPressAction === 'selection') {
-        beginSelection(touch.clientX, touch.clientY);
-        return;
-      }
+      if (selecting) return;
 
       clearPendingTap();
       state.ignoreTouch = true;
@@ -2484,7 +2473,7 @@ body {
       return;
     }
 
-    if (state.animating) {
+    if (state.activeTurn) {
       if (longPressTimer) {
         clearTimeout(longPressTimer);
         longPressTimer = null;
@@ -2502,7 +2491,7 @@ body {
       return;
     }
 
-    if (state.ignoreTouch || state.animating) {
+    if (state.ignoreTouch || state.activeTurn) {
       return;
     }
 
@@ -2712,7 +2701,7 @@ body {
       return;
     }
 
-    if (state.animating) {
+    if (state.activeTurn) {
       return;
     }
 
@@ -2843,8 +2832,8 @@ body {
       return;
     }
 
-    // 段评、本章说与正文图片交给 click 处理，不触发翻页或工具栏
-    if (event && (findBubbleTarget(event.target) || isImageTarget(event.target))) {
+    // 轻点图片或段评交给 click。已开始的横滑必须完成翻页或回弹。
+    if (!state.horizontal && event && (findBubbleTarget(event.target) || isImageTarget(event.target))) {
       clearPendingTap();
       return;
     }
@@ -3024,7 +3013,8 @@ body {
       }
 
       var nextLayout = payload.mode === 'scroll' ? 'scroll' : 'paged';
-      var layoutChanged = payload.layoutChanged === true && state.layout !== nextLayout;
+      // 停止自动阅读和切章可能同时发生，只有同一章才能沿用上次的位置。
+      var layoutChanged = state.chapterKey === payload.chapterKey && state.layout !== nextLayout;
       var previousLayout = state.layout;
       var previousPage = state.page;
       var previousTotal = state.total;
@@ -3037,9 +3027,10 @@ body {
       searchState.query = '';
       searchState.matches = [];
       searchState.index = -1;
-      clearSelection(false);
+      clearSelection(true);
       clearPendingTap();
       showMarks();
+      state.chapterKey = payload.chapterKey;
       state.contentKey = payload.contentKey;
       track.innerHTML = payload.html + '<div class="track-end"></div>';
       leafTrack.innerHTML = track.innerHTML;
@@ -3051,8 +3042,8 @@ body {
         var initialRatio = 0;
 
         if (layoutChanged && previousLayout !== 'scroll') {
-          // 从分页切到滚动：按当前页起始位置换算
-          initialRatio = previousTotal > 1 ? previousPage / previousTotal : 0;
+          // 与滚动转分页、进度条使用同一比例，往返切换时避免页码前移。
+          initialRatio = previousTotal > 1 ? previousPage / (previousTotal - 1) : 0;
         } else if (payload.startPage === 'last') {
           initialRatio = 1;
         } else if (typeof payload.ratio === 'number' && payload.ratio > 0) {
@@ -3073,13 +3064,13 @@ body {
 
       if (layoutChanged && previousLayout === 'scroll') {
         // 从滚动切到分页：按滚动比例定位到相近页
-        goToPage(Math.round(previousRatio * (state.total - 1)), false);
+        goToPage(Math.round(previousRatio * (state.total - 1)));
       } else if (typeof payload.ratio === 'number' && payload.ratio > 0) {
-        goToPage(Math.round(payload.ratio * (state.total - 1)), false);
+        goToPage(Math.round(payload.ratio * (state.total - 1)));
       } else if (typeof payload.startPage === 'number') {
-        goToPage(payload.startPage, false);
+        goToPage(payload.startPage);
       } else if (payload.startPage === 'last') {
-        goToPage(state.total - 1, false);
+        goToPage(state.total - 1);
       }
 
       if (payload.animateIn && SETTLE_MS > 0) {
@@ -3132,16 +3123,14 @@ body {
 
       settle(state.page);
     },
-    goToPage: function (page) {
-      goToPage(page, false);
-    },
+    goToPage: goToPage,
     /**
      * 自动阅读：按指定动画翻到下一页。
-     * animation 为 'cover' 时使用覆盖动画，'none' 时直接切换；
+     * animation 指定本次翻页动画，'none' 时直接切换；
      * 已在本章最后一页则不动作，交给 RN 决定是否切章。
      */
     turnPage: function (animation) {
-      if (isScrollLayout()) {
+      if (isScrollLayout() || state.activeTurn) {
         return;
       }
 
@@ -3152,20 +3141,11 @@ body {
       }
 
       if (animation === 'none') {
-        goToPage(next, false);
+        goToPage(next);
         return;
       }
 
-      // 自动翻页不算用户手动翻页，避免 RN 侧误停自动阅读
-      state.suppressUser = true;
-      window.setTimeout(function () {
-        state.suppressUser = false;
-      }, SETTLE_MS + 120);
-
-      var previous = state.mode;
-      state.mode = animation === 'cover' ? 'cover' : previous;
-      goToPage(next, true);
-      state.mode = previous;
+      animateTurn(1, animation);
     },
     /**
      * 音量键翻页：分页模式按当前动画翻一页，滚动模式按一屏滚动。
@@ -3235,7 +3215,7 @@ body {
         var trackRect = track.getBoundingClientRect();
         var page = Math.floor((rect.left - trackRect.left) / state.width);
 
-        goToPage(page, false);
+        goToPage(page);
       } catch (error) {
         // 定位失败时保持当前位置
       }
@@ -3296,7 +3276,7 @@ body {
             var trackRect = track.getBoundingClientRect();
             var page = Math.floor((rect.left - trackRect.left) / state.width);
 
-            goToPage(page, false);
+            goToPage(page);
             return;
           }
 

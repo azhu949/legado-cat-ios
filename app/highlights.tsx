@@ -9,7 +9,6 @@ import type { ChapterHighlight } from '@/domain';
 import { HighlightEditPanel } from '@/features/highlights/HighlightEditPanel';
 import { HighlightList, type HighlightGroup } from '@/features/highlights/HighlightList';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
-import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import {
   loadAllHighlights,
   removeHighlight,
@@ -155,22 +154,6 @@ export default function HighlightsScreen() {
     <>
       <Stack.Screen
         options={{
-          headerShown: true,
-          title: '划线',
-          headerBackButtonDisplayMode: 'minimal',
-          headerTintColor: theme.colors.label,
-          headerStyle: { backgroundColor: theme.colors.background },
-          headerShadowVisible: false,
-          headerTransparent: false,
-          headerLeft: router.canGoBack()
-            ? undefined
-            : () => (
-                <SourceNavButton
-                  symbol="chevron.left"
-                  label="返回"
-                  onPress={() => router.replace('/(tabs)/profile')}
-                />
-              ),
           headerSearchBarOptions:
             totalCount > 0
               ? {
