@@ -31,7 +31,7 @@ export const READER_TOOLBAR_ACTION_LABELS: Record<ReaderToolbarAction, string> =
   bookmark: '书签',
   catalog: '目录',
   tts: '朗读',
-  typesetting: '排版',
+  typesetting: '外观',
   autoRead: '自动',
   replace: '净化',
 };
@@ -86,12 +86,12 @@ export function normalizeReaderTopToolbarActions(value: unknown): ReaderTopToolb
   return uniqueValid(value, READER_TOP_TOOLBAR_ACTIONS);
 }
 
-/** 底栏固定保留的按钮：排版是阅读设置的唯一入口，不允许隐藏 */
+/** 底栏固定保留的按钮：外观是阅读设置的唯一入口，不允许隐藏 */
 export const READER_FIXED_BOTTOM_TOOLBAR_ACTIONS: readonly ReaderBottomToolbarAction[] = [
   'typesetting',
 ];
 
-/** 底栏按钮配置：未配置或数据损坏时回退默认顺序；至少保留一个按钮且排版固定保留 */
+/** 底栏按钮配置：未配置或数据损坏时回退默认顺序；至少保留一个按钮且外观固定保留 */
 export function normalizeReaderBottomToolbarActions(value: unknown): ReaderBottomToolbarAction[] {
   if (!Array.isArray(value)) {
     return [...READER_BOTTOM_TOOLBAR_DEFAULT];

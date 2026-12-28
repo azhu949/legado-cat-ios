@@ -282,7 +282,7 @@ export interface ReaderSettingsState {
   hideNavigationBar: boolean;
   /** 顶栏按钮显示与顺序 */
   toolbarTopActions: ReaderTopToolbarAction[];
-  /** 底栏按钮显示与顺序（排版固定保留，且至少保留一个） */
+  /** 底栏按钮显示与顺序（外观固定保留，且至少保留一个） */
   toolbarBottomActions: ReaderBottomToolbarAction[];
   /** 用户主动翻页成功时触发轻触震动反馈 */
   pageTurnVibration: boolean;
@@ -360,7 +360,7 @@ export interface ReaderSettingsState {
   setScreenOrientation: (orientation: ReaderScreenOrientation) => void;
   setHideStatusBar: (enabled: boolean) => void;
   setHideNavigationBar: (enabled: boolean) => void;
-  /** 切换顶栏/底栏按钮显示；底栏排版按钮固定保留，且移除最后一个按钮时不生效 */
+  /** 切换顶栏/底栏按钮显示；底栏外观按钮固定保留，且移除最后一个按钮时不生效 */
   toggleToolbarAction: (group: ReaderToolbarGroup, action: ReaderToolbarAction) => void;
   /** 上移（-1）或下移（1）当前显示按钮 */
   moveToolbarAction: (
@@ -886,7 +886,7 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
       const current = state.toolbarBottomActions;
 
       if (current.includes(action)) {
-        // 排版按钮是阅读设置的唯一入口，固定保留；其余按钮至少保留一个
+        // 外观按钮是阅读设置的唯一入口，固定保留；其余按钮至少保留一个
         if (action === 'typesetting' || current.length <= 1) {
           return {};
         }

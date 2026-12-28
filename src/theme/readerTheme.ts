@@ -14,6 +14,8 @@ export type ReaderThemeKey =
 export interface ReaderPalette {
   /** 正文区域背景 */
   background: string;
+  /** 阅读主题强调色，用于进度等状态标记 */
+  accent: string;
   /** 正文文字 */
   text: string;
   /** 次要文字：章节序号、提示 */
@@ -122,6 +124,7 @@ export function resolveEffectiveReaderTheme(
 export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPalette> = {
   paper: {
     background: '#FBF8F1',
+    accent: '#B84F3B',
     text: '#2A2723',
     mutedText: '#8A8378',
     toolbar: 'rgba(251, 248, 241, 0.96)',
@@ -131,6 +134,7 @@ export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPal
   },
   sepia: {
     background: '#F3E7D3',
+    accent: '#B36B36',
     text: '#4A3A28',
     mutedText: '#8C7861',
     toolbar: 'rgba(243, 231, 211, 0.96)',
@@ -140,6 +144,7 @@ export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPal
   },
   night: {
     background: '#121212',
+    accent: '#8BA9C7',
     text: '#B9B9B9',
     mutedText: '#6E6E6E',
     toolbar: 'rgba(18, 18, 18, 0.96)',
@@ -149,6 +154,7 @@ export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPal
   },
   green: {
     background: '#DCE8DC',
+    accent: '#4C8A58',
     text: '#26332A',
     mutedText: '#6B7B6F',
     toolbar: 'rgba(220, 232, 220, 0.96)',
@@ -158,6 +164,7 @@ export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPal
   },
   wechat: {
     background: '#C0EDC6',
+    accent: '#07C160',
     text: '#0B0B0B',
     mutedText: '#6F8772',
     toolbar: 'rgba(192, 237, 198, 0.96)',
@@ -167,6 +174,7 @@ export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPal
   },
   blue: {
     background: '#ABCEE0',
+    accent: '#3F83A8',
     text: '#3D4C54',
     mutedText: '#7A94A1',
     toolbar: 'rgba(171, 206, 224, 0.96)',
@@ -176,6 +184,7 @@ export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPal
   },
   purple: {
     background: '#DBB8E2',
+    accent: '#8B5A98',
     text: '#68516C',
     mutedText: '#A78AAD',
     toolbar: 'rgba(219, 184, 226, 0.96)',
@@ -185,6 +194,7 @@ export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPal
   },
   brown: {
     background: '#DDC090',
+    accent: '#A3682E',
     text: '#3E3422',
     mutedText: '#95815F',
     toolbar: 'rgba(221, 192, 144, 0.96)',
@@ -194,6 +204,7 @@ export const readerPalettes: Record<Exclude<ReaderThemeKey, 'custom'>, ReaderPal
   },
   ink: {
     background: '#000000',
+    accent: '#A0A0A0',
     text: '#ADADAD',
     mutedText: '#666666',
     toolbar: 'rgba(0, 0, 0, 0.96)',
@@ -264,6 +275,7 @@ export function buildCustomReaderPalette(colors: ReaderCustomColors): ReaderPale
 
   return {
     background: normalizeHex(colors.background, READER_CUSTOM_COLORS_DEFAULT.background),
+    accent: backgroundIsDark ? '#D4A24C' : '#9A5B31',
     text: toRgba(text, 1),
     mutedText: toRgba(muted, 1),
     toolbar: toRgba(background, 0.96),
@@ -311,6 +323,17 @@ function parseRgbFunction(value: string): RgbColor | null {
 export function withReaderColorAlpha(color: string, alpha: number): string {
   const rgb = parseHexColor(color) ?? parseRgbFunction(color);
   return rgb ? toRgba(rgb, alpha) : color;
+}
+
+/** 将颜色向黑色混合，用于需要比主题强调色更沉稳的已读进度。 */
+export function darkenReaderColor(color: string, amount = 0.18): string {
+  const rgb = parseHexColor(color) ?? parseRgbFunction(color);
+
+  if (!rgb) {
+    return color;
+  }
+
+  return toRgba(mixColor(rgb, { r: 0, g: 0, b: 0 }, amount), 1);
 }
 
 /**

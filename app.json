@@ -13,6 +13,7 @@
       "bundleIdentifier": "com.readflow.app",
       "infoPlist": {
         "UIBackgroundModes": ["audio"],
+        "UIViewControllerBasedStatusBarAppearance": true,
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true
         }

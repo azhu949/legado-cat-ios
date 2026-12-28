@@ -5,14 +5,14 @@
  * 内容按列自动流动，不会出现半行或页面底部被裁。
  *
  * 结构：
- * - #base 是固定的裁剪窗口，#leaf 是跟手移动的单页窗口；
- * - #track / #leafTrack 是按列横向排开的长卷；
+ * - #base 显示底页，#leaf 显示覆盖页或卷页的平直部分；
+ * - 每个纸面都按同样的列宽排版，先定位单页，再投影到卷轴上；
  * - 段评是行内元素，占用真实宽度，行末放不下时自然换行。
  *
  * 三种模式：
  * - slide：长卷整体平移，当前页与目标页同时移动；
  * - cover：底层长卷停在目标页，上层只显示当前页并跟手移出；
- * - simulation：按 iOS 风格在对应边缘进行双向透视翻转。
+ * - simulation：沿倾斜圆柱卷起较早的一页，向前翻时反向展开。
  */
 export const READER_DOCUMENT = `<!doctype html>
 <html lang="zh-CN">
@@ -39,6 +39,12 @@ export const READER_DOCUMENT = `<!doctype html>
   --title-scale: 1.22;
   --title-weight: 600;
   --page-width: 100vw;
+  --paper-top: 0px;
+  --paper-bottom: 0px;
+  --paper-left: 0px;
+  --paper-right: 0px;
+  --content-height: calc(100vh - var(--paper-top) - var(--paper-bottom));
+  --column-gap: calc(var(--paper-left) + var(--paper-right));
   --tts-text: #b45309;
 }
 * {
@@ -72,7 +78,7 @@ body {
   background-repeat: no-repeat, no-repeat;
   touch-action: none;
 }
-#base, #leaf {
+#base, #leaf, #turn, #turnBend, #turnBackFace, #turnShade {
   position: absolute;
   left: 0;
   top: 0;
@@ -86,21 +92,35 @@ body {
 #leaf {
   display: none;
   z-index: 2;
+}
+#leaf, #turnBend, #turnBackFace {
   background-color: var(--bg);
   background-image: linear-gradient(var(--bg-veil), var(--bg-veil)), var(--bg-image);
   background-size: cover, cover;
   background-position: center, center;
   background-repeat: no-repeat, no-repeat;
 }
-#track, #leafTrack {
+#track, #leafTrack, #bendTrack, #backTrack, #otherTrack {
+  /* 多栏纸面必须保持一个视口宽度。依赖 auto 宽度时，WebKit 在纸面
+     经过 3D 投影后会重新计算列盒，左右半页会出现没有正文的空洞。 */
+  width: var(--page-width);
+  min-width: var(--page-width);
+  max-width: var(--page-width);
   height: 100%;
+  /* 只缩进排版区域。外层纸面、折痕与投影共用完整视口，横屏时列距补齐两侧安全区。 */
+  padding: var(--paper-top) var(--paper-right) var(--paper-bottom) var(--paper-left);
   -webkit-column-width: var(--page-width);
   column-width: var(--page-width);
-  -webkit-column-gap: 0;
-  column-gap: 0;
+  -webkit-column-gap: var(--column-gap);
+  column-gap: var(--column-gap);
   -webkit-column-fill: auto;
   column-fill: auto;
   will-change: transform;
+}
+#otherTrack {
+  display: none;
+  position: absolute;
+  inset: 0;
 }
 .chapter-title {
   margin: 0 var(--pad-x) calc(var(--para-gap) * 1.6);
@@ -216,7 +236,7 @@ body {
 .block-image img {
   width: auto;
   max-width: 100%;
-  max-height: 62vh;
+  max-height: calc(var(--content-height) * 0.62);
   height: auto;
   border-radius: 4px;
   cursor: pointer;
@@ -235,7 +255,7 @@ body {
 .block-image-full img {
   width: auto;
   max-width: 100%;
-  max-height: 80vh;
+  max-height: calc(var(--content-height) * 0.8);
 }
 /* 章末卡片与正文对齐，小页边距下也保留留白。 */
 .chapter-card {
@@ -250,13 +270,19 @@ body {
 .block-image-single img {
   width: auto;
   max-width: 100%;
-  max-height: 82vh;
+  max-height: calc(var(--content-height) * 0.82);
 }
 .block-image-single {
-  break-before: column;
-  break-after: column;
   page-break-before: always;
   page-break-after: always;
+  break-before: column;
+  break-after: column;
+}
+/* 运行时会在正文末尾放置 .track-end 作为页数锚点。章末单图没有后续正文时，
+   取消它的 break-after，避免锚点被推到一个没有正文的尾页。 */
+.block-image-single-last {
+  page-break-after: auto;
+  break-after: auto;
 }
 #stage.scroll-mode .block-image-single {
   break-before: auto;
@@ -304,9 +330,9 @@ body {
   height: 0;
   margin: 0;
   padding: 0;
-  break-before: column;
-  -webkit-column-break-before: always;
   page-break-before: always;
+  -webkit-column-break-before: always;
+  break-before: column;
 }
 #stage.scroll-mode .block-pagebreak {
   display: none;
@@ -403,65 +429,130 @@ body {
   width: 1px;
   height: 1px;
 }
-#turn {
-  position: absolute;
-  left: 0;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  overflow: hidden;
+/* 页脚留在平铺页上方，只有实际经过它的折痕和纸背能将其遮住。 */
+#paperFooter {
   display: none;
-  z-index: 3;
-  perspective: 1800px;
-  -webkit-perspective: 1800px;
-  perspective-origin: 50% 50%;
-}
-#turnPage {
   position: absolute;
-  left: 0;
-  top: 0;
-  width: var(--page-width);
-  height: 100%;
+  z-index: 3;
+  top: calc(100% - var(--paper-bottom));
+  left: calc(var(--paper-left) + var(--pad-x));
+  right: calc(var(--paper-right) + var(--pad-x));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(max-content, 1fr);
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+  font: 11px/16px -apple-system, system-ui, sans-serif;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#stage.full-paper #paperFooter:not([hidden]) {
+  display: grid;
+}
+#footerProgress, #footerTitle {
   overflow: hidden;
-  transform-origin: left center;
-  -webkit-transform-origin: left center;
+  text-overflow: ellipsis;
+}
+#footerTitle {
+  text-align: center;
+}
+#footerDevice, #footerCharge:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+#footerBattery {
+  position: relative;
+  width: 18px;
+  height: 9px;
+  padding: 1.5px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  margin-right: 3px;
+}
+#footerBattery::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 4px;
+  border-radius: 1px;
+  background: currentColor;
+}
+#footerFill {
+  display: block;
+  height: 100%;
+  border-radius: 0.5px;
+  background: currentColor;
+}
+#turn {
+  display: none;
+  pointer-events: none;
+  z-index: 4;
+}
+/* 整屏纸面模式下卷页层保持完整视口尺寸。正文已经由纸面轨道的内边距
+   避开系统栏和页脚，折痕、纸背底色与投影继续贯穿上下信息区。 */
+#turnBend, #turnBackFace {
+  transform-origin: 0 0;
   transform-style: preserve-3d;
   -webkit-transform-style: preserve-3d;
   backface-visibility: visible;
   -webkit-backface-visibility: visible;
-  background-color: var(--bg);
-  background-image: linear-gradient(var(--bg-veil), var(--bg-veil)), var(--bg-image);
-  background-size: cover, cover;
-  background-position: center, center;
-  background-repeat: no-repeat, no-repeat;
   will-change: transform;
 }
-#turnTrack {
+/* 正文窗口固定在当前纸面上，内部多栏轨道可独立平移到任意页。 */
+.turn-ink {
   position: absolute;
-  top: 0;
-  left: 0;
-  height: 100%;
-  -webkit-column-width: var(--page-width);
-  column-width: var(--page-width);
-  -webkit-column-gap: 0;
-  column-gap: 0;
-  -webkit-column-fill: auto;
-  column-fill: auto;
-  filter: brightness(0.92);
-  transform-style: preserve-3d;
-  -webkit-transform-style: preserve-3d;
-  will-change: transform;
+  inset: 0;
+  z-index: 2;
+}
+#backTrack {
+  /* 背面是真实的纸张背侧。反射矩阵会让文字呈现物理翻页时的反向印迹，
+     透明度略低于正面，避免背面内容抢过卷轴上的正文。 */
+  opacity: 0.72;
+  backface-visibility: visible;
+  -webkit-backface-visibility: visible;
+}
+#turnBend::after, #turnBackFace::before, #turnBackFace::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+/* 纸面沿圆柱法线逐渐背光，折回来的纸背保留淡色印迹。 */
+#turnBend::after {
+  background: linear-gradient(var(--curl-angle),
+    rgba(0,0,0,0) var(--curl-start),
+    rgba(0,0,0,0.05) calc(var(--curl-start) + var(--curl-arc) * 0.46),
+    rgba(0,0,0,0.16) calc(var(--curl-start) + var(--curl-arc) * 0.8),
+    rgba(0,0,0,0.35) var(--curl-fold));
+}
+#turnBackFace {
+  box-shadow: 0 0 1px rgba(0,0,0,0.24), 0 0 calc(var(--curl-radius) * 0.42) var(--shadow);
+}
+#turnBackFace::before {
+  background: var(--bg);
+  opacity: 0.82;
+  z-index: 0;
+}
+#turnBackFace::after {
+  background: linear-gradient(var(--curl-angle),
+    rgba(0,0,0,0.35) var(--curl-fold),
+    rgba(0,0,0,0.11) calc(var(--curl-fold) + var(--curl-radius) * 0.22),
+    rgba(255,250,240,0.1) calc(var(--curl-fold) + var(--curl-radius) * 0.68),
+    rgba(255,250,240,0) calc(var(--curl-fold) + var(--curl-radius) * 1.35))
+    rgba(255,250,240,0.085);
+  z-index: 3;
 }
 #turnShade {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 26px;
-  opacity: 0;
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0));
+  display: none;
   pointer-events: none;
-  z-index: 4;
+  background: linear-gradient(var(--curl-angle),
+    rgba(0,0,0,0.5) var(--curl-edge),
+    rgba(0,0,0,0.23) calc(var(--curl-edge) + var(--curl-radius) * 0.42),
+    rgba(0,0,0,0) calc(var(--curl-edge) + var(--curl-radius) * 1.65));
 }
 #leafShadow {
   position: absolute;
@@ -524,14 +615,29 @@ body {
 </head>
 <body>
 <div id="stage">
-  <div id="base"><div id="track"></div></div>
+  <div id="base">
+    <div id="track"></div>
+    <div id="otherTrack" aria-hidden="true" inert></div>
+    <div id="turnShade" aria-hidden="true"></div>
+  </div>
   <div id="leaf" aria-hidden="true" inert>
     <div id="leafTrack"></div>
     <div id="leafShadow"></div>
   </div>
+  <footer id="paperFooter" hidden>
+    <span id="footerProgress"></span>
+    <span id="footerTitle" dir="auto"></span>
+    <span id="footerDevice">
+      <span id="footerClock"></span>
+      <span id="footerCharge" hidden>
+        <span id="footerBattery" aria-hidden="true"><span id="footerFill"></span></span>
+        <span id="footerPercent"></span>
+      </span>
+    </span>
+  </footer>
   <div id="turn" aria-hidden="true" inert>
-    <div id="turnPage"><div id="turnTrack"></div></div>
-    <div id="turnShade"></div>
+    <div id="turnBend"><div class="turn-ink"><div id="bendTrack"></div></div></div>
+    <div id="turnBackFace"><div class="turn-ink"><div id="backTrack"></div></div></div>
   </div>
 </div>
 <div id="marks"><div id="mark-lines"></div></div>
@@ -578,13 +684,23 @@ body {
   var base = document.getElementById('base');
   var leaf = document.getElementById('leaf');
   var track = document.getElementById('track');
+  var otherTrack = document.getElementById('otherTrack');
   var leafTrack = document.getElementById('leafTrack');
   var leafShadow = document.getElementById('leafShadow');
   var turn = document.getElementById('turn');
-  var turnPage = document.getElementById('turnPage');
-  var turnTrack = document.getElementById('turnTrack');
+  var turnBend = document.getElementById('turnBend');
+  var bendTrack = document.getElementById('bendTrack');
+  var turnBackFace = document.getElementById('turnBackFace');
+  var backTrack = document.getElementById('backTrack');
   var turnShade = document.getElementById('turnShade');
+  var pageTracks = [track, leafTrack, bendTrack, backTrack];
+  // 跨章时较早一章的末页卷起，较晚一章的首页始终在底层。
+  var chapterPaper = null;
+  var previewDirection = 0;
+  var boundarySequence = 0;
+  var turnDirection = 0;
   var markLayer = document.getElementById('marks');
+  var noInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
   var state = {
     chapterKey: null,
@@ -592,6 +708,9 @@ body {
     total: 1,
     mode: 'slide',
     width: 1,
+    height: 1,
+    paperInsets: noInsets,
+    reportTurns: false,
     clickActions: [2, 0, 1, 2, 0, 1, 2, 0, 1],
     doubleTapAction: -1,
     longPressAction: 'selection',
@@ -613,9 +732,11 @@ body {
     edgeY: null,
     scrollStart: -1,
     ignoreScrollTouch: false,
+    pinLastPage: false,
     pinRatio: null,
     pinUntil: 0,
-    autoScrollSpeed: 0
+    autoScrollSpeed: 0,
+    touchY: 0
   };
 
   // 本章搜索状态：matches 记录段落与段内偏移，index 指向当前命中
@@ -668,6 +789,7 @@ body {
     text: ''
   };
   var longPressTimer = null;
+  var boundaryTap = null;
   var pendingTapTimer = null;
   var pendingTapPoint = null;
   var pendingTapTime = 0;
@@ -691,7 +813,29 @@ body {
 
   function post(payload) {
     if (window.ReactNativeWebView) {
+      if (payload.type === 'boundary' || payload.type === 'page' || payload.type === 'layout' ||
+          payload.type === 'scroll' || payload.type === 'ready') {
+        payload.contentKey = state.contentKey;
+      }
       window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+    }
+  }
+
+  /** 没有订阅者时，逐帧卷页只在纸面内完成。 */
+  function postTurn(phase, direction, progress) {
+    if (!state.reportTurns) return;
+    turnDirection = phase === 'drag' || phase === 'settle' ? direction : 0;
+    post({
+      type: 'turn',
+      phase: phase,
+      direction: direction < 0 ? -1 : 1,
+      progress: clamp(progress, 0, 1),
+    });
+  }
+
+  function finishTurnSignal(commit) {
+    if (turnDirection) {
+      postTurn(commit ? 'end' : 'cancel', turnDirection, commit ? 1 : 0);
     }
   }
 
@@ -725,8 +869,32 @@ body {
     root.style.setProperty('--bg-image', data ? 'url("' + data + '")' : 'none');
   }
 
+  function setPaperFooter(info) {
+    var footer = document.getElementById('paperFooter');
+    footer.style.height = info.height + 'px';
+    document.getElementById('footerProgress').textContent = info.progress;
+    document.getElementById('footerTitle').textContent = info.title;
+    document.getElementById('footerClock').textContent = info.clock;
+    var charge = document.getElementById('footerCharge');
+    charge.hidden = typeof info.batteryLevel !== 'number';
+    if (!charge.hidden) {
+      var percent = Math.round(clamp(info.batteryLevel, 0, 1) * 100) + '%';
+      document.getElementById('footerFill').style.width = percent;
+      document.getElementById('footerPercent').textContent = percent;
+    }
+    footer.hidden = false;
+  }
+
   function applyStyle(style) {
     var root = document.documentElement;
+    var insets = style.paperInsets || noInsets;
+    state.paperInsets = insets;
+    state.reportTurns = Boolean(style.reportTurns);
+    stage.classList.toggle('full-paper', Boolean(style.paperInsets));
+    root.style.setProperty('--paper-top', insets.top + 'px');
+    root.style.setProperty('--paper-bottom', insets.bottom + 'px');
+    root.style.setProperty('--paper-left', insets.left + 'px');
+    root.style.setProperty('--paper-right', insets.right + 'px');
     root.style.setProperty('--bg', style.background);
     root.style.setProperty('--bg-veil', backgroundColorOverlay(style.background));
     root.style.setProperty('--text', style.text);
@@ -797,13 +965,17 @@ body {
    * 等本章图片全部加载或失败后重排一次，避免后续页留白。
    */
   function watchImages() {
+    var token = ++imageWatchToken;
+    if (imageLayoutTimer) {
+      clearTimeout(imageLayoutTimer);
+      imageLayoutTimer = null;
+    }
     var images = track.querySelectorAll('img');
 
     if (images.length === 0) {
       return;
     }
 
-    var token = ++imageWatchToken;
     var pending = 0;
 
     function settle() {
@@ -1042,6 +1214,7 @@ body {
 
   function measure() {
     state.width = Math.max(1, stage.clientWidth || window.innerWidth || 1);
+    state.height = Math.max(1, stage.clientHeight || window.innerHeight || 1);
     document.documentElement.style.setProperty('--page-width', state.width + 'px');
   }
 
@@ -1050,18 +1223,18 @@ body {
    * 多栏容器的 scrollWidth 在部分 WebView 上不包含溢出列，
    * 用最后一个元素相对长卷左边缘的横向距离更可靠。
    */
-  function measureColumns() {
-    var ends = track.querySelectorAll('.track-end');
+  function pageCount(paper) {
+    var ends = paper.querySelectorAll('.track-end');
     var end = ends.length > 0 ? ends[ends.length - 1] : null;
 
     if (end) {
       var rect = end.getBoundingClientRect();
-      var trackRect = track.getBoundingClientRect();
+      var trackRect = paper.getBoundingClientRect();
       var offsetX = rect.left - trackRect.left;
-      return Math.max(1, Math.floor(offsetX / state.width) + 1);
+      return Math.max(1, Math.round(offsetX / state.width) + 1, Math.round(paper.scrollWidth / state.width));
     }
 
-    return Math.max(1, Math.ceil(track.scrollWidth / state.width - 0.0005));
+    return Math.max(1, Math.ceil(paper.scrollWidth / state.width - 0.0005));
   }
 
   function isScrollLayout() {
@@ -1301,37 +1474,217 @@ body {
     leafShadow.style.opacity = String(clamp(progress, 0, 1) * 0.9);
   }
 
+  function setClip(element, path) {
+    element.style.clipPath = path;
+    element.style.webkitClipPath = path;
+  }
+
   function hideTurn() {
     turn.style.display = 'none';
-    turnPage.style.transformOrigin = 'left center';
-    turnPage.style.webkitTransformOrigin = 'left center';
-    turnShade.style.opacity = '0';
-    turnPage.style.transform = 'rotateY(0deg)';
+    turnShade.style.display = 'none';
+    setClip(leaf, 'none');
+    setClip(bendTrack.parentElement, 'none');
+    setClip(backTrack.parentElement, 'none');
+  }
+
+  // 与 legado-ios 的 ReaderPageTurnView 一致。纵向拉动改变卷轴倾角，
+  // 松手后锁定该角度，避免新触摸影响尚未结束的帧。
+  function dragInclination() {
+    var grab = state.startY / state.height;
+    return 2 * grab - 1 + (grab - state.touchY / state.height) * 2.5;
   }
 
   /**
-   * iOS 风格的双向 3D 翻页。
-   *
-   * 下一页时，当前页从右边缘向右翻开，下一页在底层从左到右显露。
-   * 上一页时，上一页从左侧折入并覆盖当前页，避免当前页继续压在上层。
+   * 在纸张原坐标中沿法线 n 量距离。平直部分止于 start，接下来的四分之一
+   * 圆弧长为 πr/2，投影宽度为 r。背面从同一条轮廓线 edge 反向展开。
+   * 整个卷轴从最远角走到最近角，斜向翻动也能完整覆盖首尾两帧。
    */
-  function updateTurn(progress, direction) {
-    var ratio = clamp(progress, 0, 1);
-    var isNext = direction === 1;
-    var sheetPage = isNext ? state.page : clamp(state.page - 1, 0, state.total - 1);
-    var angle = isNext ? 180 * ratio : -180 * (1 - ratio);
+  function curlGeometry(fraction, inclination) {
+    var width = state.width;
+    var height = state.height;
+    var angle = Math.min(0.75, Math.atan(width / height)) * clamp(inclination, -1, 1);
+    var nx = Math.cos(angle);
+    var ny = Math.sin(angle);
+    var min = Math.min(0, ny * height);
+    var max = nx * width + Math.max(0, ny * height);
+    var radius = width * (0.05 + 0.055 * Math.sin(Math.PI * fraction));
+    var start = max - (max - min + radius) * fraction;
+    return {
+      nx: nx, ny: ny, angle: angle, min: min, radius: radius,
+      start: start, fold: start + Math.PI * radius / 2, edge: start + radius
+    };
+  }
 
-    turnTrack.style.transform =
-      'translateX(' + (-sheetPage * state.width) + 'px)';
-    turnPage.style.transformOrigin = isNext ? 'right center' : 'left center';
-    turnPage.style.webkitTransformOrigin = isNext ? 'right center' : 'left center';
-    turnPage.style.transform = 'rotateY(' + angle + 'deg)';
-    turnShade.style.left = isNext ? 'auto' : '0';
-    turnShade.style.right = isNext ? '0' : 'auto';
-    turnShade.style.background = isNext
-      ? 'linear-gradient(to left, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0))'
-      : 'linear-gradient(to right, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0))';
-    turnShade.style.opacity = String(Math.sin(Math.PI * ratio) * 0.9);
+  // 先裁原页，再只改变法向距离。切向位置不变，任意角度都不会拉斜整列文字。
+  function clipPaper(element, curl, from, to) {
+    var extent = state.width + state.height;
+    function point(distance, tangent) {
+      var x = distance * curl.nx - tangent * curl.ny;
+      var y = distance * curl.ny + tangent * curl.nx;
+      return x.toFixed(2) + 'px ' + y.toFixed(2) + 'px';
+    }
+    var polygon = 'polygon(' + [
+      point(from, -extent), point(to, -extent), point(to, extent), point(from, extent)
+    ].join(',') + ')';
+    setClip(element, polygon);
+  }
+
+  function projectPaper(element, curl, scale, source, destination) {
+    var x = curl.nx;
+    var y = curl.ny;
+    var offset = destination - scale * source;
+    var cross = (scale - 1) * x * y;
+    element.style.transform = 'matrix(' + [
+      1 + (scale - 1) * x * x, cross, cross, 1 + (scale - 1) * y * y,
+      offset * x, offset * y
+    ].join(',') + ')';
+
+    // 将屏幕正文区的四角逆投影回纸面。只裁正文窗口，纸背、折痕与阴影仍铺满全屏。
+    // 沿法线反解投影距离，切向坐标不变。窗口不随列平移，跨页段落也只裁越界部分。
+    var top = state.paperInsets.top;
+    var bottom = state.height - state.paperInsets.bottom;
+    if (!top && bottom === state.height) return;
+    function unproject(px, py) {
+      var distance = px * x + py * y;
+      var shift = source + (distance - destination) / scale - distance;
+      return (px + shift * x).toFixed(2) + 'px ' + (py + shift * y).toFixed(2) + 'px';
+    }
+    setClip(element.firstElementChild, 'polygon(' + [
+      unproject(0, top), unproject(state.width, top),
+      unproject(state.width, bottom), unproject(0, bottom)
+    ].join(',') + ')');
+  }
+
+  function setLeafContent(html) {
+    setPaperContent(leafTrack, html);
+    setPaperContent(bendTrack, html);
+    setPaperContent(backTrack, html);
+  }
+
+  function setPaperContent(paper, html) {
+    paper.innerHTML = html;
+    var end = paper.querySelector('.track-end');
+    var last = end ? end.previousElementSibling : paper.lastElementChild;
+    if (last && last.classList && last.classList.contains('block-image-single')) {
+      last.classList.add('block-image-single-last');
+    }
+  }
+
+  function clearChapterPaper(replacing) {
+    if (!chapterPaper) return;
+    if (chapterPaper.direction > 0) {
+      otherTrack.style.display = 'none';
+      otherTrack.innerHTML = '';
+      track.style.visibility = '';
+    } else if (!replacing) {
+      setLeafContent(track.innerHTML);
+    }
+    chapterPaper = null;
+  }
+
+  // 保留当前正文轨道用于段落定位。只有跨章才临时借用另一章的纸面。
+  function showNextChapter(html) {
+    setPaperContent(otherTrack, html);
+    otherTrack.style.display = 'block';
+    track.style.visibility = 'hidden';
+    chapterPaper = { direction: 1, front: state.page };
+  }
+
+  function previewChapter(contentKey, direction, html) {
+    if (contentKey !== state.contentKey || direction !== previewDirection ||
+        state.activeTurn || state.mode !== 'simulation' || !state.horizontal ||
+        direction * state.rawDrag >= 0 || chapterPaper) return;
+
+    var content = html + '<div class="track-end"></div>';
+    if (direction > 0) {
+      showNextChapter(content);
+    } else {
+      setLeafContent(content);
+      leaf.style.display = 'block';
+      chapterPaper = { direction: -1, front: pageCount(leafTrack) - 1 };
+    }
+    state.drag = clamp(state.rawDrag, -state.width, state.width);
+    renderDuringDrag(state.drag);
+  }
+
+  function updateTurn(progress, direction, inclination) {
+    // 两个方向翻动的始终是页码较小的那张纸，底页始终静止。
+    var target = clamp(state.page + direction, 0, state.total - 1);
+    var front = chapterPaper ? chapterPaper.front : Math.min(state.page, target);
+    var bottom = chapterPaper ? 0 : Math.max(state.page, target);
+    var fraction = direction > 0 ? progress : 1 - progress;
+    if (fraction <= 0 || fraction >= 1) {
+      hideTurn();
+      // 跨章的正面与底页来自不同轨道，首帧不能在底页上查找上一章末页。
+      leaf.style.display = chapterPaper && fraction <= 0 ? 'block' : 'none';
+      if (chapterPaper && fraction <= 0) placeLeaf(front, 0, false);
+      placeBase(!chapterPaper && fraction <= 0 ? front : bottom, false);
+      return;
+    }
+
+    var curl = curlGeometry(fraction, inclination);
+    var extent = state.width + state.height;
+    placeBase(bottom, false);
+    placeLeaf(front, 0, false);
+    bendTrack.style.transform = leafTrack.style.transform;
+    backTrack.style.transform = leafTrack.style.transform;
+    leafShadow.style.opacity = '0';
+    leaf.style.display = 'block';
+    turn.style.display = 'block';
+    turnShade.style.display = 'block';
+
+    // 相邻面重叠不到一个像素，防止子像素裁剪时底页从接缝透出。
+    clipPaper(leaf, curl, -extent, curl.start + 0.5);
+    clipPaper(turnBend, curl, curl.start, curl.fold);
+    projectPaper(turnBend, curl, 2 / Math.PI, curl.start, curl.start);
+    clipPaper(turnBackFace, curl, curl.fold, extent);
+    projectPaper(turnBackFace, curl, -1, curl.fold, curl.edge);
+
+    // CSS 渐变从法向投影的最小值起算。纸面使用变换前的坐标，投影使用屏幕坐标。
+    var angle = (90 + curl.angle * 180 / Math.PI) + 'deg';
+    var radius = curl.radius + 'px';
+    turn.style.setProperty('--curl-angle', angle);
+    turn.style.setProperty('--curl-radius', radius);
+    turn.style.setProperty('--curl-start', (curl.start - curl.min) + 'px');
+    turn.style.setProperty('--curl-arc', (curl.fold - curl.start) + 'px');
+    turn.style.setProperty('--curl-fold', (curl.fold - curl.min) + 'px');
+    turnShade.style.setProperty('--curl-angle', angle);
+    turnShade.style.setProperty('--curl-radius', radius);
+    turnShade.style.setProperty('--curl-edge', (curl.edge - curl.min) + 'px');
+    turnShade.style.opacity = String(0.68 * Math.min(1, fraction * 12, (1 - fraction) * 12));
+  }
+
+  function settleCurl(animation, direction, end, inclination, velocity, complete) {
+    var start = clamp(-direction * state.drag / state.width, 0, 1);
+    var remaining = Math.abs(end - start);
+    if (remaining <= 0.001) {
+      complete();
+      return;
+    }
+
+    // 保留用户设置的全程时长。拖动过的距离越长或释放越快，剩余动画越短。
+    var duration = Math.max(
+      Math.min(110, SETTLE_MS),
+      SETTLE_MS * remaining / Math.max(1, Math.abs(velocity) * 0.26)
+    );
+    var startTime;
+    function frame(now) {
+      if (state.activeTurn !== animation) return;
+      if (startTime === undefined) startTime = now;
+      var t = clamp((now - startTime) / duration, 0, 1);
+      if (t >= 1) {
+        complete();
+        return;
+      }
+      var eased = start === 0 && end === 1 ? t * t * (3 - 2 * t) : 1 - (1 - t) * (1 - t);
+      var progress = start + (end - start) * eased;
+      updateTurn(progress, direction, inclination);
+      postTurn('settle', direction, progress);
+      requestAnimationFrame(frame);
+    }
+    // 首帧同步保持手指离开时的几何，点按时也不会提前闪出底页。
+    updateTurn(start, direction, inclination);
+    requestAnimationFrame(frame);
   }
 
   /** 底层长卷停到指定页 */
@@ -1348,7 +1701,10 @@ body {
   }
 
   /** 静止态：只显示当前页，上下两层完全对齐 */
-  function settle(page) {
+  function settle(page, committed) {
+    finishTurnSignal(committed);
+    previewDirection = 0;
+    clearChapterPaper();
     state.page = clamp(page, 0, state.total - 1);
     state.drag = 0;
     state.activeTurn = null;
@@ -1374,11 +1730,9 @@ body {
     var target = clamp(state.page + direction, 0, state.total - 1);
 
     if (state.mode === 'simulation') {
-      leaf.style.display = 'none';
-      turn.style.display = 'block';
-      // 上一页是上层纸张从左侧折入，底层仍保持当前页。
-      placeBase(direction === 1 ? target : state.page, false);
-      updateTurn(Math.abs(offset) / state.width, direction);
+      var progress = Math.abs(offset) / state.width;
+      updateTurn(progress, direction, dragInclination());
+      postTurn('drag', direction, progress);
       return;
     }
 
@@ -1408,15 +1762,16 @@ body {
     });
   }
 
-  function animateTurn(direction, autoAnimation) {
+  function animateTurn(direction, autoAnimation, inclination, velocity) {
     var mode = autoAnimation || state.mode;
     var target = state.page + direction;
     // 每次翻页单独标识，跳页或重排后，同章旧回调也不能提交页码。
-    var animation = { target: target, user: !autoAnimation };
+    state.pinLastPage = false;
+    var animation = { target: target, user: !autoAnimation, commit: true };
 
     function completeTurn() {
       if (state.activeTurn !== animation) return;
-      settle(target);
+      settle(target, true);
       notifyPage(animation.user);
     }
 
@@ -1439,30 +1794,9 @@ body {
     }
 
     if (mode === 'simulation') {
-      var turnStart = 0;
-
-      turn.style.display = 'block';
-      // 下一页翻开当前页，上一页折入目标页。两者都让目标页保持在正确的底层。
-      placeBase(direction === 1 ? target : state.page, false);
-
-      var turnFrame = function (now) {
-        if (state.activeTurn !== animation) return;
-        var t = Math.min(1, (now - turnStart) / SETTLE_MS);
-        var eased = t * t * (3 - 2 * t);
-
-        updateTurn(eased, direction);
-
-        if (t < 1) {
-          requestAnimationFrame(turnFrame);
-        } else {
-          completeTurn();
-        }
-      };
-
-      requestAnimationFrame(function (now) {
-        turnStart = now;
-        turnFrame(now);
-      });
+      // 音量键和自动阅读没有触点，沿用参考实现的默认起手高度 84%。
+      settleCurl(animation, direction, 1, inclination === undefined ? 0.68 : inclination,
+        velocity || 0, completeTurn);
       return;
     }
 
@@ -1490,17 +1824,23 @@ body {
     window.setTimeout(completeTurn, SETTLE_MS + 10);
   }
 
-  function cancelTurn() {
+  function cancelTurn(velocity) {
     // 动画期间忽略的触摸被系统取消时，不打断已经松手的翻页。
     if (state.activeTurn) return;
 
-    if (SETTLE_MS <= 0 || state.mode === 'simulation') {
+    if (SETTLE_MS <= 0 || (state.mode === 'simulation' && !state.drag)) {
       settle(state.page);
       return;
     }
 
     var rebound = { target: state.page, user: false };
     state.activeTurn = rebound;
+    if (state.mode === 'simulation') {
+      settleCurl(rebound, state.drag < 0 ? 1 : -1, 0, dragInclination(), velocity || 0, function () {
+        settle(rebound.target);
+      });
+      return;
+    }
     if (state.mode === 'slide') {
       placeBase(state.page, true);
     } else {
@@ -1517,7 +1857,34 @@ body {
     }, SETTLE_MS + 10);
   }
 
-  function finish(turn, direction) {
+  function requestChapter(direction, inclination, velocity) {
+    if (state.activeTurn) return;
+    // 宿主取回正文前保持松手时的纸面。只有请求被拒绝时才回弹。
+    var id = ++boundarySequence;
+    state.activeTurn = {
+      boundary: id, target: state.page, user: false, direction: direction,
+      inclination: inclination, velocity: velocity || 0
+    };
+    post({ type: 'boundary', direction: direction, requestId: id });
+  }
+
+  function cancelBoundary(contentKey, id) {
+    if (state.contentKey !== contentKey || !state.activeTurn || state.activeTurn.boundary !== id) return;
+    var pending = state.activeTurn;
+    clearPendingTap();
+    state.activeTurn = null;
+    if (pending.refresh) {
+      window.__reader.setContent(pending.refresh);
+      return;
+    }
+    if (pending.relayout) {
+      layout(true);
+      return;
+    }
+    cancelTurn();
+  }
+
+  function finish(turn, direction, velocity) {
     if (state.activeTurn) {
       return;
     }
@@ -1526,26 +1893,22 @@ body {
     var canCommit = turn && target >= 0 && target < state.total;
 
     if (!canCommit) {
-      cancelTurn();
-      if (!turn) {
-        post({ type: 'boundary', direction: direction });
-      }
+      requestChapter(direction, dragInclination(), velocity);
       return;
     }
 
-    animateTurn(direction);
+    animateTurn(direction, null, dragInclination(), velocity);
   }
 
   function goToPage(page) {
+    state.pinLastPage = false;
     settle(page);
     notifyPage();
   }
 
   function clearSearchMarks() {
-    var roots = [track, leafTrack, turnTrack];
-
-    for (var i = 0; i < roots.length; i++) {
-      var marked = roots[i].querySelectorAll('.para-search');
+    for (var i = 0; i < pageTracks.length; i++) {
+      var marked = pageTracks[i].querySelectorAll('.para-search');
 
       for (var j = 0; j < marked.length; j++) {
         marked[j].classList.remove('para-search');
@@ -1560,10 +1923,8 @@ body {
       return;
     }
 
-    var roots = [track, leafTrack, turnTrack];
-
-    for (var i = 0; i < roots.length; i++) {
-      var target = roots[i].querySelector(
+    for (var i = 0; i < pageTracks.length; i++) {
+      var target = pageTracks[i].querySelector(
         '.para[data-block-index="' + blockIndex + '"] .para-text'
       );
 
@@ -2374,10 +2735,17 @@ body {
     redrawMarks();
   }
 
-  function layout(keepPage) {
+  function layout(keepPage, initial, crossing) {
+    // 旧章图片或字体到达时不能解除跨章锁，也不能让旧章拖动先回弹。
+    if (keepPage && !isScrollLayout() && state.activeTurn && state.activeTurn.boundary) {
+      state.activeTurn.relayout = true;
+      return;
+    }
     measure();
 
     if (isScrollLayout()) {
+      finishTurnSignal(false);
+      clearChapterPaper();
       state.total = 1;
       state.page = 0;
       state.activeTurn = null;
@@ -2422,13 +2790,29 @@ body {
       return;
     }
 
-    var width = Math.max(measureColumns() * state.width, track.scrollWidth, state.width);
-    state.total = Math.max(1, Math.round(width / state.width));
+    state.total = pageCount(track);
     // 图片加载、字体变化或旋转屏幕可能在松手后触发重排。直接落到目标页，
     // 由这次 layout 一并通知翻页来源，避免旧动画重复上报。
     var pendingTurn = keepPage ? state.activeTurn : null;
     var page = pendingTurn ? pendingTurn.target : state.page;
-    settle(keepPage ? page : 0);
+    if (initial) {
+      page = initial.ratio > 0
+        ? Math.round(clamp(initial.ratio, 0, 1) * (state.total - 1))
+        : initial.startPage === 'last' ? state.total - 1 : initial.startPage || 0;
+    }
+    if (state.pinLastPage) page = state.total - 1;
+    if (crossing) {
+      state.page = clamp(page, 0, state.total - 1);
+      if (crossing.direction < 0) chapterPaper.front = state.page;
+      var animation = { target: state.page, user: false, commit: true };
+      state.activeTurn = animation;
+      hideMarks();
+      settleCurl(animation, crossing.direction, 1, crossing.inclination, crossing.velocity, function () {
+        settle(animation.target, true);
+      });
+    } else {
+      settle(page, pendingTurn && pendingTurn.commit);
+    }
 
     var pageStart = pageStartInfo(state.page);
     post({
@@ -2444,7 +2828,18 @@ body {
   }
 
   function onTouchStart(event) {
+    boundaryTap = null;
     if (event.touches.length !== 1) {
+      return;
+    }
+
+    // 整屏绘制不扩大原来的正文手势区，系统栏和页脚上的触摸不触发翻页。
+    var touch = event.touches[0];
+    var insets = state.paperInsets;
+    if ((state.activeTurn && !state.activeTurn.boundary) ||
+        touch.clientY < insets.top || touch.clientY >= state.height - insets.bottom ||
+        touch.clientX < insets.left || touch.clientX >= state.width - insets.right) {
+      state.ignoreTouch = true;
       return;
     }
 
@@ -2463,7 +2858,14 @@ body {
       pendingTapTimer = null;
     }
 
-    var touch = event.touches[0];
+    // 等待邻章时单独记录轻点，保留原来的拖动距离和倾角，供落页或回弹使用。
+    if (state.activeTurn) {
+      state.ignoreTouch = true;
+      if (!isImageTarget(touch.target) && !findBubbleTarget(touch.target)) {
+        boundaryTap = { turn: state.activeTurn, x: touch.clientX, y: touch.clientY, time: Date.now() };
+      }
+      return;
+    }
 
     longPressTimer = window.setTimeout(function () {
       longPressTimer = null;
@@ -2494,6 +2896,7 @@ body {
 
     state.startX = touch.clientX;
     state.startY = touch.clientY;
+    state.touchY = touch.clientY;
     state.startTime = Date.now();
     state.horizontal = false;
     state.moved = false;
@@ -2517,16 +2920,6 @@ body {
       return;
     }
 
-    if (state.activeTurn) {
-      if (longPressTimer) {
-        clearTimeout(longPressTimer);
-        longPressTimer = null;
-      }
-
-      state.ignoreTouch = true;
-      return;
-    }
-
     state.ignoreTouch = false;
   }
 
@@ -2535,6 +2928,10 @@ body {
       return;
     }
 
+    if (boundaryTap && (Math.abs(event.touches[0].clientX - boundaryTap.x) > 10 ||
+        Math.abs(event.touches[0].clientY - boundaryTap.y) > 10)) {
+      boundaryTap = null;
+    }
     if (state.ignoreTouch || state.activeTurn) {
       return;
     }
@@ -2607,16 +3004,24 @@ body {
     event.preventDefault();
 
     state.rawDrag = dx;
+    state.touchY = event.touches[0].clientY;
 
     var limited = clamp(dx, -state.width, state.width);
 
-    // 章首与章尾仍保留一点跟手位移，让用户知道已经到头，
-    // 但是否跨章由未裁剪的 rawDrag 决定
-    if (limited < 0 && state.page >= state.total - 1) {
-      limited = Math.max(limited * 0.25, -40);
+    var direction = dx < 0 ? 1 : -1;
+    var atEdge = dx !== 0 && (direction > 0 ? state.page === state.total - 1 : state.page === 0);
+    if (chapterPaper && (!atEdge || direction !== chapterPaper.direction)) {
+      clearChapterPaper();
     }
-    if (limited > 0 && state.page <= 0) {
-      limited = Math.min(limited * 0.25, 40);
+    if (!atEdge) {
+      previewDirection = 0;
+    } else if (!chapterPaper) {
+      // 已缓存的邻章可以直接跟手翻动。等待内容或全书已到头时仅露出纸边。
+      if (state.mode === 'simulation' && previewDirection !== direction) {
+        previewDirection = direction;
+        post({ type: 'preview', direction: direction, contentKey: state.contentKey });
+      }
+      limited = clamp(limited * 0.25, -40, 40);
     }
 
     state.drag = limited;
@@ -2693,10 +3098,11 @@ body {
 
   function clickActionAtPoint(x, y) {
     var rect = stage.getBoundingClientRect();
-    var width = rect.width || state.width || 1;
-    var height = rect.height || window.innerHeight || 1;
-    var col = clamp(Math.floor(((x - rect.left) / width) * 3), 0, 2);
-    var row = clamp(Math.floor(((y - rect.top) / height) * 3), 0, 2);
+    var insets = state.paperInsets;
+    var width = Math.max(1, rect.width - insets.left - insets.right);
+    var height = Math.max(1, rect.height - insets.top - insets.bottom);
+    var col = clamp(Math.floor(((x - rect.left - insets.left) / width) * 3), 0, 2);
+    var row = clamp(Math.floor(((y - rect.top - insets.top) / height) * 3), 0, 2);
     var actions = state.clickActions || [];
     var action = actions[row * 3 + col];
 
@@ -2752,7 +3158,7 @@ body {
     var next = state.page + dir;
 
     if (next < 0 || next >= state.total) {
-      post({ type: 'boundary', direction: dir });
+      requestChapter(dir, 0.68, 0);
       return;
     }
 
@@ -2842,7 +3248,8 @@ body {
    * 其余动作回传给 RN，由阅读页执行章节、书签、目录、搜索与朗读操作。
    */
   function performTapAction(action) {
-    if (action === -1) {
+    // 跨章请求尚未结束时只允许呼出或收起工具栏。
+    if (action === -1 || (state.activeTurn && state.activeTurn.boundary && action !== 0)) {
       return;
     }
 
@@ -2872,7 +3279,13 @@ body {
 
     if (state.ignoreTouch) {
       state.ignoreTouch = false;
-      clearPendingTap();
+      var tap = boundaryTap;
+      boundaryTap = null;
+      if (tap && tap.turn === state.activeTurn && Date.now() - tap.time < 360) {
+        handleTapCandidate(tap.x, tap.y);
+      } else {
+        clearPendingTap();
+      }
       return;
     }
 
@@ -2911,23 +3324,23 @@ body {
       var canPrev = state.page > 0;
 
       if (wantsNext && !canNext) {
-        finish(false, 1);
+        finish(false, 1, velocity);
         return;
       }
       if (wantsPrev && !canPrev) {
-        finish(false, -1);
+        finish(false, -1, velocity);
         return;
       }
       if (wantsNext) {
-        finish(true, 1);
+        finish(true, 1, velocity);
         return;
       }
       if (wantsPrev) {
-        finish(true, -1);
+        finish(true, -1, velocity);
         return;
       }
 
-      cancelTurn();
+      cancelTurn(velocity);
       return;
     }
 
@@ -2971,6 +3384,7 @@ body {
   stage.addEventListener(
     'touchcancel',
     function () {
+      boundaryTap = null;
       state.ignoreTouch = false;
       if (longPressTimer) {
         clearTimeout(longPressTimer);
@@ -3034,6 +3448,9 @@ body {
   );
 
   window.__reader = {
+    previewChapter: previewChapter,
+    cancelBoundary: cancelBoundary,
+    setPaperFooter: setPaperFooter,
     setAnimationDuration: function (duration) {
       applyAnimationDuration(duration);
     },
@@ -3049,6 +3466,12 @@ body {
       state.longPressAction = normalizeLongPressAction(next.longPressAction);
     },
     setContent: function (payload) {
+      var boundary = state.activeTurn && state.activeTurn.boundary ? state.activeTurn : null;
+      if (boundary && payload.contentKey === state.contentKey && payload.mode === state.mode) {
+        // 旧章段评更新晚于松手，只在切章失败时补上。
+        boundary.refresh = payload;
+        return;
+      }
       if (payload.style) {
         applyStyle(payload.style);
       }
@@ -3058,12 +3481,27 @@ body {
 
       var nextLayout = payload.mode === 'scroll' ? 'scroll' : 'paged';
       // 停止自动阅读和切章可能同时发生，只有同一章才能沿用上次的位置。
-      var layoutChanged = state.chapterKey === payload.chapterKey && state.layout !== nextLayout;
+      var chapterChanged = state.chapterKey !== payload.chapterKey;
+      var layoutChanged = !chapterChanged && state.layout !== nextLayout;
       var previousLayout = state.layout;
       var previousPage = state.page;
       var previousTotal = state.total;
       var previousRatio = state.scrollRatio;
 
+      var crossing = boundary && chapterChanged &&
+        state.mode === 'simulation' && SETTLE_MS > 0 ? boundary : null;
+      // 换章和重排不沿用上一次触摸或动画。松手后的卷页只由本次响应接续。
+      if (!crossing) finishTurnSignal(state.activeTurn && (state.activeTurn.commit ||
+        (boundary && chapterChanged)));
+      previewDirection = 0;
+      clearChapterPaper(true);
+      state.activeTurn = null;
+      state.horizontal = false;
+      state.rawDrag = 0;
+      // startPage 是进章时的目标。同章从滚动切回分页时，位置由实时滚动比例决定。
+      state.pinLastPage = nextLayout === 'paged' && (chapterChanged
+        ? payload.startPage === 'last'
+        : state.pinLastPage && state.contentKey === payload.contentKey);
       applyLayout(nextLayout);
 
       state.textLength = Math.max(1, payload.textLength || 0);
@@ -3076,11 +3514,19 @@ body {
       showMarks();
       state.chapterKey = payload.chapterKey;
       state.contentKey = payload.contentKey;
-      track.innerHTML = payload.html + '<div class="track-end"></div>';
-      leafTrack.innerHTML = track.innerHTML;
-      turnTrack.innerHTML = track.innerHTML;
+      var html = payload.html + '<div class="track-end"></div>';
+      if (crossing && crossing.direction < 0) {
+        // 返回上一章，旧章首页仍在底层，新章末页从卷起状态展开。
+        showNextChapter(track.innerHTML);
+      }
+      setPaperContent(track, html);
+      if (crossing && crossing.direction > 0) {
+        // 向后翻，保留旧章末页的三个纸面，落页时再同步为新章。
+        chapterPaper = { direction: -1, front: previousPage };
+      } else {
+        setLeafContent(html);
+      }
       watchImages();
-      state.page = 0;
 
       if (nextLayout === 'scroll') {
         var initialRatio = 0;
@@ -3103,36 +3549,17 @@ body {
         return;
       }
 
-      measure();
-      layout(false);
-
-      if (layoutChanged && previousLayout === 'scroll') {
-        // 从滚动切到分页：按滚动比例定位到相近页
-        goToPage(Math.round(previousRatio * (state.total - 1)));
-      } else if (typeof payload.ratio === 'number' && payload.ratio > 0) {
-        goToPage(Math.round(payload.ratio * (state.total - 1)));
-      } else if (typeof payload.startPage === 'number') {
-        goToPage(payload.startPage);
-      } else if (payload.startPage === 'last') {
-        goToPage(state.total - 1);
+      // 一次排版直接报告最终落点，避免先报第 0 页再跳到末页。
+      var initial = layoutChanged && previousLayout === 'scroll'
+        ? { ratio: previousRatio, startPage: 0 }
+        : payload;
+      layout(false, initial, crossing);
+      if (payload.animateIn && SETTLE_MS > 0 && state.mode !== 'simulation') {
+        var incoming = payload.startPage === 'last' ? -1 : 1;
+        placeBase(state.page - incoming, false);
+        track.getBoundingClientRect();
+        placeBase(state.page, true);
       }
-
-      if (payload.animateIn && SETTLE_MS > 0) {
-        var incoming = payload.startPage === 'last' ? -state.width : state.width;
-
-        track.style.transition = 'none';
-        track.style.transform =
-          'translate3d(' + (-state.page * state.width + incoming) + 'px, 0, 0)';
-
-        requestAnimationFrame(function () {
-          requestAnimationFrame(function () {
-            track.style.transition = EASING;
-            track.style.transform =
-              'translate3d(' + (-state.page * state.width) + 'px, 0, 0)';
-          });
-        });
-      }
-
       post({ type: 'ready' });
     },
     setStyle: function (style) {
@@ -3266,21 +3693,18 @@ body {
     },
     /**
      * 朗读高亮：blockIndex 传 -1 清除。
-     * track / leafTrack / turnTrack 是三份独立 DOM，必须同步标记，
-     * 否则翻页后高亮会丢失。
+     * 所有纸面同步标记，拖动和翻页时保持高亮。
      */
     setTtsParagraph: function (blockIndex) {
-      var roots = [track, leafTrack, turnTrack];
-
-      for (var i = 0; i < roots.length; i++) {
-        var marked = roots[i].querySelectorAll('.para-tts');
+      for (var i = 0; i < pageTracks.length; i++) {
+        var marked = pageTracks[i].querySelectorAll('.para-tts');
 
         for (var j = 0; j < marked.length; j++) {
           marked[j].classList.remove('para-tts');
         }
 
         if (typeof blockIndex === 'number' && blockIndex >= 0) {
-          var target = roots[i].querySelector(
+          var target = pageTracks[i].querySelector(
             '.para[data-block-index="' + blockIndex + '"] .para-text'
           );
 

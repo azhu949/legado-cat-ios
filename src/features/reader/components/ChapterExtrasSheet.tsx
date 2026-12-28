@@ -145,6 +145,7 @@ export function ChapterExtrasSheet({
   const accent = accentProp ?? theme.colors.accent;
   const palette: ReaderPalette = paletteProp ?? {
     background: theme.colors.background,
+    accent: theme.colors.accent,
     text: theme.colors.label,
     mutedText: theme.colors.secondaryLabel,
     toolbar: theme.colors.fill,

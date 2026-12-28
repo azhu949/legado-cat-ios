@@ -3,7 +3,7 @@
  *
  * 左侧显示阅读进度（页码与全书百分比），中间显示章节名称，
  * 右侧显示系统时间、电量电池与百分比。
- * 它是普通布局元素，正文区域会为它让出高度，因此不会遮挡正文。
+ * 普通模式显示原生页脚，仿真模式在 WebView 的卷纸下方显示同一份信息。
  */
 
 import * as Battery from 'expo-battery';
@@ -13,11 +13,15 @@ import { AppState, StyleSheet, View } from 'react-native';
 import { AppText } from '@/components/ui/AppText';
 import type { ReaderPalette } from '@/theme/readerTheme';
 
+export const PAGE_STATUS_HEIGHT = 26;
+
 interface ReaderPageStatusProps {
   chapterTitle: string;
   /** 左侧的进度文案 */
   bottomLeft: string;
   palette: ReaderPalette;
+  clock: string;
+  batteryLevel: number | null;
 }
 
 function formatClock(date: Date): string {
@@ -40,7 +44,8 @@ function BatteryGauge({ level, color }: { level: number; color: string }) {
   );
 }
 
-export function ReaderPageStatus({ chapterTitle, bottomLeft, palette }: ReaderPageStatusProps) {
+/** 阅读模式切换时复用同一份时钟和电量订阅。 */
+export function useReaderDeviceStatus() {
   const [clock, setClock] = useState(() => formatClock(new Date()));
   const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
 
@@ -93,6 +98,16 @@ export function ReaderPageStatus({ chapterTitle, bottomLeft, palette }: ReaderPa
     };
   }, []);
 
+  return { clock, batteryLevel };
+}
+
+export function ReaderPageStatus({
+  chapterTitle,
+  bottomLeft,
+  palette,
+  clock,
+  batteryLevel,
+}: ReaderPageStatusProps) {
   const textStyle = [styles.text, { color: palette.mutedText }];
   const batteryLabel = batteryLevel === null ? '' : `${Math.round(batteryLevel * 100)}%`;
 
@@ -125,7 +140,7 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 26,
+    height: PAGE_STATUS_HEIGHT,
     gap: 10,
   },
   text: {

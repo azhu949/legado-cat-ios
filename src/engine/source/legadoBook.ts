@@ -429,14 +429,8 @@ const DEFAULT_SOURCE_MAX_PAGES = 100;
  */
 const FORMAT_JS_BUDGET_MS = 10_000;
 
-/**
- * formatJs 处理过程中每隔多少毫秒让出一次事件循环。
- *
- * 单章脚本耗时差异很大（有的书源在脚本里读全文），按固定章数让步会让连续的
- * 慢章节在累计数十章后才肯让出主线程；按时间让步能把主线程占用切成小片，
- * 长目录的首屏渲染与停止按钮响应都更及时。
- */
-const FORMAT_JS_YIELD_INTERVAL_MS = 8;
+/** 目录字段提取和标题格式化共用时间片，单章规则耗时差异大，不能按固定章数让步。 */
+const CATALOG_YIELD_INTERVAL_MS = 8;
 
 /** 单张正文图片解密后的字节上限：超过视为异常资源（拼接长图、扫描原图），保留原图地址 */
 const CONTENT_IMAGE_DECODE_MAX_BYTES = 512 * 1024;
@@ -958,6 +952,20 @@ export async function parseCatalog(
   let pageIndex = 0;
   let itemOffset = 0;
 
+  // 启动更新和界面共用 JS 线程。无网络等待时，连续 await 字段规则只会排入微任务，
+  // 长目录可能直到整本解析完才响应点击。按耗时在两次规则执行之间让出事件循环。
+  let lastYieldAt = Date.now();
+  const yieldForInput = async () => {
+    if (Date.now() - lastYieldAt >= CATALOG_YIELD_INTERVAL_MS) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      lastYieldAt = Date.now();
+    }
+
+    if (options.signal?.aborted) {
+      throw new AppError('CANCELLED', '已停止测试');
+    }
+  };
+
   if (firstPageUrl) {
     visited.add(firstPageUrl);
   }
@@ -1007,12 +1015,21 @@ export async function parseCatalog(
       const fieldContext: RuleEvaluationContext = shouldTrace
         ? itemContext
         : { ...itemContext, trace: undefined };
-      const extract = (
+      const extract = async (
         field: string,
         rule: string,
         fieldOptions?: RuleFieldOptions,
-      ): Promise<string | null> =>
-        tracedExtractField(item, rule, `ruleToc.${field}`, fieldContext, itemIndex, fieldOptions);
+      ): Promise<string | null> => {
+        await yieldForInput();
+        return tracedExtractField(
+          item,
+          rule,
+          `ruleToc.${field}`,
+          fieldContext,
+          itemIndex,
+          fieldOptions,
+        );
+      };
 
       const name = (await extract('chapterName', rules.chapterName ?? ''))?.trim() ?? '';
 
@@ -1254,7 +1271,6 @@ export async function parseCatalog(
     const code = script?.code ?? formatJs;
     let gInt = 0;
     const formatStartedAt = Date.now();
-    let lastYieldAt = formatStartedAt;
 
     /**
      * 超出耗时预算时记录一次 trace 并返回 true。
@@ -1288,23 +1304,11 @@ export async function parseCatalog(
         continue;
       }
 
-      // 每章执行脚本前先看取消信号：目录动辄数千章，点停止后必须立刻退出循环
-      if (options.signal?.aborted) {
-        throw new AppError('CANCELLED', '已停止测试');
-      }
+      await yieldForInput();
 
       // 超时后放弃剩余章节：已格式化的标题保留，目录数据本身照常返回
       if (formatBudgetExceeded(index)) {
         break;
-      }
-
-      // 长目录按时间片让出事件循环：单章脚本执行时会同步占用主线程，
-      // 固定章数让步会在慢章节上累积成数百毫秒的卡顿，按时间让步更平滑
-      if (Date.now() - lastYieldAt >= FORMAT_JS_YIELD_INTERVAL_MS) {
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 0);
-        });
-        lastYieldAt = Date.now();
       }
 
       const chapterTitleBeforeFormat = chapter.name;

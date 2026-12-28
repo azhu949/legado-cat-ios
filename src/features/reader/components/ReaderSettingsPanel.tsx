@@ -160,7 +160,7 @@ const FIXED_BOTTOM_ACTIONS: readonly ReaderToolbarAction[] = READER_FIXED_BOTTOM
 /** 「更多设置」的四个分类入口 */
 const MORE_SETTINGS_CATEGORIES = [
   { page: 'typography', label: '排版', symbol: 'textformat' },
-  { page: 'appearance', label: '外观', symbol: 'circle.lefthalf.filled' },
+  { page: 'appearance', label: '主题与显示', symbol: 'circle.lefthalf.filled' },
   { page: 'pageTurn', label: '翻页与手势', symbol: 'hand.tap.fill' },
   { page: 'toolbar', label: '工具栏', symbol: 'menubar.dock.rectangle' },
 ] as const;
@@ -191,7 +191,7 @@ const ORIENTATION_FOOTER =
   '仅在阅读页生效，离开阅读页恢复竖屏；反向竖屏在不支持倒置的设备上不会生效';
 const CUSTOM_COLOR_FOOTER = '修改当前自定义主题的背景色，正文颜色按背景明暗自动适配';
 const TOP_TOOLBAR_FOOTER = '返回按钮与书名固定显示';
-const BOTTOM_TOOLBAR_FOOTER = '「排版」是阅读设置入口，固定保留';
+const BOTTOM_TOOLBAR_FOOTER = '「外观」是阅读设置入口，固定保留';
 
 /** 滚动视图的 key：切换页面时重建，滚动位置回到顶部 */
 function getPageKey(page: PanelPage): string {
@@ -211,7 +211,7 @@ function getPageTitle(page: PanelPage): string {
     case 'typography':
       return '排版';
     case 'appearance':
-      return '外观';
+      return '主题与显示';
     case 'pageTurn':
       return '翻页与手势';
     case 'toolbar':
@@ -238,7 +238,7 @@ function getPageTitle(page: PanelPage): string {
 /**
  * 阅读设置面板，参考 Apple Books「主题与设置」：
  * 首页只放常用项（字号、亮度、主题、翻页方式、字体），其余收进「更多设置」下的
- * 排版、外观、翻页与手势、工具栏四个分类页；字体、自定义主题、点击区域、滑动翻页与各单选项再各推入一页。
+ * 排版、主题与显示、翻页与手势、工具栏四个分类页；字体、自定义主题、点击区域、滑动翻页与各单选项再各推入一页。
  * 面板是浮在底部的玻璃卡片，位置与阅读页悬浮底栏一致，配色跟随阅读主题；
  * 所有修改即时写入 readerSettingsStore，正文实时响应。
  */
