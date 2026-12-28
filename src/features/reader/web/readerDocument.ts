@@ -429,31 +429,60 @@ body {
   width: 1px;
   height: 1px;
 }
-/* 页脚留在平铺页上方，只有实际经过它的折痕和纸背能将其遮住。 */
-#paperFooter {
+/* 页眉与页脚位于正文区域外，只有实际经过它们的折痕和纸背能将其遮住。 */
+#paperHeader, #paperFooter {
   display: none;
   position: absolute;
   z-index: 3;
-  top: calc(100% - var(--paper-bottom));
   left: calc(var(--paper-left) + var(--pad-x));
   right: calc(var(--paper-right) + var(--pad-x));
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(max-content, 1fr);
   align-items: center;
-  gap: 10px;
   pointer-events: none;
   font: 11px/16px -apple-system, system-ui, sans-serif;
   color: var(--muted);
   white-space: nowrap;
 }
+#stage.full-paper #paperHeader:not([hidden]),
 #stage.full-paper #paperFooter:not([hidden]) {
   display: grid;
 }
-#footerProgress, #footerTitle {
+#paperHeader {
+  bottom: calc(100% - var(--paper-top));
+  grid-template-columns: 18px minmax(0, 1fr);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+}
+#headerBack {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 100%;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  pointer-events: auto;
+}
+#headerBack::before {
+  content: '';
+  position: absolute;
+  inset: 0 -8px -6px;
+}
+#headerBack:active {
+  opacity: 0.5;
+}
+#paperFooter {
+  top: calc(100% - var(--paper-bottom));
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+#headerTitle, #footerProgress {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-#footerTitle {
-  text-align: center;
 }
 #footerDevice, #footerCharge:not([hidden]) {
   display: flex;
@@ -493,7 +522,7 @@ body {
   z-index: 4;
 }
 /* 整屏纸面模式下卷页层保持完整视口尺寸。正文已经由纸面轨道的内边距
-   避开系统栏和页脚，折痕、纸背底色与投影继续贯穿上下信息区。 */
+   避开系统栏、页眉与页脚，折痕、纸背底色与投影继续贯穿上下信息区。 */
 #turnBend, #turnBackFace {
   transform-origin: 0 0;
   transform-style: preserve-3d;
@@ -624,9 +653,17 @@ body {
     <div id="leafTrack"></div>
     <div id="leafShadow"></div>
   </div>
+  <header id="paperHeader" hidden>
+    <button id="headerBack" type="button" aria-label="返回">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m15 18-6-6 6-6"/>
+      </svg>
+    </button>
+    <span id="headerTitle" dir="auto"></span>
+  </header>
   <footer id="paperFooter" hidden>
     <span id="footerProgress"></span>
-    <span id="footerTitle" dir="auto"></span>
     <span id="footerDevice">
       <span id="footerClock"></span>
       <span id="footerCharge" hidden>
@@ -710,6 +747,8 @@ body {
     width: 1,
     height: 1,
     paperInsets: noInsets,
+    contentHeight: 0,
+    pageAnchor: null,
     reportTurns: false,
     clickActions: [2, 0, 1, 2, 0, 1, 2, 0, 1],
     doubleTapAction: -1,
@@ -869,11 +908,18 @@ body {
     root.style.setProperty('--bg-image', data ? 'url("' + data + '")' : 'none');
   }
 
-  function setPaperFooter(info) {
+  function setPaperStatus(info) {
+    var header = document.getElementById('paperHeader');
+    header.hidden = info.title === null;
+    header.style.height = info.height + 'px';
+    header.style.marginBottom = info.headerGap + 'px';
+    document.getElementById('headerTitle').textContent = info.title;
+
     var footer = document.getElementById('paperFooter');
+    footer.hidden = info.progress === null;
+    if (footer.hidden) return;
     footer.style.height = info.height + 'px';
     document.getElementById('footerProgress').textContent = info.progress;
-    document.getElementById('footerTitle').textContent = info.title;
     document.getElementById('footerClock').textContent = info.clock;
     var charge = document.getElementById('footerCharge');
     charge.hidden = typeof info.batteryLevel !== 'number';
@@ -882,7 +928,6 @@ body {
       document.getElementById('footerFill').style.width = percent;
       document.getElementById('footerPercent').textContent = percent;
     }
-    footer.hidden = false;
   }
 
   function applyStyle(style) {
@@ -1752,6 +1797,7 @@ body {
 
   function notifyPage(user) {
     var start = pageStartInfo(state.page);
+    state.pageAnchor = state.page > 0 && start.block >= 0 ? start : null;
     post({
       type: 'page',
       page: state.page,
@@ -2748,6 +2794,7 @@ body {
       clearChapterPaper();
       state.total = 1;
       state.page = 0;
+      state.pageAnchor = null;
       state.activeTurn = null;
 
       var targetRatio =
@@ -2775,7 +2822,10 @@ body {
         });
       }
 
-      state.scrollStart = scrollStartInfo();
+      // 新章实际滚动在下一帧执行，先按目标位置回传视口首段，供暂停中的朗读定位。
+      state.scrollStart = keepPage
+        ? scrollStartInfo()
+        : scrollStartInfoAt(clamp(targetRatio, 0, 1) * scrollMetrics().max);
       notifyScroll();
 
       post({
@@ -2791,10 +2841,25 @@ body {
     }
 
     state.total = pageCount(track);
+    var pageStarts = collectPageStarts();
     // 图片加载、字体变化或旋转屏幕可能在松手后触发重排。直接落到目标页，
     // 由这次 layout 一并通知翻页来源，避免旧动画重复上报。
     var pendingTurn = keepPage ? state.activeTurn : null;
     var page = pendingTurn ? pendingTurn.target : state.page;
+    // 页眉、页脚改变正文高度时，按原页首的文字定位。连续开关沿用同一处文字，避免逐次前移。
+    var height = state.height - state.paperInsets.top - state.paperInsets.bottom;
+    var anchor = keepPage && !pendingTurn && !state.pinLastPage && height !== state.contentHeight
+      ? state.pageAnchor : null;
+    state.contentHeight = height;
+    if (anchor) {
+      for (var i = pageStarts.length - 1; i >= 0; i--) {
+        var start = pageStarts[i];
+        if (start.block >= 0 && comparePosition(start.block, start.offset, anchor.block, anchor.offset) <= 0) {
+          page = i;
+          break;
+        }
+      }
+    }
     if (initial) {
       page = initial.ratio > 0
         ? Math.round(clamp(initial.ratio, 0, 1) * (state.total - 1))
@@ -2814,7 +2879,8 @@ body {
       settle(page, pendingTurn && pendingTurn.commit);
     }
 
-    var pageStart = pageStartInfo(state.page);
+    var pageStart = pageStarts[state.page];
+    state.pageAnchor = anchor || (state.page > 0 && pageStart.block >= 0 ? pageStart : null);
     post({
       type: 'layout',
       total: state.total,
@@ -2822,7 +2888,7 @@ body {
       user: pendingTurn ? pendingTurn.user : false,
       startBlock: pageStart.block,
       startOffset: pageStart.offset,
-      pageStarts: collectPageStarts()
+      pageStarts: pageStarts
     });
     scheduleMarks();
   }
@@ -2833,7 +2899,7 @@ body {
       return;
     }
 
-    // 整屏绘制不扩大原来的正文手势区，系统栏和页脚上的触摸不触发翻页。
+    // 整屏绘制不扩大原来的正文手势区，系统栏、页眉与页脚上的触摸不触发翻页。
     var touch = event.touches[0];
     var insets = state.paperInsets;
     if ((state.activeTurn && !state.activeTurn.boundary) ||
@@ -3378,6 +3444,9 @@ body {
     { passive: true }
   );
 
+  document.getElementById('headerBack').addEventListener('click', function () {
+    post({ type: 'headerBack', contentKey: state.contentKey });
+  });
   stage.addEventListener('touchstart', onTouchStart, { passive: true });
   stage.addEventListener('touchmove', onTouchMove, { passive: false });
   stage.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -3450,7 +3519,7 @@ body {
   window.__reader = {
     previewChapter: previewChapter,
     cancelBoundary: cancelBoundary,
-    setPaperFooter: setPaperFooter,
+    setPaperStatus: setPaperStatus,
     setAnimationDuration: function (duration) {
       applyAnimationDuration(duration);
     },

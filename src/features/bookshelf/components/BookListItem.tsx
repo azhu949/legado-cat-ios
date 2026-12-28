@@ -104,19 +104,14 @@ export function BookListItem({
         </AppText>
 
         <View style={styles.authorRow}>
-          <AppText
-            variant="subheadline"
-            color="secondaryLabel"
-            numberOfLines={1}
-            style={styles.author}
-          >
+          <AppText variant="footnote" color="tertiaryLabel" numberOfLines={1} style={styles.author}>
             {book.author ?? '未知作者'}
           </AppText>
 
-          <AppText variant="subheadline" color="tertiaryLabel" style={styles.authorSeparator}>
+          <AppText variant="footnote" color="tertiaryLabel" style={styles.authorSeparator}>
             ·
           </AppText>
-          <AppText variant="subheadline" color="secondaryLabel" numberOfLines={1}>
+          <AppText variant="footnote" color="tertiaryLabel" numberOfLines={1}>
             共 {book.totalChapters} 章
           </AppText>
         </View>
@@ -200,7 +195,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   author: {
-    flex: 1,
     flexShrink: 1,
   },
   authorSeparator: {

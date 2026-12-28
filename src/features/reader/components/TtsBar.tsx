@@ -1,53 +1,98 @@
-import type { ReactNode } from 'react';
+import { Pause, Play, X } from 'lucide-react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText } from '@/components/ui/AppText';
-import { ReaderPlaybackBar } from '@/features/reader/components/ReaderPlaybackBar';
-import { useReaderPanelColors } from '@/features/reader/components/ReaderSettingsControls';
-import {
-  formatSpeechRate,
-  type TtsPlaybackProps,
-  TtsRateControl,
-  TtsStatus,
-  TtsStopButton,
-  TtsTransport,
-} from '@/features/reader/components/TtsPlaybackControls';
-import { withReaderColorAlpha } from '@/theme/readerTheme';
+import type { Book } from '@/domain';
+import { BookCover } from '@/features/bookshelf/components/BookCover';
+import type { ReaderPalette } from '@/theme/readerTheme';
 
-interface TtsBarProps extends TtsPlaybackProps {
+interface TtsBarProps {
+  book: Book;
+  palette: ReaderPalette;
+  paused: boolean;
+  bottom: number;
+  left: number;
+  onToggle: () => void;
+  onStop: () => void;
   onOpenFullscreen: () => void;
-  renderTools: () => ReactNode;
 }
 
-export function TtsBar(props: TtsBarProps) {
-  const { palette, paused, index, total, rate, engineLabel, onRateChange } = props;
-  const colors = useReaderPanelColors(palette);
-  const secondary = withReaderColorAlpha(colors.text, 0.78);
-  const speed = formatSpeechRate(rate);
+const coverSize = 40;
 
+/** 与正文工具栏一起显示，收起时不影响朗读。 */
+export function TtsBar({
+  book,
+  palette,
+  paused,
+  bottom,
+  left,
+  onToggle,
+  onStop,
+  onOpenFullscreen,
+}: TtsBarProps) {
+  const Toggle = paused ? Play : Pause;
   return (
-    <ReaderPlaybackBar
-      colors={colors}
-      transport={<TtsTransport {...props} compact />}
-      stop={<TtsStopButton color={secondary} onStop={props.onStop} />}
-      renderTools={props.renderTools}
-      speed={{
-        label: `调整朗读语速，当前 ${speed}`,
-        value: speed,
-        control: <TtsRateControl colors={colors} rate={rate} onRateChange={onRateChange} />,
-      }}
-      settingsLabel={`打开朗读设置，${engineLabel}`}
-      onOpenSettings={props.onOpenSettings}
-      onOpenFullscreen={props.onOpenFullscreen}
+    <View
+      style={[
+        styles.bar,
+        {
+          bottom,
+          left,
+          backgroundColor: palette.background,
+          borderColor: palette.separator,
+          shadowColor: palette.shadow,
+        },
+      ]}
     >
-      <TtsStatus paused={paused} colors={colors} />
-      <AppText
-        variant="caption1"
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        style={{ color: secondary, fontVariant: ['tabular-nums'] }}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`打开《${book.title}》播放页`}
+        onPress={onOpenFullscreen}
+        style={({ pressed }) => [styles.button, pressed && styles.pressed]}
       >
-        {index + 1} / {total} 段
-      </AppText>
-    </ReaderPlaybackBar>
+        <View style={styles.cover}>
+          <BookCover
+            title={book.title}
+            coverUrl={book.coverUrl}
+            width={coverSize}
+            height={coverSize}
+            borderRadius={coverSize / 2}
+          />
+        </View>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={paused ? '继续朗读' : '暂停朗读'}
+        onPress={onToggle}
+        style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+      >
+        <Toggle size={22} color={palette.text} fill={palette.text} />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="关闭播放器并停止朗读"
+        onPress={onStop}
+        style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+      >
+        <X size={20} color={palette.text} />
+      </Pressable>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  bar: {
+    position: 'absolute',
+    zIndex: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: 25,
+    padding: 3,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+  },
+  button: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+  cover: { width: coverSize, height: coverSize, borderRadius: coverSize / 2, overflow: 'hidden' },
+  pressed: { opacity: 0.5 },
+});

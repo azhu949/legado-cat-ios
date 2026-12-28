@@ -276,6 +276,8 @@ export interface ReaderSettingsState {
   volumeKeyPage: boolean;
   /** 阅读页屏幕方向：跟随系统 / 竖屏 / 横屏 / 反向竖屏 / 反向横屏 */
   screenOrientation: ReaderScreenOrientation;
+  showPageHeader: boolean;
+  showPageFooter: boolean;
   /** 沉浸阅读（工具栏隐藏）时隐藏状态栏 */
   hideStatusBar: boolean;
   /** 沉浸阅读时隐藏底部横条（iOS Home Indicator） */
@@ -358,6 +360,8 @@ export interface ReaderSettingsState {
   setSwipeVelocityThreshold: (value: number) => void;
   setVolumeKeyPage: (enabled: boolean) => void;
   setScreenOrientation: (orientation: ReaderScreenOrientation) => void;
+  setShowPageHeader: (enabled: boolean) => void;
+  setShowPageFooter: (enabled: boolean) => void;
   setHideStatusBar: (enabled: boolean) => void;
   setHideNavigationBar: (enabled: boolean) => void;
   /** 切换顶栏/底栏按钮显示；底栏外观按钮固定保留，且移除最后一个按钮时不生效 */
@@ -420,6 +424,8 @@ const defaultSettings = {
   swipeVelocityThreshold: SWIPE_VELOCITY_DEFAULT,
   volumeKeyPage: false,
   screenOrientation: READER_SCREEN_ORIENTATION_DEFAULT,
+  showPageHeader: true,
+  showPageFooter: true,
   hideStatusBar: true,
   hideNavigationBar: false,
   toolbarTopActions: [...READER_TOP_TOOLBAR_DEFAULT] as ReaderTopToolbarAction[],
@@ -861,6 +867,10 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
   setScreenOrientation: (screenOrientation) =>
     set({ screenOrientation: normalizeReaderScreenOrientation(screenOrientation) }),
 
+  setShowPageHeader: (showPageHeader) => set({ showPageHeader }),
+
+  setShowPageFooter: (showPageFooter) => set({ showPageFooter }),
+
   setHideStatusBar: (hideStatusBar) => set({ hideStatusBar }),
 
   setHideNavigationBar: (hideNavigationBar) => set({ hideNavigationBar }),
@@ -1004,6 +1014,8 @@ useReaderSettingsStore.subscribe((state, previous) => {
     state.swipeVelocityThreshold === previous.swipeVelocityThreshold &&
     state.volumeKeyPage === previous.volumeKeyPage &&
     state.screenOrientation === previous.screenOrientation &&
+    state.showPageHeader === previous.showPageHeader &&
+    state.showPageFooter === previous.showPageFooter &&
     state.hideStatusBar === previous.hideStatusBar &&
     state.hideNavigationBar === previous.hideNavigationBar &&
     state.toolbarTopActions === previous.toolbarTopActions &&
@@ -1060,6 +1072,8 @@ useReaderSettingsStore.subscribe((state, previous) => {
     swipeVelocityThreshold: state.swipeVelocityThreshold,
     volumeKeyPage: state.volumeKeyPage,
     screenOrientation: state.screenOrientation,
+    showPageHeader: state.showPageHeader,
+    showPageFooter: state.showPageFooter,
     hideStatusBar: state.hideStatusBar,
     hideNavigationBar: state.hideNavigationBar,
     toolbarTopActions: state.toolbarTopActions,

@@ -7,7 +7,7 @@
 
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import {
@@ -37,6 +37,7 @@ interface AutoReadPanelProps {
   bottomInset: number;
   accent: string;
   active: boolean;
+  paused: boolean;
   mode: AutoReadMode;
   manualMode: ReaderMode;
   /** 翻页间隔秒数；滚动方式下表示滚完一屏的秒数 */
@@ -46,6 +47,7 @@ interface AutoReadPanelProps {
   /** 睡眠定时的截止时间戳，null 表示未开启 */
   sleepUntil: number | null;
   onToggle: () => void;
+  onTogglePause: () => void;
   onModeChange: (mode: AutoReadMode) => void;
   onSecondsChange: (seconds: number) => void;
   onSleepChange: (minutes: number) => void;
@@ -113,12 +115,14 @@ export function AutoReadPanel({
   palette,
   bottomInset,
   active,
+  paused,
   mode,
   manualMode,
   seconds,
   sleepMinutes,
   sleepUntil,
   onToggle,
+  onTogglePause,
   onModeChange,
   onSecondsChange,
   onSleepChange,
@@ -126,6 +130,7 @@ export function AutoReadPanel({
 }: AutoReadPanelProps) {
   const colors = useReaderPanelColors(palette);
   const { navigation } = useReaderSettingsPages(visible, 'main');
+  const playbackLabel = active ? (paused ? '继续' : '暂停') : '开始自动阅读';
   const scrolling = (mode === 'follow' ? manualMode : mode) === 'scroll';
   const modeDescription =
     mode === 'follow'
@@ -145,25 +150,44 @@ export function AutoReadPanel({
       navigation={navigation}
       onClose={onClose}
     >
-      <Pressable
-        onPress={onToggle}
-        accessibilityRole="button"
-        accessibilityLabel={active ? '停止自动阅读' : '开始自动阅读'}
-        style={({ pressed }) => [
-          styles.playback,
-          { backgroundColor: active ? colors.control : colors.text },
-          pressed && styles.pressed,
-        ]}
-      >
-        <SymbolView
-          name={active ? 'stop.fill' : 'play.fill'}
-          size={16}
-          tintColor={active ? colors.danger : palette.background}
-        />
-        <AppText variant="headline" style={{ color: active ? colors.text : palette.background }}>
-          {active ? '停止自动阅读' : '开始自动阅读'}
-        </AppText>
-      </Pressable>
+      <View style={styles.playbackRow}>
+        <Pressable
+          onPress={active ? onTogglePause : onToggle}
+          accessibilityRole="button"
+          accessibilityLabel={active ? `${playbackLabel}自动阅读` : playbackLabel}
+          style={({ pressed }) => [
+            styles.playback,
+            { backgroundColor: colors.text },
+            pressed && styles.pressed,
+          ]}
+        >
+          <SymbolView
+            name={active && !paused ? 'pause.fill' : 'play.fill'}
+            size={16}
+            tintColor={palette.background}
+          />
+          <AppText variant="headline" style={{ color: palette.background }}>
+            {playbackLabel}
+          </AppText>
+        </Pressable>
+        {active ? (
+          <Pressable
+            onPress={onToggle}
+            accessibilityRole="button"
+            accessibilityLabel="停止自动阅读"
+            style={({ pressed }) => [
+              styles.playback,
+              { backgroundColor: colors.control },
+              pressed && styles.pressed,
+            ]}
+          >
+            <SymbolView name="stop.fill" size={16} tintColor={colors.danger} />
+            <AppText variant="headline" style={{ color: colors.text }}>
+              停止
+            </AppText>
+          </Pressable>
+        ) : null}
+      </View>
 
       <SettingsGroup colors={colors} header="翻页方式" footer={modeDescription} inset={false}>
         <ReaderSegmentedControl
@@ -205,7 +229,9 @@ export function AutoReadPanel({
 }
 
 const styles = StyleSheet.create({
+  playbackRow: { flexDirection: 'row', gap: 8 },
   playback: {
+    flex: 1,
     flexDirection: 'row',
     gap: 8,
     minHeight: 48,

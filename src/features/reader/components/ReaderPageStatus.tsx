@@ -1,25 +1,26 @@
 /**
- * 阅读页页脚。
- *
- * 左侧显示阅读进度（页码与全书百分比），中间显示章节名称，
- * 右侧显示系统时间、电量电池与百分比。
- * 普通模式显示原生页脚，仿真模式在 WebView 的卷纸下方显示同一份信息。
+ * 页眉左侧在章首显示书名，其余页显示章节名。页脚两端显示阅读进度和设备状态。
+ * 仿真模式在 WebView 的卷纸下方显示同一份信息。
  */
 
 import * as Battery from 'expo-battery';
+import { ChevronLeft } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { AppState, StyleSheet, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import type { ReaderPalette } from '@/theme/readerTheme';
 
 export const PAGE_STATUS_HEIGHT = 26;
+export const PAGE_HEADER_GAP = 6;
 
-interface ReaderPageStatusProps {
-  chapterTitle: string;
-  /** 左侧的进度文案 */
-  bottomLeft: string;
+interface PageBarProps {
   palette: ReaderPalette;
+  paddingHorizontal: number;
+}
+
+interface ReaderPageFooterProps extends PageBarProps {
+  progress: string;
   clock: string;
   batteryLevel: number | null;
 }
@@ -45,21 +46,18 @@ function BatteryGauge({ level, color }: { level: number; color: string }) {
 }
 
 /** 阅读模式切换时复用同一份时钟和电量订阅。 */
-export function useReaderDeviceStatus() {
+export function useReaderDeviceStatus(enabled: boolean) {
   const [clock, setClock] = useState(() => formatClock(new Date()));
   const [batteryLevel, setBatteryLevel] = useState<number | null>(null);
 
   useEffect(() => {
-    const timer = setInterval(() => setClock(formatClock(new Date())), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
+    if (!enabled) return;
     let active = true;
 
     // expo-battery 在 Android 上只在电量过低/恢复这两个事件里回调，
     // 平时不会推送逐格变化，所以这里主动轮询，避免页脚一直停留在进入阅读页时的数值。
-    const refreshLevel = () => {
+    const refreshStatus = () => {
+      setClock(formatClock(new Date()));
       Battery.getBatteryLevelAsync()
         .then((level) => {
           if (active && level >= 0) {
@@ -69,8 +67,8 @@ export function useReaderDeviceStatus() {
         .catch(() => undefined);
     };
 
-    refreshLevel();
-    const timer = setInterval(refreshLevel, 30_000);
+    refreshStatus();
+    const timer = setInterval(refreshStatus, 30_000);
 
     const subscription = (() => {
       try {
@@ -86,7 +84,7 @@ export function useReaderDeviceStatus() {
 
     const appStateSubscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
-        refreshLevel();
+        refreshStatus();
       }
     });
 
@@ -96,30 +94,54 @@ export function useReaderDeviceStatus() {
       subscription?.remove();
       appStateSubscription.remove();
     };
-  }, []);
+  }, [enabled]);
 
   return { clock, batteryLevel };
 }
 
-export function ReaderPageStatus({
-  chapterTitle,
-  bottomLeft,
+export function ReaderPageHeader({
+  title,
   palette,
+  paddingHorizontal,
+  onBack,
+}: PageBarProps & { title: string; onBack: () => void }) {
+  return (
+    <View style={[styles.header, { paddingHorizontal }]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="返回"
+        onPress={onBack}
+        hitSlop={8}
+        style={({ pressed }) => [styles.back, pressed && styles.pressed]}
+      >
+        <ChevronLeft size={16} color={palette.mutedText} />
+      </Pressable>
+      <AppText
+        style={[styles.headerTitle, styles.left, { color: palette.mutedText }]}
+        numberOfLines={1}
+      >
+        {title}
+      </AppText>
+    </View>
+  );
+}
+
+export function ReaderPageFooter({
+  progress,
+  palette,
+  paddingHorizontal,
   clock,
   batteryLevel,
-}: ReaderPageStatusProps) {
+}: ReaderPageFooterProps) {
   const textStyle = [styles.text, { color: palette.mutedText }];
   const batteryLabel = batteryLevel === null ? '' : `${Math.round(batteryLevel * 100)}%`;
 
   return (
-    <View style={styles.bar}>
-      <AppText style={[...textStyle, styles.cell, styles.left]} numberOfLines={1}>
-        {bottomLeft}
+    <View style={[styles.footer, { paddingHorizontal }]}>
+      <AppText style={[...textStyle, styles.left]} numberOfLines={1}>
+        {progress}
       </AppText>
-      <AppText style={[...textStyle, styles.cell, styles.center]} numberOfLines={1}>
-        {chapterTitle}
-      </AppText>
-      <View style={[styles.cell, styles.right]}>
+      <View style={styles.right}>
         <AppText style={textStyle} numberOfLines={1}>
           {clock}
         </AppText>
@@ -137,7 +159,27 @@ export function ReaderPageStatus({
 }
 
 const styles = StyleSheet.create({
-  bar: {
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: PAGE_STATUS_HEIGHT + PAGE_HEADER_GAP,
+    paddingBottom: PAGE_HEADER_GAP,
+  },
+  headerTitle: {
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  back: {
+    width: 24,
+    height: PAGE_STATUS_HEIGHT,
+    marginLeft: -6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pressed: {
+    opacity: 0.5,
+  },
+  footer: {
     flexDirection: 'row',
     alignItems: 'center',
     height: PAGE_STATUS_HEIGHT,
@@ -147,14 +189,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 16,
   },
-  cell: {
-    flex: 1,
-  },
   left: {
+    flex: 1,
     textAlign: 'left',
-  },
-  center: {
-    textAlign: 'center',
   },
   right: {
     flexDirection: 'row',

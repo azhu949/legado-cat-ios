@@ -40,7 +40,13 @@ import type { ReaderPalette } from '@/theme/readerTheme';
 import { buildBlocksHtml, measureBlocksTextLength } from '../web/buildBlocksHtml';
 import { READER_DOCUMENT } from '../web/readerDocument';
 import type { ReaderPageStart } from '../tts/pageSpeech';
-import { PAGE_STATUS_HEIGHT, ReaderPageStatus, useReaderDeviceStatus } from './ReaderPageStatus';
+import {
+  PAGE_HEADER_GAP,
+  PAGE_STATUS_HEIGHT,
+  ReaderPageFooter,
+  ReaderPageHeader,
+  useReaderDeviceStatus,
+} from './ReaderPageStatus';
 
 export type WebPageTurnMode = 'slide' | 'cover' | 'simulation' | 'scroll';
 type AutoPageAnimation = Exclude<WebPageTurnMode, 'scroll'> | 'none';
@@ -254,10 +260,11 @@ interface WebReaderViewProps {
   fontSize: number;
   lineHeight: number;
   paddingHorizontal: number;
-  /** 整屏卷页时，正文避开系统安全区与常驻页脚的距离。 */
+  /** 整屏卷页时，正文避开系统安全区、页眉与页脚的距离。 */
   paperInsets?: EdgeInsets;
-  footerTitle: string;
-  footerProgress: string;
+  /** null 表示隐藏对应区域。分页尚未完成时进度为空字符串，仍显示时间与电量。 */
+  headerTitle: string | null;
+  footerProgress: string | null;
   paragraphSpacing: number;
   firstLineIndent: number;
   fullJustify: boolean;
@@ -306,6 +313,7 @@ interface WebReaderViewProps {
   onUserTurn?: (info: WebUserTurnInfo) => void;
   /** 仿真卷页的拖动、落页和取消进度 */
   onTurn?: (info: WebTurnInfo) => void;
+  onBack: () => void;
   onToggleChrome: () => void;
   onOpenReview: (url: string, kind: ReaderReviewKind, context: ReaderReviewContext) => void;
   onOpenImage?: (info: ReaderImageInfo) => void;
@@ -340,7 +348,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
     lineHeight,
     paddingHorizontal,
     paperInsets,
-    footerTitle,
+    headerTitle,
     footerProgress,
     paragraphSpacing,
     firstLineIndent,
@@ -370,6 +378,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
     onAutoScrollStop,
     onUserTurn,
     onTurn,
+    onBack,
     onToggleChrome,
     onOpenReview,
     onOpenImage,
@@ -474,22 +483,23 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
     webRef.current?.injectJavaScript(script);
   }, []);
 
-  // 页脚内容独立更新，时钟、电量或进度变化都不触发正文重排或中断卷页。
-  const { clock, batteryLevel } = useReaderDeviceStatus();
-  const sendPaperFooter = useCallback(() => {
+  // 页眉与页脚内容独立更新，时钟、电量或进度变化都不触发正文重排或中断卷页。
+  const { clock, batteryLevel } = useReaderDeviceStatus(footerProgress !== null);
+  const sendPaperStatus = useCallback(() => {
     if (!readyRef.current || !paperInsets) return;
     inject(
-      `window.__reader.setPaperFooter(${toScriptArgument({
-        title: footerTitle,
+      `window.__reader.setPaperStatus(${toScriptArgument({
+        title: headerTitle,
         progress: footerProgress,
         clock,
         batteryLevel,
         height: PAGE_STATUS_HEIGHT,
+        headerGap: PAGE_HEADER_GAP,
       })}); true;`,
     );
-  }, [batteryLevel, clock, footerProgress, footerTitle, inject, paperInsets]);
+  }, [batteryLevel, clock, footerProgress, headerTitle, inject, paperInsets]);
 
-  useEffect(sendPaperFooter, [sendPaperFooter]);
+  useEffect(sendPaperStatus, [sendPaperStatus]);
 
   // 导入字体只在变化或重新注入正文后下发，避免把大段 base64 反复送进 Web
   const customFontRef = useRef<string | null>(customFontData);
@@ -885,7 +895,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
         sendAnimationDuration();
         sendGestureThresholds();
         sendContent();
-        sendPaperFooter();
+        sendPaperStatus();
         return;
       }
 
@@ -1032,6 +1042,11 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
         return;
       }
 
+      if (type === 'headerBack' && paperInsets && headerTitle !== null) {
+        onBack();
+        return;
+      }
+
       if (type === 'chrome') {
         onToggleChrome();
         return;
@@ -1067,7 +1082,9 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
     [
       contentKey,
       getChapterPreview,
+      headerTitle,
       inject,
+      onBack,
       onBoundary,
       onLayoutInfo,
       onOpenImage,
@@ -1081,6 +1098,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       onTurn,
       onToggleChrome,
       onTapAction,
+      paperInsets,
       sendBackgroundImage,
       sendClickActions,
       sendGestureActions,
@@ -1088,7 +1106,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       sendGestureThresholds,
       sendContent,
       sendCustomFont,
-      sendPaperFooter,
+      sendPaperStatus,
       sendHighlights,
       sendTagMarks,
     ],
@@ -1098,6 +1116,14 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
 
   return (
     <View style={styles.container}>
+      {!paperInsets && headerTitle !== null ? (
+        <ReaderPageHeader
+          title={headerTitle}
+          onBack={onBack}
+          palette={palette}
+          paddingHorizontal={paddingHorizontal}
+        />
+      ) : null}
       <WebView
         key={chapterTheme}
         incognito={Boolean(chapterTheme)}
@@ -1120,16 +1146,14 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
         style={{ backgroundColor: palette.background }}
         containerStyle={{ backgroundColor: palette.background }}
       />
-      {!paperInsets ? (
-        <View style={{ paddingHorizontal }}>
-          <ReaderPageStatus
-            chapterTitle={footerTitle}
-            bottomLeft={footerProgress}
-            palette={palette}
-            clock={clock}
-            batteryLevel={batteryLevel}
-          />
-        </View>
+      {!paperInsets && footerProgress !== null ? (
+        <ReaderPageFooter
+          progress={footerProgress}
+          palette={palette}
+          paddingHorizontal={paddingHorizontal}
+          clock={clock}
+          batteryLevel={batteryLevel}
+        />
       ) : null}
     </View>
   );

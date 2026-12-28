@@ -1,0 +1,7 @@
+{
+  "name": "readflow-speech-media",
+  "version": "1.0.0",
+  "description": "System media controls for ReadFlow narration",
+  "private": true,
+  "license": "MIT"
+}

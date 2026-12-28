@@ -341,6 +341,10 @@ export function ReaderSettingsPanel({
   const setVolumeKeyPage = useReaderSettingsStore((state) => state.setVolumeKeyPage);
   const screenOrientation = useReaderSettingsStore((state) => state.screenOrientation);
   const setScreenOrientation = useReaderSettingsStore((state) => state.setScreenOrientation);
+  const showPageHeader = useReaderSettingsStore((state) => state.showPageHeader);
+  const setShowPageHeader = useReaderSettingsStore((state) => state.setShowPageHeader);
+  const showPageFooter = useReaderSettingsStore((state) => state.showPageFooter);
+  const setShowPageFooter = useReaderSettingsStore((state) => state.setShowPageFooter);
   const hideStatusBar = useReaderSettingsStore((state) => state.hideStatusBar);
   const setHideStatusBar = useReaderSettingsStore((state) => state.setHideStatusBar);
   const hideNavigationBar = useReaderSettingsStore((state) => state.hideNavigationBar);
@@ -974,6 +978,21 @@ export function ReaderSettingsPanel({
           label="跟随系统外观"
           value={followSystemAppearance}
           onValueChange={setFollowSystemAppearance}
+        />
+      </SettingsGroup>
+
+      <SettingsGroup colors={colors} header="页眉与页脚">
+        <SettingsSwitchRow
+          colors={colors}
+          label="显示页眉"
+          value={showPageHeader}
+          onValueChange={setShowPageHeader}
+        />
+        <SettingsSwitchRow
+          colors={colors}
+          label="显示页脚"
+          value={showPageFooter}
+          onValueChange={setShowPageFooter}
         />
       </SettingsGroup>
 

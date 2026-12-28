@@ -176,6 +176,8 @@ export interface PersistedReaderSettings {
   volumeKeyPage: boolean;
   /** 阅读页屏幕方向：跟随系统 / 竖屏 / 横屏 / 反向竖屏 / 反向横屏 */
   screenOrientation: ReaderScreenOrientation;
+  showPageHeader: boolean;
+  showPageFooter: boolean;
   /** 沉浸阅读（工具栏隐藏）时隐藏状态栏 */
   hideStatusBar: boolean;
   /** 沉浸阅读时隐藏底部横条（iOS Home Indicator） */
@@ -548,6 +550,8 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
       swipeVelocityThreshold: normalizeSwipeVelocityThreshold(value.swipeVelocityThreshold),
       volumeKeyPage: value.volumeKeyPage === true,
       screenOrientation: normalizeReaderScreenOrientation(value.screenOrientation),
+      showPageHeader: value.showPageHeader !== false,
+      showPageFooter: value.showPageFooter !== false,
       hideStatusBar: typeof value.hideStatusBar === 'boolean' ? value.hideStatusBar : true,
       hideNavigationBar: value.hideNavigationBar === true,
       toolbarTopActions: toolbarLayout.top,

@@ -92,13 +92,15 @@ import {
   ReaderGlassButton,
   ReaderToolbarButton,
 } from '@/features/reader/components/ReaderGlass';
-import { PAGE_STATUS_HEIGHT } from '@/features/reader/components/ReaderPageStatus';
+import { PAGE_HEADER_GAP, PAGE_STATUS_HEIGHT } from '@/features/reader/components/ReaderPageStatus';
 import { ReaderImageViewer } from '@/features/reader/components/ReaderImageViewer';
 import { ReaderSettingsPanel } from '@/features/reader/components/ReaderSettingsPanel';
 import { ReplaceHitsPanel } from '@/features/reader/components/ReplaceHitsPanel';
 import { TtsBar } from '@/features/reader/components/TtsBar';
 import { TtsFullscreen } from '@/features/reader/components/TtsFullscreen';
-import { TtsPanel } from '@/features/reader/components/TtsPanel';
+import { EDGE_VOICES } from '@/features/reader/tts/edgeVoices';
+import type { SpeechPosition } from '@/features/reader/tts/speechTimeline';
+import { TtsPanel, type TtsPage } from '@/features/reader/components/TtsPanel';
 import {
   WebReaderView,
   type ReaderLayoutInfo,
@@ -198,7 +200,6 @@ import {
   subscribeVolumeKeyPaging,
 } from '@/services/volumeKeyPaging';
 import {
-  SPEECH_ENGINE_LABELS,
   useReaderSettingsStore,
   type ReaderMode,
   type ResolvedAutoReadMode,
@@ -465,6 +466,8 @@ export default function ReaderScreen() {
   const swipeVelocityThreshold = useReaderSettingsStore((state) => state.swipeVelocityThreshold);
   const volumeKeyPage = useReaderSettingsStore((state) => state.volumeKeyPage);
   const screenOrientation = useReaderSettingsStore((state) => state.screenOrientation);
+  const showPageHeader = useReaderSettingsStore((state) => state.showPageHeader);
+  const showPageFooter = useReaderSettingsStore((state) => state.showPageFooter);
   const hideStatusBar = useReaderSettingsStore((state) => state.hideStatusBar);
   const hideNavigationBar = useReaderSettingsStore((state) => state.hideNavigationBar);
   const toolbarTopActions = useReaderSettingsStore((state) => state.toolbarTopActions);
@@ -678,15 +681,6 @@ export default function ReaderScreen() {
   const statusBarHidden = isFocused && ((hideStatusBar && !chromeVisible) || videoFullscreen);
   const homeIndicatorHidden =
     isFocused && ((hideNavigationBar && !chromeVisible) || videoFullscreen);
-  const screenOptions = useMemo(
-    () => ({
-      autoHideHomeIndicator: homeIndicatorHidden,
-      // 由原生 Stack 管理状态栏，避免页面内 StatusBar 与导航容器互相覆盖。
-      statusBarHidden,
-      statusBarAnimation: 'fade' as const,
-    }),
-    [homeIndicatorHidden, statusBarHidden],
-  );
   const [refreshing, setRefreshing] = useState(false);
   /** 正文编辑面板：打开时锁定当前章节与打开时的正文 */
   const [editorTarget, setEditorTarget] = useState<{
@@ -713,6 +707,7 @@ export default function ReaderScreen() {
   const [webStartPage, setWebStartPage] = useState<number | 'last'>(0);
   const [webStartRatio, setWebStartRatio] = useState(0);
   const [scrollPercent, setScrollPercent] = useState(0);
+  const [scrollAtTop, setScrollAtTop] = useState(true);
   const [bookmarkState, setBookmarkState] = useState<{
     bookId: string;
     items: Bookmark[];
@@ -757,6 +752,8 @@ export default function ReaderScreen() {
   const autoReading = autoReadState === 'running' && !catalogOpen;
   const [autoReadOpen, setAutoReadOpen] = useState(false);
   const [ttsOpen, setTtsOpen] = useState(false);
+  const [ttsPage, setTtsPage] = useState<TtsPage>('main');
+  const [ttsSwitching, setTtsSwitching] = useState(false);
   const [ttsFullscreenOpen, setTtsFullscreenOpen] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [sleepUntil, setSleepUntil] = useState<number | null>(null);
@@ -784,14 +781,13 @@ export default function ReaderScreen() {
   const scrollStartBlockRef = useRef(0);
   /** 跨章续读时新章正文尚未注入，首段定位交给 onReady */
   const skipSpeechLocateRef = useRef(false);
-  /** 手动切章时朗读正在进行：新章正文就绪后从章首继续朗读 */
-  const pendingChapterSpeechRef = useRef(false);
+  /** 手动切章时保留播放状态，暂停时按新章的实际落点准备队列。 */
+  const pendingChapterSpeechRef = useRef<'playing' | 'paused' | null>(null);
   /** 朗读指令代次：用户开始或停止朗读时推进，用于作废过期的切章续读意图 */
   const speechEpochRef = useRef(0);
-  /** Web 排版回传的每页页首位置，按页朗读据此切分队列 */
-  const pageStartsRef = useRef<ReaderPageStart[]>([]);
-  /** 等待新章节排版回传页首位置的调用方 */
-  const pageStartsWaitersRef = useRef<((starts: ReaderPageStart[]) => void)[]>([]);
+  /** 新章排版后的实际落点和页首表，滚动模式只有落点。 */
+  const speechLayoutRef = useRef<ReaderLayoutInfo | null>(null);
+  const speechLayoutWaitersRef = useRef<((layout: ReaderLayoutInfo | null) => void)[]>([]);
   /** 当前朗读队列是否按页切分 */
   const speechPageModeRef = useRef(false);
   /** 按页朗读当前所在页码 */
@@ -836,23 +832,22 @@ export default function ReaderScreen() {
   /** 当前屏幕方向设置，供聚焦时立即应用 */
   const screenOrientationRef = useRef(screenOrientation);
 
-  /** 清除当前章的页首位置；换章后等待新排版回传 */
-  const clearPageStarts = useCallback(() => {
-    pageStartsRef.current = [];
+  /** 换章或切换排版模式后，等待新正文回传位置。 */
+  const clearSpeechLayout = useCallback(() => {
+    speechLayoutRef.current = null;
     setWebLayout((previous) => ({ ...previous, pageStarts: [] }));
   }, []);
 
-  /** 等 Web 回传新章节的页首位置（超时返回空数组，由调用方回退段落朗读） */
-  const waitForPageStarts = useCallback((): Promise<ReaderPageStart[]> => {
-    if (pageStartsRef.current.length > 0) {
-      return Promise.resolve(pageStartsRef.current);
+  const waitForSpeechLayout = useCallback((): Promise<ReaderLayoutInfo | null> => {
+    if (speechLayoutRef.current) {
+      return Promise.resolve(speechLayoutRef.current);
     }
 
     return new Promise((resolve) => {
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
 
-      const finish = (starts: ReaderPageStart[]) => {
+      const finish = (layout: ReaderLayoutInfo | null) => {
         if (settled) {
           return;
         }
@@ -863,14 +858,14 @@ export default function ReaderScreen() {
           clearTimeout(timer);
         }
 
-        pageStartsWaitersRef.current = pageStartsWaitersRef.current.filter(
+        speechLayoutWaitersRef.current = speechLayoutWaitersRef.current.filter(
           (item) => item !== finish,
         );
-        resolve(starts);
+        resolve(layout);
       };
 
-      timer = setTimeout(() => finish([]), 3000);
-      pageStartsWaitersRef.current.push(finish);
+      timer = setTimeout(() => finish(null), 3000);
+      speechLayoutWaitersRef.current.push(finish);
     });
   }, []);
 
@@ -1090,6 +1085,7 @@ export default function ReaderScreen() {
         chapterIndexRef.current = initialChapterIndex;
         setWebStartPage(data.initialParagraphIndex ?? 0);
         setWebStartRatio(resumeScrollRatio);
+        setScrollAtTop(resumeScrollRatio === 0);
         scrollRatioRef.current = resumeScrollRatio;
         scrollPercentRef.current = Math.round(resumeScrollRatio * 100);
         setScrollPercent(scrollPercentRef.current);
@@ -1867,162 +1863,165 @@ export default function ReaderScreen() {
    * 直接取下一章正文并更新章节状态，再把新队列交给 useReaderTts 接着播，
    * 不走 goToChapter 的停止逻辑，滚动与分页两种模式都适用。
    */
-  const handleTtsQueueEnd = useCallback(async (): Promise<ReaderTtsParagraph[] | null> => {
-    // 按页朗读：先把当前页读完，再翻到下一页停顿一下继续读
-    if (readAloudByPageRef.current && isPagedRef.current && speechPageModeRef.current) {
-      const nextPage = buildSpeechPageQueue(
-        ttsParagraphs,
-        pageStartsRef.current,
-        speechPageIndexRef.current + 1,
-      );
+  const handleTtsQueueEnd = useCallback(
+    async (valid: () => boolean): Promise<ReaderTtsParagraph[] | null> => {
+      // 按页朗读：先把当前页读完，再翻到下一页停顿一下继续读
+      if (readAloudByPageRef.current && isPagedRef.current && speechPageModeRef.current) {
+        const nextPage = buildSpeechPageQueue(
+          ttsParagraphs,
+          speechLayoutRef.current?.pageStarts ?? [],
+          speechPageIndexRef.current + 1,
+        );
 
-      if (nextPage) {
-        speechPageIndexRef.current = nextPage.pageIndex;
-        webReaderRef.current?.goToPage(nextPage.pageIndex);
-        await new Promise<void>((resolve) => setTimeout(resolve, PAGE_SPEECH_TURN_PAUSE_MS));
-        return nextPage.paragraphs;
+        if (nextPage) {
+          webReaderRef.current?.goToPage(nextPage.pageIndex);
+          await new Promise<void>((resolve) => setTimeout(resolve, PAGE_SPEECH_TURN_PAUSE_MS));
+          if (!valid()) return null;
+          speechPageIndexRef.current = nextPage.pageIndex;
+          return nextPage.paragraphs;
+        }
       }
-    }
 
-    const current = sessionRef.current;
+      const current = sessionRef.current;
 
-    if (!current) {
-      return null;
-    }
-
-    let baselineIndex = chapterIndexRef.current;
-    let nextIndex = baselineIndex + 1;
-
-    while (nextIndex < current.chapters.length) {
-      const chapter = current.chapters[nextIndex];
-
-      if (!chapter) {
+      if (!current) {
         return null;
       }
 
-      let text: string | null = null;
+      let baselineIndex = chapterIndexRef.current;
+      let nextIndex = baselineIndex + 1;
 
-      try {
-        const cached = chapterCacheRef.current.get(chapter.id);
-        text =
-          cached === undefined
-            ? await loadChapterContent({
-                book: current.book,
-                chapter,
-                isCurrent: () => isCurrentChapterTheme(current.chapterThemeFingerprint),
-                onChapterUpdate: (patch) => applyChapterUpdateToSession(chapter.id, patch),
-                onSourceAction: (action) =>
-                  dispatchReaderSourceActionRef.current(action, chapter.id),
-              })
-            : cached;
-        if (!isCurrentChapterTheme(current.chapterThemeFingerprint)) return null;
-        chapterCacheRef.current.set(chapter.id, current.chapterThemeFingerprint ? undefined : text);
-      } catch {
-        return null;
-      }
+      while (nextIndex < current.chapters.length) {
+        const chapter = current.chapters[nextIndex];
 
-      // 加载期间用户自己换了章：放弃续读，避免覆盖当前正文
-      if (chapterIndexRef.current !== baselineIndex) {
-        return null;
-      }
-
-      if (text === null) {
-        return null;
-      }
-
-      const nextFormatted = formatChapterContent(chapter.title, text, {
-        chineseTypography,
-        bookName: current.book.title,
-      });
-      const nextDisplay = applyReplaceRulesToFormatted(
-        nextFormatted,
-        replaceRules,
-        replaceDisabledIds ?? [],
-      ).formatted;
-      const paragraphs = buildTtsParagraphs(nextDisplay);
-
-      speechPageModeRef.current = false;
-      clearPageStarts();
-      setChapterContent({ chapterId: chapter.id, text, error: null });
-      setWebStartPage(0);
-      setWebStartRatio(0);
-      scrollRatioRef.current = 0;
-      scrollPercentRef.current = 0;
-      setScrollPercent(0);
-      // 朗读自动续读换章时中止仍在运行的图片点击脚本
-      abortImageAction();
-      chapterIndexRef.current = nextIndex;
-      setChapterIndex(nextIndex);
-
-      void saveReadingProgress({
-        bookId: current.book.id,
-        chapterId: chapter.id,
-        chapterTitle: chapter.title,
-        chapterIndex: nextIndex,
-        totalChapters: current.chapters.length,
-        paragraphIndex: 0,
-        scrollRatio: 0,
-        readingSeconds: takeReadingSeconds(false),
-      }).catch(() => undefined);
-
-      if (paragraphs.length > 0) {
-        if (readAloudByPageRef.current && isPagedRef.current) {
-          const starts = await waitForPageStarts();
-
-          // 等排版期间用户又换了章，放弃这次续读
-          if (chapterIndexRef.current !== nextIndex) {
-            return null;
-          }
-
-          const firstPage = buildSpeechPageQueue(paragraphs, starts, 0);
-
-          if (firstPage) {
-            speechPageModeRef.current = true;
-            speechPageIndexRef.current = firstPage.pageIndex;
-
-            if (firstPage.pageIndex !== 0) {
-              webReaderRef.current?.goToPage(firstPage.pageIndex);
-            }
-
-            return firstPage.paragraphs;
-          }
+        if (!chapter) {
+          return null;
         }
 
+        let text: string | null = null;
+
+        try {
+          const cached = chapterCacheRef.current.get(chapter.id);
+          text =
+            cached === undefined
+              ? await loadChapterContent({
+                  book: current.book,
+                  chapter,
+                  isCurrent: () => isCurrentChapterTheme(current.chapterThemeFingerprint),
+                  onChapterUpdate: (patch) => applyChapterUpdateToSession(chapter.id, patch),
+                  onSourceAction: (action) =>
+                    dispatchReaderSourceActionRef.current(action, chapter.id),
+                })
+              : cached;
+          if (!isCurrentChapterTheme(current.chapterThemeFingerprint)) return null;
+          chapterCacheRef.current.set(
+            chapter.id,
+            current.chapterThemeFingerprint ? undefined : text,
+          );
+        } catch {
+          return null;
+        }
+
+        // 加载期间用户自己换了章：放弃续读，避免覆盖当前正文
+        if (!valid() || chapterIndexRef.current !== baselineIndex) {
+          return null;
+        }
+
+        if (text === null) {
+          return null;
+        }
+
+        const nextFormatted = formatChapterContent(chapter.title, text, {
+          chineseTypography,
+          bookName: current.book.title,
+        });
+        const nextDisplay = applyReplaceRulesToFormatted(
+          nextFormatted,
+          replaceRules,
+          replaceDisabledIds ?? [],
+        ).formatted;
+        const paragraphs = buildTtsParagraphs(nextDisplay);
+
         speechPageModeRef.current = false;
-        skipSpeechLocateRef.current = true;
-        return paragraphs;
+        clearSpeechLayout();
+        setChapterContent({ chapterId: chapter.id, text, error: null });
+        setWebStartPage(0);
+        setWebStartRatio(0);
+        setScrollAtTop(true);
+        scrollRatioRef.current = 0;
+        scrollPercentRef.current = 0;
+        setScrollPercent(0);
+        // 朗读自动续读换章时中止仍在运行的图片点击脚本
+        abortImageAction();
+        chapterIndexRef.current = nextIndex;
+        setChapterIndex(nextIndex);
+
+        void saveReadingProgress({
+          bookId: current.book.id,
+          chapterId: chapter.id,
+          chapterTitle: chapter.title,
+          chapterIndex: nextIndex,
+          totalChapters: current.chapters.length,
+          paragraphIndex: 0,
+          scrollRatio: 0,
+          readingSeconds: takeReadingSeconds(false),
+        }).catch(() => undefined);
+
+        if (paragraphs.length > 0) {
+          if (readAloudByPageRef.current && isPagedRef.current) {
+            const layout = await waitForSpeechLayout();
+
+            // 等排版期间用户又换了章，放弃这次续读
+            if (!valid() || chapterIndexRef.current !== nextIndex) {
+              return null;
+            }
+
+            const firstPage = buildSpeechPageQueue(paragraphs, layout?.pageStarts ?? [], 0);
+
+            if (firstPage) {
+              speechPageModeRef.current = true;
+              speechPageIndexRef.current = firstPage.pageIndex;
+
+              if (firstPage.pageIndex !== 0) {
+                webReaderRef.current?.goToPage(firstPage.pageIndex);
+              }
+
+              return firstPage.paragraphs;
+            }
+          }
+
+          speechPageModeRef.current = false;
+          skipSpeechLocateRef.current = true;
+          return paragraphs;
+        }
+
+        // 空章（只有图片或分隔线）继续往后找
+        baselineIndex = nextIndex;
+        nextIndex += 1;
       }
 
-      // 空章（只有图片或分隔线）继续往后找
-      baselineIndex = nextIndex;
-      nextIndex += 1;
-    }
+      return null;
+    },
+    [
+      abortImageAction,
+      chineseTypography,
+      clearSpeechLayout,
+      applyChapterUpdateToSession,
+      replaceDisabledIds,
+      replaceRules,
+      takeReadingSeconds,
+      ttsParagraphs,
+      waitForSpeechLayout,
+    ],
+  );
 
-    return null;
-  }, [
-    abortImageAction,
-    chineseTypography,
-    clearPageStarts,
-    applyChapterUpdateToSession,
-    replaceDisabledIds,
-    replaceRules,
-    takeReadingSeconds,
-    ttsParagraphs,
-    waitForPageStarts,
-  ]);
-
-  const httpTtsConfig = useMemo(() => {
-    const engine = httpTtsEngines.find((item) => item.id === httpTtsEngineId) ?? httpTtsEngines[0];
-
-    return {
-      url: engine?.url ?? '',
-      method: engine?.method ?? ('GET' as const),
-      headers: engine?.headers ?? '',
-      body: engine?.body ?? '',
-    };
-  }, [httpTtsEngineId, httpTtsEngines]);
+  const httpTtsConfig =
+    httpTtsEngines.find((item) => item.id === httpTtsEngineId) ?? httpTtsEngines[0];
+  const needsHttpEngine = speechEngine === 'http' && !httpTtsConfig?.url.trim();
 
   const tts = useReaderTts(speechRate, {
+    bookTitle: session?.book.title,
+    chapterTitle: currentChapter?.title || `第 ${chapterIndex + 1} 章`,
     engine: speechEngine,
     voiceId: speechVoiceId,
     edgeVoiceId,
@@ -2044,10 +2043,23 @@ export default function ReaderScreen() {
     current: currentSpeechParagraph,
   } = tts;
 
+  const playerVisible = ttsFullscreenOpen && (tts.active || ttsSwitching);
+  const screenOptions = useMemo(
+    () => ({
+      autoHideHomeIndicator: homeIndicatorHidden,
+      // 播放页内左右滑动切换封面和原文，避免从屏幕边缘滑动时退出整个阅读器。
+      gestureEnabled: !playerVisible,
+      statusBarHidden,
+      statusBarAnimation: 'fade' as const,
+    }),
+    [homeIndicatorHidden, playerVisible, statusBarHidden],
+  );
+
   /** 作废尚未执行的切章续读意图 */
   const invalidatePendingChapterSpeech = useCallback(() => {
     speechEpochRef.current += 1;
-    pendingChapterSpeechRef.current = false;
+    pendingChapterSpeechRef.current = null;
+    setTtsSwitching(false);
   }, []);
 
   /** 用户停止朗读时一并作废等待中的切章续读并收起全屏听书 */
@@ -2122,20 +2134,25 @@ export default function ReaderScreen() {
     void restartSpeech();
   }, [restartSpeech, speechRate, tts.active]);
 
-  // 音色变化后重读当前段，让新音色立即生效（HTTP 引擎不使用音色）
-  const lastSpeechVoiceKeyRef = useRef(`${speechVoiceId}|${edgeVoiceId}`);
+  // 同一 HTTP 接口也可能被原地编辑，恢复时不能继续播放旧接口的缓存音频。
+  const voiceKey =
+    speechEngine === 'http'
+      ? httpTtsConfig
+      : speechEngine === 'edge'
+        ? `edge:${edgeVoiceId}`
+        : `system:${speechVoiceId}`;
+  const lastSpeechVoiceKeyRef = useRef(voiceKey);
 
   useEffect(() => {
-    const nextKey = `${speechVoiceId}|${edgeVoiceId}`;
     const previousKey = lastSpeechVoiceKeyRef.current;
-    lastSpeechVoiceKeyRef.current = nextKey;
+    lastSpeechVoiceKeyRef.current = voiceKey;
 
-    if (previousKey === nextKey || !tts.active || speechEngine === 'http') {
+    if (previousKey === voiceKey || !tts.active) {
       return;
     }
 
     void restartSpeech();
-  }, [edgeVoiceId, restartSpeech, speechEngine, speechVoiceId, tts.active]);
+  }, [voiceKey, restartSpeech, tts.active]);
 
   // 停止朗读后清掉 Web 正文里的高亮
   useEffect(() => {
@@ -2157,7 +2174,7 @@ export default function ReaderScreen() {
     dictSheetOpen ||
     autoReadOpen ||
     ttsOpen ||
-    (ttsFullscreenOpen && tts.active) ||
+    playerVisible ||
     reviewState !== null ||
     viewerImage !== null ||
     extrasOpen ||
@@ -2236,11 +2253,11 @@ export default function ReaderScreen() {
       // 确认要切换章节后，中止旧章节仍在运行的图片点击脚本
       abortImageAction();
       chapterLoadingRef.current = true;
-      // 朗读进行中手动切章：新章正文就绪后接着读，暂停状态则保持停止
-      const resumeSpeech = tts.active && !tts.paused;
+      // 保留播放页和暂停意图，正文载入后再用新章队列替换。
+      const speechState = tts.active ? (tts.paused ? 'paused' : 'playing') : null;
+      setTtsSwitching(Boolean(speechState));
       stopSpeechRaw();
-      setTtsFullscreenOpen(false);
-      pendingChapterSpeechRef.current = false;
+      pendingChapterSpeechRef.current = null;
       speechEpochRef.current += 1;
       const speechEpoch = speechEpochRef.current;
       speechPageModeRef.current = false;
@@ -2278,9 +2295,13 @@ export default function ReaderScreen() {
         chapterLoadingRef.current = false;
       }
 
-      if (!isCurrent()) return false;
+      if (!isCurrent()) {
+        if (speechEpochRef.current === speechEpoch) setTtsSwitching(false);
+        return false;
+      }
       const playbackFallback =
         text === null && (isAudioBook || isVideoBook) ? chapterPlaybackFallback(chapter) : null;
+      if (text === null && speechEpochRef.current === speechEpoch) setTtsSwitching(false);
       if (fromBoundary && text === null && !playbackFallback) {
         Alert.alert('无法切换章节', error ?? '请稍后重试');
         return false;
@@ -2296,7 +2317,7 @@ export default function ReaderScreen() {
       ) {
         chapterCacheRef.current.set(activeContent.chapterId, activeContent.text);
       }
-      clearPageStarts();
+      clearSpeechLayout();
       setChapterContent({ chapterId: chapter.id, text, error });
 
       if (text === null && !playbackFallback) {
@@ -2304,12 +2325,13 @@ export default function ReaderScreen() {
       }
 
       pendingChapterSpeechRef.current =
-        speechEpochRef.current === speechEpoch && resumeSpeech && text !== null;
+        speechEpochRef.current === speechEpoch && text !== null ? speechState : null;
       // 滚动模式用比例定位：下一章从章首开始，上一章停在章末
       setWebStartPage(
         targetPage === 'last' ? 'last' : typeof targetPage === 'number' ? targetPage : 0,
       );
       setWebStartRatio(targetPage === 'last' ? 1 : 0);
+      setScrollAtTop(targetPage !== 'last');
       scrollRatioRef.current = targetPage === 'last' ? 1 : 0;
       const nextScrollPercent = targetPage === 'last' ? 100 : 0;
       scrollPercentRef.current = nextScrollPercent;
@@ -2336,7 +2358,7 @@ export default function ReaderScreen() {
       isAudioBook,
       isVideoBook,
       stopSpeechRaw,
-      clearPageStarts,
+      clearSpeechLayout,
       setCatalogOpen,
       setChapterContent,
       setChapterIndex,
@@ -2378,6 +2400,8 @@ export default function ReaderScreen() {
   /** 滚动模式：Web 回传的进度与视口顶部段落 */
   const handleWebScroll = useCallback((info: WebScrollInfo) => {
     scrollRatioRef.current = info.ratio;
+    // 长章滚动后进度仍可能四舍五入为 0%，页眉按实际位置切换。
+    setScrollAtTop(info.atTop);
 
     if (info.startBlock >= 0) {
       scrollStartBlockRef.current = info.startBlock;
@@ -2404,13 +2428,14 @@ export default function ReaderScreen() {
     (info: ReaderLayoutInfo) => {
       const nextStarts = info.pageStarts;
       const startsChanged =
-        nextStarts !== undefined && !samePageStarts(pageStartsRef.current, nextStarts);
+        nextStarts !== undefined &&
+        !samePageStarts(speechLayoutRef.current?.pageStarts ?? [], nextStarts);
 
-      if (nextStarts !== undefined) {
-        pageStartsRef.current = nextStarts;
-        const waiters = pageStartsWaitersRef.current;
-        pageStartsWaitersRef.current = [];
-        waiters.forEach((resolve) => resolve(nextStarts));
+      if (nextStarts !== undefined || !isPaged) {
+        speechLayoutRef.current = info;
+        const waiters = speechLayoutWaitersRef.current;
+        speechLayoutWaitersRef.current = [];
+        waiters.forEach((resolve) => resolve(info));
       }
 
       setWebLayout((previous) => ({
@@ -2446,13 +2471,7 @@ export default function ReaderScreen() {
               speechPageModeRef.current = true;
               speechPageIndexRef.current = built.pageIndex;
               skipSpeechLocateRef.current = false;
-              const keepPaused = tts.paused;
-              void startSpeech(built.paragraphs, 0);
-
-              if (keepPaused) {
-                pauseSpeech();
-              }
-
+              void startSpeech(built.paragraphs, 0, tts.paused);
               return;
             }
           }
@@ -2467,7 +2486,7 @@ export default function ReaderScreen() {
       if (readAloudByPageRef.current && isPaged) {
         const built = buildSpeechPageQueue(
           ttsParagraphs,
-          pageStartsRef.current,
+          speechLayoutRef.current?.pageStarts ?? [],
           pageIndexRef.current,
         );
 
@@ -2475,7 +2494,7 @@ export default function ReaderScreen() {
           speechPageModeRef.current = true;
           speechPageIndexRef.current = built.pageIndex;
           skipSpeechLocateRef.current = false;
-          void startSpeech(built.paragraphs, 0);
+          void startSpeech(built.paragraphs, 0, tts.paused);
           return;
         }
       }
@@ -2493,13 +2512,12 @@ export default function ReaderScreen() {
         return;
       }
 
-      void startSpeech(queue, 0);
+      void startSpeech(queue, 0, tts.paused);
     },
     [
       buildSpeechQueue,
       currentSpeechParagraph,
       isPaged,
-      pauseSpeech,
       startSpeech,
       stopSpeech,
       triggerPageTurnFeedback,
@@ -2539,9 +2557,9 @@ export default function ReaderScreen() {
         return;
       }
 
-      void startSpeech(queue, 0);
+      void startSpeech(queue, 0, tts.paused);
     },
-    [buildSpeechQueue, startSpeech, stopSpeech, triggerPageTurnFeedback, tts.active],
+    [buildSpeechQueue, startSpeech, stopSpeech, triggerPageTurnFeedback, tts.active, tts.paused],
   );
 
   /** 页脚进度条拖动结束：分页按页数、滚动按章内比例定位 */
@@ -3424,12 +3442,16 @@ export default function ReaderScreen() {
     setChapterSearch(null);
   }, []);
 
-  const toggleChrome = useCallback(() => {
-    setChromeVisible((visible) => !visible);
+  const clearReaderHighlights = useCallback(() => {
     clearSearchHighlight();
     webReaderRef.current?.clearSelection();
     setSelection(null);
   }, [clearSearchHighlight]);
+
+  const toggleChrome = useCallback(() => {
+    setChromeVisible((visible) => !visible);
+    clearReaderHighlights();
+  }, [clearReaderHighlights]);
 
   /** 视频全屏切换：进入全屏时收起阅读页工具栏，退出后恢复可呼出状态 */
   const handleVideoFullscreenChange = useCallback((next: boolean) => {
@@ -3574,10 +3596,11 @@ export default function ReaderScreen() {
 
     setChromeVisible(true);
     setAutoReadState('off');
-    setTtsFullscreenOpen(false);
+    invalidatePendingChapterSpeech();
+    setTtsFullscreenOpen(true);
     speechPageModeRef.current = false;
     void startSpeech(queue, 0);
-  }, [buildSpeechQueue, selection, startSpeech]);
+  }, [buildSpeechQueue, invalidatePendingChapterSpeech, selection, startSpeech]);
 
   const handleCopySelection = useCallback(async () => {
     const target = selection;
@@ -3905,14 +3928,14 @@ export default function ReaderScreen() {
 
     setChromeVisible(true);
     setAutoReadState('off');
-    setTtsFullscreenOpen(false);
+    setTtsFullscreenOpen(true);
     skipSpeechLocateRef.current = false;
 
     // 退出临时分页后若恢复滚动，从当前页首读到章末，不能只截取这一页。
     if (readAloudByPage && isPaged && manualMode !== 'scroll') {
       const built = buildSpeechPageQueue(
         ttsParagraphs,
-        pageStartsRef.current,
+        speechLayoutRef.current?.pageStarts ?? [],
         pageIndexRef.current,
       );
 
@@ -3952,7 +3975,7 @@ export default function ReaderScreen() {
     webLayout.startOffset,
   ]);
 
-  /** 手动切章后新章正文已注入：若切章时正在朗读，从新章章首继续读 */
+  /** 播放中切章从章首继续。暂停时向前翻章，按正文实际落页准备续读。 */
   useEffect(() => {
     if (!pendingChapterSpeechRef.current) {
       return;
@@ -3968,51 +3991,67 @@ export default function ReaderScreen() {
       return;
     }
 
-    pendingChapterSpeechRef.current = false;
+    const paused = pendingChapterSpeechRef.current === 'paused';
+    const keepPosition = paused && webStartPage !== 0;
+    pendingChapterSpeechRef.current = null;
     const speechEpoch = speechEpochRef.current;
-
-    if (ttsParagraphs.length === 0) {
-      return;
-    }
 
     const targetIndex = chapterIndexRef.current;
     skipSpeechLocateRef.current = false;
     speechPageModeRef.current = false;
 
-    void (async () => {
-      const starts =
-        readAloudByPageRef.current && isPagedRef.current ? await waitForPageStarts() : null;
-
+    const pendingLayout =
+      ttsParagraphs.length > 0 &&
+      (keepPosition || (readAloudByPageRef.current && isPagedRef.current))
+        ? waitForSpeechLayout()
+        : Promise.resolve(null);
+    void pendingLayout.then((layout) => {
       // 等排版期间用户又换了章或重新开始/停止朗读：放弃这次续读
       if (chapterIndexRef.current !== targetIndex || speechEpochRef.current !== speechEpoch) {
         return;
       }
 
+      setTtsSwitching(false);
+      if (ttsParagraphs.length === 0) {
+        Alert.alert('朗读不可用', '本章没有可朗读的正文。');
+        return;
+      }
+
+      const targetPage = keepPosition && layout ? layout.page : 0;
       const built =
-        starts && readAloudByPageRef.current && isPagedRef.current
-          ? buildSpeechPageQueue(ttsParagraphs, starts, 0)
+        layout?.pageStarts && readAloudByPageRef.current && isPagedRef.current
+          ? buildSpeechPageQueue(ttsParagraphs, layout.pageStarts, targetPage)
           : null;
 
       if (built) {
         speechPageModeRef.current = true;
         speechPageIndexRef.current = built.pageIndex;
 
-        if (built.pageIndex !== 0) {
+        if (!keepPosition && built.pageIndex !== targetPage) {
           webReaderRef.current?.goToPage(built.pageIndex);
         }
-
-        void startSpeech(built.paragraphs, 0);
-        return;
       }
-
-      if (speechEpochRef.current !== speechEpoch) {
-        return;
+      let queue = built?.paragraphs ?? ttsParagraphs;
+      if (keepPosition) {
+        const remaining =
+          layout && !built ? buildSpeechQueue(layout.startBlock, layout.startOffset) : null;
+        // 纯图片末页或排版超时没有页首，保留章末位置，避免退回第一段。
+        if (remaining?.length) queue = remaining;
+        else if (!built && webStartPage === 'last') queue = ttsParagraphs.slice(-1);
+        skipSpeechLocateRef.current = true;
+        const block = queue[0].blockIndex;
+        if (block !== undefined) webReaderRef.current?.highlightParagraph(block);
       }
-
-      speechPageModeRef.current = false;
-      void startSpeech(ttsParagraphs, 0);
-    })();
-  }, [chapterContent, startSpeech, ttsParagraphs, waitForPageStarts]);
+      void startSpeech(queue, 0, paused);
+    });
+  }, [
+    buildSpeechQueue,
+    chapterContent,
+    startSpeech,
+    ttsParagraphs,
+    waitForSpeechLayout,
+    webStartPage,
+  ]);
 
   /** 按新模式重建朗读队列并续读；暂停中的朗读保持暂停 */
   const restartSpeechQueue = useCallback(
@@ -4024,14 +4063,40 @@ export default function ReaderScreen() {
       speechPageModeRef.current = pageMode;
       speechPageIndexRef.current = pageIndex;
       skipSpeechLocateRef.current = false;
-      const keepPaused = tts.active && tts.paused;
-      void startSpeech(queue, 0);
+      void startSpeech(queue, 0, tts.paused);
+    },
+    [startSpeech, tts.paused],
+  );
 
-      if (keepPaused) {
-        pauseSpeech();
+  const seekSpeech = useCallback(
+    ({ block, offset }: SpeechPosition) => {
+      if (!tts.active || chapterLoadingRef.current) return;
+      invalidatePendingChapterSpeech();
+      const page =
+        readAloudByPage && isPaged
+          ? buildSpeechPageQueueFromPosition(
+              ttsParagraphs,
+              speechLayoutRef.current?.pageStarts ?? [],
+              block,
+              offset,
+            )
+          : null;
+      if (page) {
+        restartSpeechQueue(page.paragraphs, true, page.pageIndex);
+      } else {
+        const queue = buildSpeechQueue(block, offset);
+        if (queue) restartSpeechQueue(queue, false);
       }
     },
-    [pauseSpeech, startSpeech, tts.active, tts.paused],
+    [
+      buildSpeechQueue,
+      invalidatePendingChapterSpeech,
+      isPaged,
+      readAloudByPage,
+      restartSpeechQueue,
+      tts.active,
+      ttsParagraphs,
+    ],
   );
 
   /** 切换按页朗读：朗读中立即按新模式从当前位置重建队列 */
@@ -4050,7 +4115,7 @@ export default function ReaderScreen() {
       if (enabled && isPagedRef.current) {
         const built = buildSpeechPageQueue(
           ttsParagraphs,
-          pageStartsRef.current,
+          speechLayoutRef.current?.pageStarts ?? [],
           pageIndexRef.current,
         );
 
@@ -4097,7 +4162,7 @@ export default function ReaderScreen() {
     }
 
     lastPagedRef.current = isPaged;
-    clearPageStarts();
+    clearSpeechLayout();
 
     if (!speechPageModeRef.current) {
       return;
@@ -4118,24 +4183,20 @@ export default function ReaderScreen() {
     if (queue && queue.length > 0) {
       restartSpeechQueue(queue, false);
     } else if (queue) {
-      invalidatePendingChapterSpeech();
       stopSpeechRaw();
     }
   }, [
     buildSpeechQueue,
-    clearPageStarts,
+    clearSpeechLayout,
     currentSpeechParagraph,
-    invalidatePendingChapterSpeech,
     isPaged,
     restartSpeechQueue,
     stopSpeechRaw,
     tts.active,
   ]);
 
-  /** 工具栏与朗读控制条都从这里打开朗读面板 */
-  const openTtsPanel = useCallback(() => {
-    setChromeVisible(true);
-    setTtsFullscreenOpen(false);
+  const openTtsPanel = useCallback((page: TtsPage = 'main') => {
+    setTtsPage(page);
     setTtsOpen(true);
   }, []);
 
@@ -4151,52 +4212,52 @@ export default function ReaderScreen() {
 
   /** 控制条与全屏听书界面共用的播放 / 暂停切换 */
   const toggleSpeechPause = useCallback(() => {
-    if (tts.paused) {
+    if (tts.paused && needsHttpEngine) {
+      openTtsPanel('voice');
+    } else if (tts.paused) {
       resumeSpeech();
     } else {
       pauseSpeech();
     }
-  }, [pauseSpeech, resumeSpeech, tts.paused]);
+  }, [needsHttpEngine, openTtsPanel, pauseSpeech, resumeSpeech, tts.paused]);
 
-  /** 切换引擎时先停掉当前朗读，避免系统语音与在线音频交叉播放 */
+  /** 切换到联网引擎先暂停，用户确认播放后才将正文发送到新服务。 */
   const handleTtsEngineChange = useCallback(
     (nextEngine: SpeechEngine) => {
       if (nextEngine === speechEngine) {
         return;
       }
 
-      if (tts.active) {
-        stopSpeech();
+      if (tts.active && nextEngine !== 'system') {
+        pauseSpeech();
       }
-
       setSpeechEngine(nextEngine);
     },
-    [setSpeechEngine, speechEngine, stopSpeech, tts.active],
+    [pauseSpeech, setSpeechEngine, speechEngine, tts.active],
   );
 
-  /** 切换 HTTP 引擎同样先停掉正在进行的 HTTP 朗读 */
+  /** 换接口后由新引擎接管，等待用户恢复播放。 */
   const handleHttpTtsEngineChange = useCallback(
     (nextEngineId: string) => {
-      const currentEngineId = httpTtsEngineId || httpTtsEngines[0]?.id || '';
-
-      if (nextEngineId === currentEngineId) {
+      if (nextEngineId === httpTtsConfig?.id) {
         return;
       }
 
       if (tts.active && speechEngine === 'http') {
-        stopSpeech();
+        pauseSpeech();
       }
 
       setHttpTtsEngineId(nextEngineId);
     },
-    [httpTtsEngineId, httpTtsEngines, setHttpTtsEngineId, speechEngine, stopSpeech, tts.active],
+    [httpTtsConfig, setHttpTtsEngineId, speechEngine, pauseSpeech, tts.active],
   );
 
   const handleManageHttpEngines = useCallback(() => {
+    // 编辑或删除正在使用的接口前保留队列，返回时仍在原来的播放页。
+    if (tts.active && speechEngine === 'http') pauseSpeech();
     setTtsOpen(false);
-    setTtsFullscreenOpen(false);
     router.push('/tts-engines');
-  }, [router]);
+  }, [pauseSpeech, router, speechEngine, tts.active]);
 
   const isOnlineBook = session?.book.format === 'online';
   /** 顶栏实际显示的按钮：换源只对在线书有效，本地书不显示 */
@@ -4206,7 +4267,20 @@ export default function ReaderScreen() {
   const isTxtBook = session?.book.format === 'txt';
   const canEditBookContent = session ? canEditChapterContent(session.book) : false;
 
-  const openAutoReadPanel = () => setAutoReadOpen(true);
+  const openAutoReadPanel = useCallback(() => {
+    if (autoReadActive) {
+      setChromeVisible(false);
+      clearReaderHighlights();
+    }
+    setAutoReadOpen(true);
+  }, [autoReadActive, clearReaderHighlights]);
+
+  const toggleAutoReadPause = () => {
+    setAutoReadState((state) => {
+      if (state === 'off') return state;
+      return state === 'paused' ? 'running' : 'paused';
+    });
+  };
 
   /** 启动自动阅读时停止朗读，不改写手动翻页偏好。 */
   const toggleAutoRead = useCallback(() => {
@@ -4265,11 +4339,7 @@ export default function ReaderScreen() {
           break;
         case 13:
           if (tts.active) {
-            if (tts.paused) {
-              resumeSpeech();
-            } else {
-              pauseSpeech();
-            }
+            toggleSpeechPause();
           } else {
             startTts();
           }
@@ -4284,12 +4354,10 @@ export default function ReaderScreen() {
       nextSpeech,
       openCatalog,
       openSearch,
-      pauseSpeech,
       previousSpeech,
-      resumeSpeech,
       startTts,
+      toggleSpeechPause,
       tts.active,
-      tts.paused,
     ],
   );
 
@@ -4369,6 +4437,8 @@ export default function ReaderScreen() {
 
   useEffect(
     () => () => {
+      // 离开阅读器后，等待分页结果的切章回调不能再启动朗读。
+      speechEpochRef.current += 1;
       if (sleepTimerRef.current) {
         clearTimeout(sleepTimerRef.current);
       }
@@ -4557,21 +4627,34 @@ export default function ReaderScreen() {
       ? pageIndex / (totalPages - 1)
       : 0
     : scrollPercent / 100;
+  const hasReader = displayFormatted !== null && !isVideoBook;
+  const fullPaper = mode === 'simulation' && hasReader;
+  const atChapterStart = isPaged ? pageIndex === 0 : scrollAtTop;
+  const bookTitle = bookName.trim();
+  const chapterTitle = currentChapter?.title.trim() || bookTitle;
+  const headerTitle = showPageHeader ? (atChapterStart && bookTitle) || chapterTitle : null;
+  const footerProgress = showPageFooter ? (isPaged ? pagedBottom : scrollBottom) : null;
+  const headerHeight = showPageHeader ? PAGE_STATUS_HEIGHT + PAGE_HEADER_GAP : 0;
   const pageTop = insets.top + PAGE_EDGE_GAP;
-  const footerBottom = Math.max(insets.bottom - PAGE_FOOTER_INSET, 2);
-  const fullPaper = mode === 'simulation' && displayFormatted !== null && !isVideoBook;
-  // 仿真模式的卷纸从页脚上方经过。正文仍为系统栏和页脚留出空间。
+  // 只有页脚可以贴近底边。收起后正文仍需避开系统手势区。
+  const pageBottom =
+    hasReader && !showPageFooter
+      ? insets.bottom + PAGE_EDGE_GAP
+      : Math.max(insets.bottom - PAGE_FOOTER_INSET, 2);
+  const contentTop = pageTop + headerHeight;
+  const contentBottom = pageBottom + (showPageFooter ? PAGE_STATUS_HEIGHT : 0);
+  // 普通模式由原生布局分配页眉和页脚，仿真模式在整屏纸面内留出相同的正文区域。
   const paperInsets = useMemo(
     () =>
       fullPaper
         ? {
-            top: pageTop,
-            bottom: footerBottom + PAGE_STATUS_HEIGHT,
+            top: contentTop,
+            bottom: contentBottom,
             left: insets.left,
             right: insets.right,
           }
         : undefined,
-    [fullPaper, pageTop, footerBottom, insets.left, insets.right],
+    [fullPaper, contentTop, contentBottom, insets.left, insets.right],
   );
 
   if (status === 'error') {
@@ -4647,20 +4730,16 @@ export default function ReaderScreen() {
     setCatalogOpen(false);
   };
 
-  const ttsPlaybackProps = {
-    palette,
-    paused: tts.paused,
-    index: tts.index,
-    total: tts.total,
-    rate: speechRate,
-    engineLabel: SPEECH_ENGINE_LABELS[speechEngine],
-    onToggle: toggleSpeechPause,
-    onPrevious: previousSpeech,
-    onNext: nextSpeech,
-    onRateChange: setSpeechRate,
-    onOpenSettings: openTtsPanel,
-    onStop: stopSpeech,
-  };
+  const voiceLabel =
+    speechEngine === 'edge'
+      ? (EDGE_VOICES.find((item) => item.id === edgeVoiceId)?.name ?? 'Edge 在线')
+      : speechEngine === 'http'
+        ? needsHttpEngine
+          ? '未配置 HTTP 接口'
+          : httpTtsConfig?.name || 'HTTP 接口'
+        : speechVoiceId
+          ? 'Li-mu'
+          : '系统默认';
 
   const renderReadingTools = () => (
     <View style={styles.toolbarRow}>
@@ -4683,8 +4762,7 @@ export default function ReaderScreen() {
             return null;
           }
 
-          const needsEngine = speechEngine === 'http' && !httpTtsConfig.url.trim();
-          const showSettings = tts.active || needsEngine;
+          const needsEngine = !tts.active && needsHttpEngine;
 
           return (
             <ReaderToolbarButton
@@ -4692,12 +4770,17 @@ export default function ReaderScreen() {
               symbol="speaker.wave.2.fill"
               color={tts.active ? theme.colors.accent : palette.text}
               label="朗读"
-              accessibilityHint={showSettings ? '打开朗读设置' : '轻点开始朗读，长按打开朗读设置'}
+              accessibilityHint={needsEngine ? '打开朗读设置' : '轻点打开播放页，长按打开朗读设置'}
               selected={tts.active}
               selectedColor={theme.colors.accent}
               selectedBackgroundColor={bottomToolbarActiveBackground}
-              onPress={showSettings ? openTtsPanel : handleTtsToggle}
-              onLongPress={openTtsPanel}
+              disabled={ttsSwitching}
+              onPress={() => {
+                if (needsEngine) openTtsPanel('voice');
+                else if (tts.active) setTtsFullscreenOpen(true);
+                else startTts();
+              }}
+              onLongPress={() => openTtsPanel()}
             />
           );
         }
@@ -4765,7 +4848,7 @@ export default function ReaderScreen() {
               ? { top: 0, bottom: 0, left: 0, right: 0 }
               : {
                   top: pageTop,
-                  bottom: footerBottom,
+                  bottom: pageBottom,
                   left: insets.left,
                   right: insets.right,
                 },
@@ -4841,8 +4924,8 @@ export default function ReaderScreen() {
                 lineHeight={lineHeight}
                 paddingHorizontal={paddingHorizontal}
                 paperInsets={paperInsets}
-                footerTitle={currentChapter?.title ?? ''}
-                footerProgress={isPaged ? pagedBottom : scrollBottom}
+                headerTitle={headerTitle}
+                footerProgress={footerProgress}
                 paragraphSpacing={Math.round(fontSize * paragraphSpacing)}
                 firstLineIndent={firstLineIndent}
                 fullJustify={fullJustify}
@@ -4873,7 +4956,8 @@ export default function ReaderScreen() {
                 onUserTurn={handleWebUserTurn}
                 getChapterPreview={getChapterPreview}
                 onBoundary={handleWebBoundary}
-                onToggleChrome={toggleChrome}
+                onBack={goBack}
+                onToggleChrome={autoReadActive ? openAutoReadPanel : toggleChrome}
                 onTapAction={handleTapAction}
                 onOpenReview={(url, kind, context: ReaderReviewContext) =>
                   setReviewState({ uri: url, kind, ...context })
@@ -5070,6 +5154,7 @@ export default function ReaderScreen() {
                   }
 
                   webReaderRef.current?.highlightParagraph(paragraph.blockIndex);
+                  if (tts.paused) return;
                   webReaderRef.current?.goToParagraph(
                     paragraph.blockIndex,
                     paragraph.startOffset ?? 0,
@@ -5084,7 +5169,7 @@ export default function ReaderScreen() {
                     styles.bookmarkBadge,
                     {
                       right: (paperInsets?.right ?? 0) + Math.max(paddingHorizontal - 4, 4),
-                      top: (paperInsets?.top ?? 0) + 2,
+                      top: (paperInsets?.top ?? headerHeight) + 2,
                     },
                   ]}
                 >
@@ -5135,8 +5220,8 @@ export default function ReaderScreen() {
             durationMs={autoReadSeconds * 1000}
             color={theme.colors.accent}
             trackColor={palette.separator}
-            top={pageTop}
-            bottom={footerBottom + PAGE_STATUS_HEIGHT}
+            top={contentTop}
+            bottom={contentBottom}
             right={6}
           />
         ) : null}
@@ -5643,13 +5728,7 @@ export default function ReaderScreen() {
                   />
                 </View>
 
-                {tts.active ? (
-                  <TtsBar
-                    {...ttsPlaybackProps}
-                    renderTools={renderReadingTools}
-                    onOpenFullscreen={() => setTtsFullscreenOpen(true)}
-                  />
-                ) : autoReadActive ? (
+                {autoReadActive ? (
                   <AutoReadBar
                     renderTools={renderReadingTools}
                     palette={palette}
@@ -5658,12 +5737,7 @@ export default function ReaderScreen() {
                     paused={autoReadState === 'paused'}
                     onSecondsChange={setAutoReadSeconds}
                     onOpenSettings={openAutoReadPanel}
-                    onTogglePause={() =>
-                      setAutoReadState((state) => {
-                        if (state === 'off') return state;
-                        return state === 'paused' ? 'running' : 'paused';
-                      })
-                    }
+                    onTogglePause={toggleAutoReadPause}
                     onStop={() => setAutoReadState('off')}
                   />
                 ) : (
@@ -6535,21 +6609,50 @@ export default function ReaderScreen() {
         </View>
       </Modal>
 
-      <TtsFullscreen
-        {...ttsPlaybackProps}
-        visible={ttsFullscreenOpen && tts.active}
-        bookTitle={session.book.title}
-        chapterTitle={currentChapter?.title ?? ''}
-        chapterLabel={`第 ${chapterIndex + 1} / ${session.chapters.length} 章`}
-        paragraph={currentSpeechParagraph}
-        paragraphs={ttsParagraphs}
-        sleepMinutes={sleepMinutes}
-        sleepUntil={sleepUntil}
-        onSleepChange={handleSleepChange}
-        onClose={() => setTtsFullscreenOpen(false)}
-      />
+      {chromeVisible && tts.active && !playerVisible && !settingsOpen && !selection && !ttsOpen ? (
+        <TtsBar
+          book={session.book}
+          palette={palette}
+          left={insets.left + 14}
+          bottom={Math.max(bottomBarHeight, insets.bottom + 96) + 10}
+          paused={tts.paused}
+          onToggle={toggleSpeechPause}
+          onStop={stopSpeech}
+          onOpenFullscreen={() => setTtsFullscreenOpen(true)}
+        />
+      ) : null}
+
+      {playerVisible ? (
+        <TtsFullscreen
+          book={session.book}
+          chapters={session.chapters}
+          chapterIndex={chapterIndex}
+          chapterCount={session.chapters.length}
+          palette={palette}
+          paragraph={currentSpeechParagraph}
+          paragraphs={ttsParagraphs}
+          clock={tts.clock}
+          rate={speechRate}
+          paused={tts.paused}
+          switching={ttsSwitching}
+          voice={voiceLabel}
+          sleepUntil={sleepUntil}
+          musicEnabled={bgmEnabled && !!activeBgmTrack}
+          onSettings={openTtsPanel}
+          onToggle={toggleSpeechPause}
+          onChapter={(index) => {
+            void goToChapter(index, 0);
+          }}
+          onSeek={seekSpeech}
+          onClose={() => {
+            setChromeVisible(false);
+            setTtsFullscreenOpen(false);
+          }}
+        />
+      ) : null}
 
       <TtsPanel
+        initialPage={ttsPage}
         visible={ttsOpen}
         palette={palette}
         bottomInset={insets.bottom}
@@ -6581,12 +6684,14 @@ export default function ReaderScreen() {
         bottomInset={insets.bottom}
         accent={theme.colors.accent}
         active={autoReadActive}
+        paused={autoReadState === 'paused'}
         mode={autoReadPreference}
         manualMode={manualMode}
         seconds={autoReadSeconds}
         sleepMinutes={sleepMinutes}
         sleepUntil={sleepUntil}
         onToggle={toggleAutoRead}
+        onTogglePause={toggleAutoReadPause}
         onModeChange={setAutoReadMode}
         onSecondsChange={setAutoReadSeconds}
         onSleepChange={handleSleepChange}

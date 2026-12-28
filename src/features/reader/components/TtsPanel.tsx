@@ -35,7 +35,8 @@ import {
 } from '@/stores/readerSettingsStore';
 import type { ReaderPalette } from '@/theme/readerTheme';
 
-interface TtsPanelProps {
+export interface TtsPanelProps {
+  initialPage?: TtsPage;
   visible: boolean;
   palette: ReaderPalette;
   bottomInset: number;
@@ -61,7 +62,7 @@ interface TtsPanelProps {
   onClose: () => void;
 }
 
-type TtsPage = 'main' | 'voice' | 'bgm';
+export type TtsPage = 'main' | 'voice' | 'bgm' | 'timer' | 'rate';
 
 const ENGINE_SEGMENTS = SPEECH_ENGINE_ORDER.map((value) => ({
   value,
@@ -130,6 +131,7 @@ function TtsSleepTimer({
 }
 
 export function TtsPanel({
+  initialPage = 'main',
   visible,
   palette,
   bottomInset,
@@ -155,7 +157,7 @@ export function TtsPanel({
   onClose,
 }: TtsPanelProps) {
   const colors = useReaderPanelColors(palette);
-  const { page, pushPage, navigation } = useReaderSettingsPages<TtsPage>(visible, 'main');
+  const { page, pushPage, navigation } = useReaderSettingsPages<TtsPage>(visible, initialPage);
   const [voices, setVoices] = useState<ReaderTtsVoice[] | null>(Platform.OS === 'web' ? [] : null);
   const [previewRate, setPreviewRate] = useState<number | null>(null);
 
@@ -251,7 +253,9 @@ export function TtsPanel({
       choices: httpTtsEngines,
       selectedId: httpTtsEngineId,
       selectVoice: onHttpTtsEngineChange,
-      footer: '切换接口会停止当前朗读。',
+      footer: active
+        ? '切换接口后会暂停朗读。点播放后，正文会发送到所选接口。'
+        : '开始朗读后，正文会发送到所选接口。',
     },
   }[engine];
   const optionName = (item: { id: string; name: string }) =>
@@ -263,6 +267,15 @@ export function TtsPanel({
 
   const renderVoicePage = () => (
     <>
+      {initialPage === 'voice' ? (
+        <ReaderSegmentedControl
+          colors={colors}
+          options={ENGINE_SEGMENTS}
+          value={engine}
+          onChange={onEngineChange}
+          accessibilityLabel="朗读引擎"
+        />
+      ) : null}
       {loading ? (
         <SettingsGroup colors={colors}>
           <SettingsRow
@@ -272,7 +285,15 @@ export function TtsPanel({
           />
         </SettingsGroup>
       ) : choices.length > 0 ? (
-        <SettingsGroup colors={colors} separatorInset={44} footer={footer}>
+        <SettingsGroup
+          colors={colors}
+          separatorInset={44}
+          footer={
+            engine === 'edge' && initialPage === 'voice'
+              ? '需要联网，正文会发送给微软进行语音合成。'
+              : footer
+          }
+        >
           {choices.map((item) => (
             <SettingsRow
               key={item.id}
@@ -302,6 +323,31 @@ export function TtsPanel({
         </SettingsGroup>
       ) : null}
     </>
+  );
+
+  const renderRate = () => (
+    <SettingsSliderRow
+      colors={colors}
+      label="朗读语速"
+      value={displayRate}
+      valueText={formatRate(displayRate)}
+      {...SPEECH_RATE_RANGE}
+      onPreview={setPreviewRate}
+      onCommit={(next) => {
+        setPreviewRate(null);
+        onRateChange(next);
+      }}
+    />
+  );
+
+  const renderTimer = () => (
+    <TtsSleepTimer
+      key={sleepUntil}
+      colors={colors}
+      sleepMinutes={sleepMinutes}
+      sleepUntil={sleepUntil}
+      onSleepChange={onSleepChange}
+    />
   );
 
   const renderMainPage = () => (
@@ -345,18 +391,7 @@ export function TtsPanel({
           chevron
           onPress={() => pushPage('voice')}
         />
-        <SettingsSliderRow
-          colors={colors}
-          label="朗读语速"
-          value={displayRate}
-          valueText={formatRate(displayRate)}
-          {...SPEECH_RATE_RANGE}
-          onPreview={setPreviewRate}
-          onCommit={(next) => {
-            setPreviewRate(null);
-            onRateChange(next);
-          }}
-        />
+        {renderRate()}
       </SettingsGroup>
 
       <SettingsGroup
@@ -372,13 +407,7 @@ export function TtsPanel({
         />
       </SettingsGroup>
 
-      <TtsSleepTimer
-        key={sleepUntil}
-        colors={colors}
-        sleepMinutes={sleepMinutes}
-        sleepUntil={sleepUntil}
-        onSleepChange={onSleepChange}
-      />
+      {renderTimer()}
     </>
   );
 
@@ -388,15 +417,24 @@ export function TtsPanel({
       palette={palette}
       colors={colors}
       bottomInset={bottomInset}
-      title={page === 'main' ? '朗读设置' : page === 'bgm' ? '背景音乐' : voiceTitle}
+      title={
+        { main: '朗读设置', bgm: '背景音乐', timer: '定时', rate: '语速', voice: voiceTitle }[page]
+      }
       closeLabel="关闭朗读设置"
       pageKey={page}
       layout={page === 'main' ? 'main' : 'menu'}
       navigation={navigation}
-      onClose={onClose}
+      onClose={() => {
+        setPreviewRate(null);
+        onClose();
+      }}
     >
       {page === 'main' ? (
         renderMainPage()
+      ) : page === 'timer' ? (
+        renderTimer()
+      ) : page === 'rate' ? (
+        <SettingsGroup colors={colors}>{renderRate()}</SettingsGroup>
       ) : page === 'voice' ? (
         renderVoicePage()
       ) : (
