@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
+import { checkAndNotifyAppUpdate } from '@/features/profile/appUpdateAlerts';
 import { runStartupBookshelfUpdate } from '@/services/bookshelfUpdate';
 import { bootstrapDatabase } from '@/services/database';
 import { loadNetworkSettings } from '@/services/networkSettings';
@@ -57,11 +58,11 @@ export function useDatabaseBootstrap() {
       setDatabaseInfo({ version: result.toVersion, tableCount: result.tables.length });
       setStatus('ready');
 
-      // 冷启动后后台静默检查在线书更新；未开启时 runStartupBookshelfUpdate 会直接返回
+      // 两种启动检查各自读取开关，切到后台后不再弹出更新提示。
       startupUpdateCanceledRef.current = false;
-      void runStartupBookshelfUpdate({
-        shouldCancel: () => startupUpdateCanceledRef.current,
-      });
+      const shouldCancel = () => startupUpdateCanceledRef.current;
+      void runStartupBookshelfUpdate({ shouldCancel });
+      void checkAndNotifyAppUpdate('startup', shouldCancel);
     } catch (unknownError) {
       setError(getErrorMessage(unknownError));
       setStatus('error');

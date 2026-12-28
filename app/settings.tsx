@@ -1,4 +1,3 @@
-import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import { ChevronLeft } from 'lucide-react-native';
 import { useEffect, useState, type PropsWithChildren } from 'react';
@@ -10,6 +9,7 @@ import { Card } from '@/components/ui/Card';
 import { IconButton } from '@/components/ui/IconButton';
 import { ListRow } from '@/components/ui/ListRow';
 import { Screen } from '@/components/ui/Screen';
+import { APP_VERSION } from '@/services/appUpdate';
 import { useAppStore } from '@/stores/appStore';
 import { useNetworkSettingsStore } from '@/stores/networkSettingsStore';
 import {
@@ -58,8 +58,6 @@ export default function SettingsScreen() {
   const router = useRouter();
 
   const [sheet, setSheet] = useState<SheetKey>(null);
-
-  const appVersion = Constants.expoConfig?.version ?? '0.1.16';
 
   const themeMode = useThemeStore((state) => state.mode);
   const setThemeMode = useThemeStore((state) => state.setMode);
@@ -194,7 +192,12 @@ export default function SettingsScreen() {
       </SettingsSection>
 
       <SettingsSection title="关于">
-        <ListRow title="应用版本" trailing={`v${appVersion}`} showDivider />
+        <ListRow
+          title="应用版本"
+          trailing={`v${APP_VERSION}`}
+          showDivider
+          onPress={() => router.push('/about')}
+        />
         <ListRow title="本地数据库" trailing={databaseSummary} showDivider />
         <ListRow
           title="运行日志"

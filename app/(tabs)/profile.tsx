@@ -14,7 +14,8 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useState, type ComponentProps } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Alert, Linking, Pressable, StyleSheet, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
@@ -49,12 +50,12 @@ const RECENT_COVER_WIDTH = 76;
 const RECENT_COVER_HEIGHT = 106;
 const GRID_COLUMNS = 4;
 const GRID_ICON_SIZE = 24;
+const GITHUB_URL = 'https://github.com/azhu949/read-flow';
 
 /**
  * 我的。
  *
- * 只放内容与功能入口：每日问候、常用宫格、最近阅读、更多功能；
- * 带取值的设置项都在右上角齿轮进入的「设置」页。
+ * 按常用功能、最近阅读、更多功能和系统设置分组，右上角齿轮保留阅读等偏好设置。
  */
 export default function ProfileScreen() {
   const theme = useAppTheme();
@@ -99,6 +100,11 @@ export default function ProfileScreen() {
   const isDark = theme.scheme === 'dark';
   const greeting = getGreeting(visit?.focusedAt ?? null);
   const quote = visit?.quote ?? pickDailyQuote(null);
+  const openGithub = useCallback(() => {
+    void Linking.openURL(GITHUB_URL).catch(() => {
+      Alert.alert('无法打开 GitHub', '请检查网络或稍后重试。');
+    });
+  }, []);
   // 加载中先占住与书封列表相同的高度，避免下方卡片跳动
   const recentListHeight =
     theme.spacing.md +
@@ -141,13 +147,17 @@ export default function ProfileScreen() {
       onPress: () => router.push('/tts-engines'),
     },
     { label: 'RSS 订阅', symbol: 'dot.radiowaves.up.forward', onPress: () => router.push('/rss') },
+  ];
+
+  const systemItems: readonly FeatureItem[] = [
+    { label: '备份恢复', symbol: 'archivebox.fill', onPress: () => router.push('/backup') },
     {
       label: '离线管理',
       symbol: 'arrow.down.circle.fill',
       onPress: () => router.push('/offline-books'),
     },
     { label: '存储管理', symbol: 'internaldrive.fill', onPress: () => router.push('/storage') },
-    { label: '备份恢复', symbol: 'archivebox.fill', onPress: () => router.push('/backup') },
+    { label: '关于我们', symbol: 'info.circle.fill', onPress: () => router.push('/about') },
   ];
 
   return (
@@ -280,6 +290,12 @@ export default function ProfileScreen() {
         <CardTitle title="更多功能" />
         <FeatureGrid items={toolItems} />
       </Card>
+
+      <Card padded={false} style={{ marginTop: theme.spacing.lg, paddingBottom: theme.spacing.sm }}>
+        <CardTitle title="系统设置" />
+        <FeatureGrid items={systemItems} />
+        <GithubGridItem onPress={openGithub} />
+      </Card>
     </Screen>
   );
 }
@@ -306,7 +322,7 @@ interface FeatureGridProps {
   items: readonly FeatureItem[];
 }
 
-/** 四列图标宫格：单色 SF Symbols 图标加名称 */
+/** 四列图标宫格：单色图标加名称 */
 function FeatureGrid({ items }: FeatureGridProps) {
   const theme = useAppTheme();
 
@@ -360,6 +376,54 @@ function FeatureGrid({ items }: FeatureGridProps) {
   );
 }
 
+interface GithubGridItemProps {
+  onPress: () => void;
+}
+
+/** GitHub 使用 lucide 图标，保持与系统设置宫格相同的单元格尺寸。 */
+function GithubGridItem({ onPress }: GithubGridItemProps) {
+  const theme = useAppTheme();
+
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel="GitHub"
+      accessibilityHint="打开 ReadFlow 的 GitHub 项目页面"
+      style={({ pressed }) => [
+        styles.githubItem,
+        {
+          width: `${100 / GRID_COLUMNS}%`,
+          paddingVertical: theme.spacing.md,
+          gap: theme.spacing.sm,
+          opacity: pressed ? 0.55 : 1,
+        },
+      ]}
+    >
+      <GithubMark color={theme.colors.label} size={GRID_ICON_SIZE} />
+      <AppText variant="footnote" numberOfLines={1} style={{ color: theme.colors.label }}>
+        GitHub
+      </AppText>
+    </Pressable>
+  );
+}
+
+interface GithubMarkProps {
+  color: string;
+  size: number;
+}
+
+function GithubMark({ color, size }: GithubMarkProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" pointerEvents="none" accessible={false}>
+      <Path
+        fill={color}
+        d="M12 0C5.374 0 0 5.373 0 12c0 5.302 3.438 9.8 8.207 11.385.599.111.793-.261.793-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.084-.729.084-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.809 1.304 3.495.997.108-.775.418-1.305.762-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.469-2.381 1.236-3.221-.124-.303-.536-1.523.117-3.176 0 0 1.008-.322 3.301 1.23A11.52 11.52 0 0 1 12 5.8c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.655 1.653.243 2.873.12 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.805 5.625-5.475 5.921.43.372.823 1.103.823 2.222 0 1.606-.015 2.896-.015 3.286 0 .319.192.694.801.576C20.565 21.796 24 17.3 24 12 24 5.373 18.627 0 12 0z"
+      />
+    </Svg>
+  );
+}
+
 const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
@@ -378,5 +442,9 @@ const styles = StyleSheet.create({
   },
   quoteSource: {
     textAlign: 'right',
+  },
+  githubItem: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

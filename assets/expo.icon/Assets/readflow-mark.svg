@@ -1,0 +1,11 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <title>ReadFlow open book mark</title>
+  <path d="M500 268C430 224 322 207 202 253V714C320 676 427 691 500 750V268Z" fill="#FFF6E4" stroke="#FFFDF4" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M524 268C594 224 702 207 822 253V714C704 676 597 691 524 750V268Z" fill="#FFEDD8" stroke="#FFFDF4" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M258 380C324 362 390 368 420 384M258 452C324 434 382 440 404 456M258 524C318 508 366 512 386 528" stroke="#173D51" stroke-opacity="0.58" stroke-width="11" stroke-linecap="round"/>
+  <path d="M604 384C634 368 700 362 766 380M620 456C642 440 700 434 766 452M638 528C658 512 706 508 766 524" stroke="#173D51" stroke-opacity="0.46" stroke-width="11" stroke-linecap="round"/>
+  <path d="M512 268C501 370 524 476 512 584C507 631 505 674 520 730" stroke="#D34A3A" stroke-width="14" stroke-linecap="round"/>
+  <path d="M493 665C505 673 519 673 531 665L568 640V824L531 795L494 824V665Z" fill="#F06A51"/>
+  <path d="M520 691V776" stroke="#FFAF90" stroke-opacity="0.72" stroke-width="5" stroke-linecap="round"/>
+  <path d="M275 590C326 566 380 565 438 585" stroke="#F06A51" stroke-opacity="0.86" stroke-width="10" stroke-linecap="round"/>
+</svg>

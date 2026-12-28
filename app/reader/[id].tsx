@@ -1,3 +1,4 @@
+import { isRunningInExpoGo } from 'expo';
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
 import { Stack, useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
@@ -225,6 +226,8 @@ import type { AsyncStatus } from '@/types';
 import { getErrorMessage, InvalidRequestHeaderError } from '@/utils/errors';
 import { formatPercent, formatRelativeTime } from '@/utils/format';
 import { logger } from '@/utils/logger';
+
+const isExpoGo = isRunningInExpoGo();
 
 /** 参考预下载批量避开当前章前后两章，邻近章节仍由阅读触发的单章链路处理 */
 const AUTO_CACHE_NEIGHBOR_GUARD = 2;
@@ -1001,6 +1004,10 @@ export default function ReaderScreen() {
   // 页面可能仍挂载在导航栈中，失焦清理要显式写回系统状态。
   useFocusEffect(
     useCallback(() => {
+      if (isExpoGo) {
+        return;
+      }
+
       RNStatusBar.setHidden(statusBarHiddenRef.current, 'fade');
 
       return () => {
@@ -1010,6 +1017,10 @@ export default function ReaderScreen() {
   );
 
   useEffect(() => {
+    if (isExpoGo) {
+      return;
+    }
+
     statusBarHiddenRef.current = statusBarHidden;
 
     if (isFocused) {
@@ -2049,8 +2060,12 @@ export default function ReaderScreen() {
       autoHideHomeIndicator: homeIndicatorHidden,
       // 播放页内左右滑动切换封面和原文，避免从屏幕边缘滑动时退出整个阅读器。
       gestureEnabled: !playerVisible,
-      statusBarHidden,
-      statusBarAnimation: 'fade' as const,
+      ...(isExpoGo
+        ? {}
+        : {
+            statusBarHidden,
+            statusBarAnimation: 'fade' as const,
+          }),
     }),
     [homeIndicatorHidden, playerVisible, statusBarHidden],
   );
@@ -4666,7 +4681,7 @@ export default function ReaderScreen() {
         ]}
       >
         <Stack.Screen options={screenOptions} />
-        <StatusBar hidden={statusBarHidden} />
+        {isExpoGo ? null : <StatusBar hidden={statusBarHidden} />}
         <AppText style={{ color: palette.text, fontSize: 17, fontWeight: '600' }}>
           无法打开阅读页
         </AppText>
@@ -4707,7 +4722,7 @@ export default function ReaderScreen() {
     return (
       <View style={[styles.centered, { backgroundColor: palette.background }]}>
         <Stack.Screen options={screenOptions} />
-        <StatusBar hidden={statusBarHidden} />
+        {isExpoGo ? null : <StatusBar hidden={statusBarHidden} />}
         <ActivityIndicator color={palette.mutedText} />
         <AppText style={{ color: palette.mutedText, marginTop: theme.spacing.sm }}>
           正在打开书籍
@@ -4838,7 +4853,7 @@ export default function ReaderScreen() {
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
       <Stack.Screen options={screenOptions} />
-      <StatusBar hidden={statusBarHidden} />
+      {isExpoGo ? null : <StatusBar hidden={statusBarHidden} />}
 
       <View pointerEvents="box-none" style={styles.pageTurnSurface}>
         <View

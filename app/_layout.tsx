@@ -1,3 +1,4 @@
+import { isRunningInExpoGo } from 'expo';
 import {
   DarkTheme,
   DefaultTheme,
@@ -24,6 +25,9 @@ import { lockPortraitOrientation } from '@/services/screenOrientation';
 import { AppThemeProvider, useAppTheme } from '@/theme';
 import { installGlobalErrorLogging } from '@/utils/logger';
 
+// Expo Go 的原生状态栏行为由宿主应用的 Info.plist 决定。
+const isExpoGo = isRunningInExpoGo();
+
 SplashScreen.preventAutoHideAsync().catch(() => {
   // 启动屏可能已经隐藏，忽略重复调用
 });
@@ -31,7 +35,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 installGlobalErrorLogging();
 
 // 用当前栈项的返回状态，避免转场时读到上一页的 router.canGoBack()。
-function fallbackBackButton(path: '/(tabs)/profile' | '/backup', label: string) {
+function fallbackBackButton(path: '/(tabs)/profile' | '/backup' | '/about', label: string) {
   return function HeaderLeft({ canGoBack }: { canGoBack?: boolean }) {
     return canGoBack ? null : (
       <SourceNavButton symbol="chevron.left" label={label} onPress={() => router.replace(path)} />
@@ -41,6 +45,7 @@ function fallbackBackButton(path: '/(tabs)/profile' | '/backup', label: string) 
 
 const profileHeaderLeft = fallbackBackButton('/(tabs)/profile', '返回我的页面');
 const webDavHeaderLeft = fallbackBackButton('/backup', '返回备份与恢复');
+const aboutHeaderLeft = fallbackBackButton('/about', '返回关于我们');
 
 export default function RootLayout() {
   return (
@@ -143,7 +148,7 @@ function RootNavigator() {
 
   return (
     <NavigationThemeProvider value={navigationTheme}>
-      <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />
+      {isExpoGo ? null : <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />}
 
       <Stack
         screenOptions={{
@@ -210,6 +215,15 @@ function RootNavigator() {
         <Stack.Screen name="offline-books" options={profileHeader('离线管理')} />
         <Stack.Screen name="backup" options={profileHeader('备份与恢复')} />
         <Stack.Screen name="storage" options={profileHeader('存储管理')} />
+        <Stack.Screen name="about" options={profileHeader('关于我们')} />
+        <Stack.Screen
+          name="about-document"
+          options={{ ...nativeHeader(''), headerLeft: aboutHeaderLeft }}
+        />
+        <Stack.Screen
+          name="about-update"
+          options={{ ...nativeHeader('更新日志'), headerLeft: aboutHeaderLeft }}
+        />
         <Stack.Screen name="diagnostics" />
         <Stack.Screen
           name="webdav"
