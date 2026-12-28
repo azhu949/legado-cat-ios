@@ -253,7 +253,7 @@ export function ChapterExtrasSheet({
   );
 
   return (
-    <Modal transparent animationType="slide" visible statusBarTranslucent onRequestClose={onClose}>
+    <Modal transparent animationType="slide" visible onRequestClose={onClose}>
       <View style={[styles.overlay, { backgroundColor: theme.colors.overlay }]}>
         <Pressable
           style={StyleSheet.absoluteFill}

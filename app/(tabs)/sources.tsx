@@ -423,10 +423,7 @@ export default function SourcesScreen() {
       file.create({ overwrite: true });
       await file.write(result.json);
 
-      await Sharing.shareAsync(file.uri, {
-        mimeType: 'application/json',
-        dialogTitle: '导出书源',
-      });
+      await Sharing.shareAsync(file.uri, { mimeType: 'application/json' });
     } catch (exportError) {
       Alert.alert('导出失败', getErrorMessage(exportError));
     } finally {

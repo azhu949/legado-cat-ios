@@ -48,7 +48,7 @@ export interface SourceRequestOptions {
   /**
    * 规则 URL 选项 dnsIp（别名 resolveIp）：自定义域名解析 IP 列表。
    *
-   * iOS 原生模块会按地址建立连接并保留原始 Host 与 TLS SNI；其他平台沿用系统解析。
+   * iOS 原生模块会按地址建立连接并保留原始 Host 与 TLS SNI。
    */
   dnsIp?: string;
   /** 出站代理地址（URL 选项或请求头 proxy）；iOS 原生模块通过 URLSession 配置代理 */
@@ -221,7 +221,7 @@ async function requestSource(
   }
 
   // 只有带 dnsIp / proxy 的 iOS 请求切到原生路径。普通请求继续沿用 fetch，
-  // 这样不会改变现有的连接池、编码和跨平台行为。Expo Go 没有本地模块时保留 fetch 回退，
+  // Expo Go 没有本地模块时保留 fetch 回退，
   // 由正式 iOS 构建提供 ReadFlowNetwork 模块来实际启用指定 IP 与代理。
   const useNativeNetwork = Boolean(options.dnsIp?.trim() || options.proxy?.trim());
 

@@ -119,7 +119,7 @@ let loadPromise: Promise<NetworkSettings> | null = null;
  * 读取网络设置。
  *
  * 请求层与搜索层都从这里取同一个缓存副本：读一次 app_settings 后常驻内存，
- * 设置页保存时原地更新。数据库尚未就绪（或当前平台没有数据库）时返回默认值，
+ * 设置页保存时原地更新。数据库尚未就绪时返回默认值，
  * 且不写缓存，避免启动阶段的一次失败把用户配置永久压成默认值。
  */
 export async function loadNetworkSettings(): Promise<NetworkSettings> {

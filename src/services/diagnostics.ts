@@ -161,10 +161,7 @@ export async function exportDiagnosticReport(): Promise<DiagnosticExportResult> 
   file.create({ overwrite: true });
   await file.write(report);
 
-  await Sharing.shareAsync(file.uri, {
-    mimeType: 'text/plain',
-    dialogTitle: '导出诊断报告',
-  });
+  await Sharing.shareAsync(file.uri, { mimeType: 'text/plain' });
 
   return 'shared';
 }

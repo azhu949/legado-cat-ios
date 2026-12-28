@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Platform,
   ScrollView,
   StyleSheet,
   View,
@@ -21,8 +20,6 @@ import {
 } from '@/services/sourceCookies';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
-
-const CODE_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' }) ?? 'monospace';
 
 interface SourceCookiesModalProps {
   sourceId: string;
@@ -291,7 +288,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   cookieValue: {
-    fontFamily: CODE_FONT,
+    fontFamily: 'Menlo',
     fontSize: 11,
     lineHeight: 16,
     marginTop: 2,

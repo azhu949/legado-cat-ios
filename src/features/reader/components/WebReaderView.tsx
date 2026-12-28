@@ -1135,14 +1135,10 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
         contentInsetAdjustmentBehavior="never"
         scrollEnabled={mode === 'scroll'}
         bounces={false}
-        overScrollMode="never"
         showsHorizontalScrollIndicator={false}
         showsVerticalScrollIndicator={false}
         javaScriptEnabled
-        setSupportMultipleWindows={false}
         allowsLinkPreview={false}
-        textZoom={100}
-        mixedContentMode="never"
         style={{ backgroundColor: palette.background }}
         containerStyle={{ backgroundColor: palette.background }}
       />

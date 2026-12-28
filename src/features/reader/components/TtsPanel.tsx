@@ -5,7 +5,7 @@
 
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import {
@@ -158,7 +158,7 @@ export function TtsPanel({
 }: TtsPanelProps) {
   const colors = useReaderPanelColors(palette);
   const { page, pushPage, navigation } = useReaderSettingsPages<TtsPage>(visible, initialPage);
-  const [voices, setVoices] = useState<ReaderTtsVoice[] | null>(Platform.OS === 'web' ? [] : null);
+  const [voices, setVoices] = useState<ReaderTtsVoice[] | null>(null);
   const [previewRate, setPreviewRate] = useState<number | null>(null);
 
   // 只缓存加载完成的音色，读取期间关闭面板时，下次打开仍可重新读取。

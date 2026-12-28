@@ -5446,7 +5446,6 @@ export default function ReaderScreen() {
               visible
               transparent
               animationType="fade"
-              statusBarTranslucent
               onRequestClose={() => setVideoOverlay(null)}
             >
               <View style={[styles.centered, { backgroundColor: 'rgba(0, 0, 0, 0.4)' }]}>
@@ -5749,13 +5748,7 @@ export default function ReaderScreen() {
         ) : null}
       </View>
 
-      <Modal
-        transparent
-        animationType="slide"
-        visible={catalogOpen}
-        statusBarTranslucent
-        onRequestClose={closeCatalog}
-      >
+      <Modal transparent animationType="slide" visible={catalogOpen} onRequestClose={closeCatalog}>
         <View
           style={[
             styles.catalogOverlay,
@@ -6370,11 +6363,7 @@ export default function ReaderScreen() {
                 { backgroundColor: palette.toolbar, borderColor: palette.separator },
               ]}
             >
-              <SymbolView
-                name={{ ios: 'magnifyingglass', android: 'search', web: 'search' }}
-                size={16}
-                tintColor={palette.mutedText}
-              />
+              <SymbolView name="magnifyingglass" size={16} tintColor={palette.mutedText} />
 
               <TextInput
                 value={searchKeyword}
@@ -6860,7 +6849,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 12,
     zIndex: 12,
-    elevation: 8,
     shadowColor: '#000000',
     shadowOpacity: 0.16,
     shadowRadius: 10,
@@ -6952,7 +6940,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.14,
     shadowRadius: 7,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
   },
   selectionBar: {
     position: 'absolute',
@@ -6973,7 +6960,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.16,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 3 },
-    elevation: 6,
   },
   selectionAction: {
     minWidth: 64,

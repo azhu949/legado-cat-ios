@@ -738,12 +738,7 @@ export function ReaderSettingsPanel({
       </View>
 
       <View style={[styles.brightnessBar, { backgroundColor: colors.group }]}>
-        <SymbolView
-          name={{ ios: 'sun.min', android: 'brightness_low', web: 'brightness_low' }}
-          size={15}
-          weight="medium"
-          tintColor={colors.secondary}
-        />
+        <SymbolView name="sun.min" size={15} weight="medium" tintColor={colors.secondary} />
         <ReaderPanelSlider
           colors={colors}
           value={sliderBrightness}
@@ -754,12 +749,7 @@ export function ReaderSettingsPanel({
           onPreview={setBrightness}
           onCommit={setBrightness}
         />
-        <SymbolView
-          name={{ ios: 'sun.max', android: 'brightness_high', web: 'brightness_high' }}
-          size={20}
-          weight="medium"
-          tintColor={colors.secondary}
-        />
+        <SymbolView name="sun.max" size={20} weight="medium" tintColor={colors.secondary} />
         <Pressable
           accessibilityRole="checkbox"
           accessibilityLabel="亮度跟随系统"
@@ -768,15 +758,7 @@ export function ReaderSettingsPanel({
           style={({ pressed }) => [styles.followBrightness, pressed && styles.pressed]}
         >
           <SymbolView
-            name={
-              followsSystem
-                ? { ios: 'checkmark.circle.fill', android: 'check_circle', web: 'check_circle' }
-                : {
-                    ios: 'circle',
-                    android: 'radio_button_unchecked',
-                    web: 'radio_button_unchecked',
-                  }
-            }
+            name={followsSystem ? 'checkmark.circle.fill' : 'circle'}
             size={17}
             tintColor={followsSystem ? colors.accent : colors.secondary}
           />

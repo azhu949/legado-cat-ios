@@ -1,5 +1,4 @@
 import * as SQLite from 'expo-sqlite';
-import { Platform } from 'react-native';
 
 import { toAppError } from '@/utils/errors';
 import { runMigrations, type MigrationResult } from './migrations/runner';
@@ -25,9 +24,7 @@ export interface DatabaseInitResult extends MigrationResult {
 
 export function getDatabase(): Promise<SqlDatabase> {
   if (!databasePromise) {
-    databasePromise = SQLite.openDatabaseAsync(DATABASE_NAME).then((db) =>
-      createExpoSqlDatabase(db, { supportsExclusiveTransaction: Platform.OS !== 'web' }),
-    );
+    databasePromise = SQLite.openDatabaseAsync(DATABASE_NAME).then(createExpoSqlDatabase);
   }
 
   return databasePromise;

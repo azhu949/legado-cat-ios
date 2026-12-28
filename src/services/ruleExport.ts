@@ -22,11 +22,7 @@ import type { ReplaceRule } from '@/services/replaceRules';
 
 export type RuleExportResult = 'shared' | 'unavailable';
 
-async function shareRuleJson(
-  filePrefix: string,
-  json: string,
-  dialogTitle: string,
-): Promise<RuleExportResult> {
+async function shareRuleJson(filePrefix: string, json: string): Promise<RuleExportResult> {
   const available = await Sharing.isAvailableAsync();
 
   if (!available) {
@@ -38,27 +34,24 @@ async function shareRuleJson(
   file.create({ overwrite: true });
   await file.write(json);
 
-  await Sharing.shareAsync(file.uri, {
-    mimeType: 'application/json',
-    dialogTitle,
-  });
+  await Sharing.shareAsync(file.uri, { mimeType: 'application/json' });
 
   return 'shared';
 }
 
 /** 导出替换净化规则（Legado 的 replaceRule.json 字段） */
 export function exportReplaceRules(rules: readonly ReplaceRule[]): Promise<RuleExportResult> {
-  return shareRuleJson('readflow-replace-rules', buildReplaceRulesJson(rules), '导出替换净化规则');
+  return shareRuleJson('readflow-replace-rules', buildReplaceRulesJson(rules));
 }
 
 /** 导出 TXT 目录规则（Legado 的 txtTocRule.json 字段） */
 export function exportTxtTocRules(rules: readonly TxtTocRule[]): Promise<RuleExportResult> {
-  return shareRuleJson('readflow-txt-toc-rules', buildTxtTocRulesJson(rules), '导出 TXT 目录规则');
+  return shareRuleJson('readflow-txt-toc-rules', buildTxtTocRulesJson(rules));
 }
 
 /** 导出词典规则（Legado 的 dictRule.json 字段） */
 export function exportDictRules(rules: readonly DictRule[]): Promise<RuleExportResult> {
-  return shareRuleJson('readflow-dict-rules', buildDictRulesJson(rules), '导出词典规则');
+  return shareRuleJson('readflow-dict-rules', buildDictRulesJson(rules));
 }
 
 /**
@@ -70,9 +63,5 @@ export function exportDictRules(rules: readonly DictRule[]): Promise<RuleExportR
 export function exportHighlightTagRules(
   rules: readonly HighlightTagRule[],
 ): Promise<RuleExportResult> {
-  return shareRuleJson(
-    'readflow-highlight-tag-rules',
-    buildHighlightTagRulesJson(rules),
-    '导出高亮标签规则',
-  );
+  return shareRuleJson('readflow-highlight-tag-rules', buildHighlightTagRulesJson(rules));
 }

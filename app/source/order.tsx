@@ -44,17 +44,7 @@ const CONTROL_SIZE = 44;
 const ICON_POINT_SIZE = 17;
 /** 每行固定高度，拖拽时按位移换算目标位置 */
 const ROW_HEIGHT = 60;
-const DRAG_ICON = { ios: 'line.3.horizontal', android: 'drag_handle', web: 'drag_handle' } as const;
-const UP_ICON = {
-  ios: 'chevron.up',
-  android: 'keyboard_arrow_up',
-  web: 'keyboard_arrow_up',
-} as const;
-const DOWN_ICON = {
-  ios: 'chevron.down',
-  android: 'keyboard_arrow_down',
-  web: 'keyboard_arrow_down',
-} as const;
+const DRAG_ICON = 'line.3.horizontal';
 
 function orderKey(item: BookSourceOrderItem) {
   return item.id;
@@ -640,7 +630,7 @@ function MoveButton({
       style={({ pressed }) => [styles.control, pressed && styles.dimmed]}
     >
       <SymbolView
-        name={up ? UP_ICON : DOWN_ICON}
+        name={up ? 'chevron.up' : 'chevron.down'}
         size={14}
         weight="semibold"
         tintColor={disabled ? theme.colors.tertiaryLabel : theme.colors.label}
@@ -731,7 +721,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.18,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 4,
     zIndex: 10,
   },
 });

@@ -13,8 +13,6 @@
  * 从而支持脚本里的 this.getToken() 这类写法。
  */
 
-import * as Application from 'expo-application';
-
 import { decodeHtmlEntities } from '@/features/local-books/epub/html';
 import { cleanupHttpTtsCache } from '@/features/reader/tts/httpTts';
 import { getNetworkSettings, resolveUserAgent } from '@/services/networkSettings';
@@ -2026,6 +2024,9 @@ function installDeterministicGlobals(deterministic: DeterministicScriptContext):
   };
 }
 
+// iOS 没有 ANDROID_ID。沿用 Legado 在设备号不可用时返回的字符串，保持书源 Cookie 一致。
+const LEGADO_DEVICE_ID = 'null';
+
 export function createEmptySessionState(): LegadoSessionState {
   return {
     variables: {},
@@ -2033,27 +2034,8 @@ export function createEmptySessionState(): LegadoSessionState {
     cookies: {},
     locals: {},
     infoMap: {},
-    deviceId: createDeviceId(),
+    deviceId: LEGADO_DEVICE_ID,
   };
-}
-
-/**
- * 设备号。
- *
- * 对齐 Legado：java.androidId() 返回 Settings.Secure.ANDROID_ID，
- * 取不到时 Legado 用的就是字符串 "null"。书源会把它拼进 Cookie 的
- * deviceId，服务端按设备校验，编造的随机值会被判成另一台设备。
- */
-function readAndroidId(): string {
-  try {
-    return Application.getAndroidId() ?? 'null';
-  } catch {
-    return 'null';
-  }
-}
-
-function createDeviceId(): string {
-  return readAndroidId();
 }
 
 function cloneSessionEntry(value: unknown): unknown {
@@ -4564,7 +4546,7 @@ function createHostObjects(context: ExecutionContext): Record<string, unknown> {
     getCookie: (tag: unknown, key?: unknown) =>
       readCookie(state, String(tag ?? ''), key ? String(key) : undefined),
     // 对应 Legado 的 java.androidId()，书源用它拼 Cookie 里的 deviceId
-    androidId: () => readAndroidId(),
+    androidId: () => LEGADO_DEVICE_ID,
     // 书源常用它拼请求头，跟随「网络设置」里的全局 UA
     getWebViewUA: () => resolveUserAgent(getNetworkSettings()),
     // 后台 WebView：加载页面并执行 JS，js 为空时返回整个页面源码

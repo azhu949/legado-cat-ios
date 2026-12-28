@@ -2,7 +2,7 @@ import { ContentUnavailableView, Button, Host, List, Section, Text } from '@expo
 import { listStyle, scrollContentBackground } from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Platform, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
 import { Spinner } from '@/components/ui/Spinner';
@@ -18,6 +18,7 @@ import {
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
 import { formatRelativeTime } from '@/utils/format';
+import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
 /**
  * 阅读历史。
@@ -197,7 +198,7 @@ export default function ReadingHistoryScreen() {
               </Section>
             </List>
           </Host>
-        ) : Platform.OS === 'ios' && Number.parseInt(Platform.Version, 10) >= 17 ? (
+        ) : IOS_MAJOR_VERSION >= 17 ? (
           <Host style={styles.host} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
             <ContentUnavailableView
               systemImage={emptySymbol}

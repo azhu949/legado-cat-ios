@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert } from 'react-native';
 
@@ -70,10 +70,7 @@ function yieldToUi(): Promise<void> {
   });
 }
 
-/** Android 额外请求 WebView 清理私有缓存，返回 false 表示已排队。 */
-export function useStorageScreen(requestAndroidWebClear?: () => boolean) {
-  const router = useRouter();
-
+export function useStorageScreen() {
   const [overview, setOverview] = useState<StorageOverview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<BusyKey>(null);
@@ -97,21 +94,6 @@ export function useStorageScreen(requestAndroidWebClear?: () => boolean) {
         .catch(() => undefined);
     }, [refresh]),
   );
-
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/(tabs)/profile');
-  };
-
-  const clearWebCache = async () => {
-    const freed = await clearWebCacheFiles();
-    const requested = requestAndroidWebClear?.();
-    return { freed, requested, queued: requested === false };
-  };
 
   const handleSelectCacheLimit = (bytes: number) => {
     if (busy || bytes === cacheLimitBytes) {
@@ -273,18 +255,9 @@ export function useStorageScreen(requestAndroidWebClear?: () => boolean) {
       '清理网页缓存',
       '会清除内置浏览器的网络缓存：词典查询、RSS 文章与书源预览下次会重新加载页面。\n\n不影响书架数据与正文缓存。',
       async () => {
-        const result = await clearWebCache();
-        if (result.freed > 0) {
-          return ['已清理', `已释放 ${formatFileSize(result.freed)}。`];
-        }
-
-        if (result.requested !== undefined) {
-          return [
-            result.requested ? '已请求清理' : '清理已排队',
-            result.requested
-              ? '已请求清除内置浏览器的网页缓存；Android 的缓存由系统维护，无法统计具体体积。'
-              : '内置浏览器还没准备好，清理请求已排队，页面就绪后会自动执行。',
-          ];
+        const freed = await clearWebCacheFiles();
+        if (freed > 0) {
+          return ['已清理', `已释放 ${formatFileSize(freed)}。`];
         }
 
         return ['没有释放空间', '可能还没有可清理的缓存，或缓存文件正被内置浏览器占用。'];
@@ -303,7 +276,7 @@ export function useStorageScreen(requestAndroidWebClear?: () => boolean) {
         const removedChapters = await clearChapterCache();
         const freedTts = clearTtsCache();
         const oldBackups = clearOldBackups();
-        const webClear = await clearWebCache();
+        const freedWebCache = await clearWebCacheFiles();
         const sourceClear = describeSourceFileClear(clearSourceFileCache());
 
         const parts = [
@@ -313,22 +286,18 @@ export function useStorageScreen(requestAndroidWebClear?: () => boolean) {
           oldBackups.removed > 0
             ? `旧备份 ${oldBackups.removed} 份（${formatFileSize(oldBackups.bytes)}）`
             : '',
-          webClear.freed > 0 ? `网页缓存 ${formatFileSize(webClear.freed)}` : '',
-          webClear.requested ? '网页缓存（已请求清理）' : '',
+          freedWebCache > 0 ? `网页缓存 ${formatFileSize(freedWebCache)}` : '',
         ].filter(Boolean);
 
         const failedNote = [
           sourceClear.warning,
           oldBackups.failed > 0 ? `${oldBackups.failed} 份旧备份没能删除。` : '',
         ].join('');
-        const queuedNote = webClear.queued
-          ? '网页缓存清理已排队，内置浏览器就绪后会自动执行。'
-          : '';
         const clearedNote = parts.length > 0 ? `已清理 ${parts.join('、')}。` : '';
 
         return [
           failedNote ? '清理未全部完成' : '清理完成',
-          clearedNote + failedNote + queuedNote || '当前没有可清理的内容。',
+          clearedNote + failedNote || '当前没有可清理的内容。',
         ];
       },
     );
@@ -383,8 +352,8 @@ export function useStorageScreen(requestAndroidWebClear?: () => boolean) {
         {
           id: 'web',
           title: '网页缓存',
-          subtitle: requestAndroidWebClear ? '由系统维护，无法统计体积' : 'WebView 与网络临时文件',
-          trailing: requestAndroidWebClear ? '系统管理' : formatFileSize(overview.webCacheBytes),
+          subtitle: 'WebView 与网络临时文件',
+          trailing: formatFileSize(overview.webCacheBytes),
         },
       ] as const)
     : [];
@@ -430,7 +399,6 @@ export function useStorageScreen(requestAndroidWebClear?: () => boolean) {
   ] as const;
 
   return {
-    goBack,
     overview,
     loadError,
     refresh,

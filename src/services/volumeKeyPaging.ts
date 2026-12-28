@@ -1,4 +1,3 @@
-import { Platform } from 'react-native';
 import {
   requireOptionalNativeModule,
   type EventSubscription,
@@ -23,12 +22,9 @@ declare class ReadFlowVolumeKeyModule extends NativeModule<{
 
 /**
  * 音量键翻页依赖 iOS 本地原生模块（MPVolumeView + AVAudioSession），
- * 只在 prebuild 后的安装包中存在；Expo Go、Android 与 Web 一律返回 null。
+ * 只在 prebuild 后的安装包中存在；Expo Go 中返回 null。
  */
-const nativeModule =
-  Platform.OS === 'ios'
-    ? requireOptionalNativeModule<ReadFlowVolumeKeyModule>('ReadFlowVolumeKey')
-    : null;
+const nativeModule = requireOptionalNativeModule<ReadFlowVolumeKeyModule>('ReadFlowVolumeKey');
 
 export const isVolumeKeyPagingSupported = nativeModule !== null;
 

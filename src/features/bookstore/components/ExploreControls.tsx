@@ -412,17 +412,13 @@ export function ExploreControls({
       {pending ? (
         <View style={[styles.row, { gap: theme.spacing.xs }]}>
           <Spinner size="small" color={theme.colors.secondaryLabel} />
-          <AppText variant="caption1" color="secondaryLabel" accessibilityLiveRegion="polite">
+          <AppText variant="caption1" color="secondaryLabel">
             {pending === 'filter' ? '正在应用筛选条件' : '正在执行书源动作'}
           </AppText>
         </View>
       ) : null}
       {notice ? (
-        <AppText
-          variant="caption1"
-          color={notice.error ? 'danger' : 'secondaryLabel'}
-          accessibilityLiveRegion="polite"
-        >
+        <AppText variant="caption1" color={notice.error ? 'danger' : 'secondaryLabel'}>
           {notice.text}
         </AppText>
       ) : null}

@@ -149,15 +149,6 @@ export function useOfflineBooksScreen() {
   const hasActiveTasks = taskList.length > 0;
   const canClearAll = !busy && !hasActiveTasks && (summary?.cachedChapters ?? 0) > 0;
 
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/(tabs)/profile');
-  };
-
   const runOffline = async (bookIds: string[]) => {
     if (bookIds.length === 0) {
       return;
@@ -346,10 +337,7 @@ export function useOfflineBooksScreen() {
         return;
       }
 
-      await Sharing.shareAsync(file.uri, {
-        mimeType: file.mimeType,
-        dialogTitle: '导出缓存正文',
-      });
+      await Sharing.shareAsync(file.uri, { mimeType: file.mimeType });
     } catch (exportError) {
       Alert.alert('导出失败', getErrorMessage(exportError));
     } finally {
@@ -394,10 +382,7 @@ export function useOfflineBooksScreen() {
         return;
       }
 
-      await Sharing.shareAsync(result.file.uri, {
-        mimeType: result.file.mimeType,
-        dialogTitle: '导出缓存正文',
-      });
+      await Sharing.shareAsync(result.file.uri, { mimeType: result.file.mimeType });
 
       if (result.failed.length > 0) {
         const failureLines = result.failed
@@ -500,11 +485,9 @@ export function useOfflineBooksScreen() {
   };
 
   return {
-    goBack,
     summary,
     error,
     retry,
-    keyword,
     setKeyword,
     filter,
     setFilter,

@@ -15,7 +15,6 @@ import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   Switch,
@@ -613,7 +612,7 @@ export default function SourceSubscriptionsScreen() {
       >
         <RNHostView matchContents={{ vertical: true }}>
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior="padding"
             style={{
               backgroundColor: theme.colors.surface,
               paddingBottom: insets.bottom + theme.spacing.lg,

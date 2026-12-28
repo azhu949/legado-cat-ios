@@ -1,5 +1,4 @@
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { Platform } from 'react-native';
 
 import type { ReaderScreenOrientation } from '@/theme/readerScreenOrientation';
 
@@ -15,10 +14,6 @@ const READER_ORIENTATION_LOCKS: Record<
 
 /** 应用默认竖屏：除阅读页外的页面与启动时保持竖屏 */
 export async function lockPortraitOrientation(): Promise<void> {
-  if (Platform.OS === 'web') {
-    return;
-  }
-
   try {
     await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
   } catch {
@@ -34,10 +29,6 @@ export async function lockPortraitOrientation(): Promise<void> {
 export async function applyReaderScreenOrientation(
   orientation: ReaderScreenOrientation,
 ): Promise<void> {
-  if (Platform.OS === 'web') {
-    return;
-  }
-
   try {
     if (orientation === 'system') {
       await ScreenOrientation.unlockAsync();

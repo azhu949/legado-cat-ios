@@ -7,7 +7,6 @@
  */
 
 import { setAudioModeAsync, type AudioMode } from 'expo-audio';
-import { Platform } from 'react-native';
 
 /** 章节音频与朗读共用的后台播放模式 */
 const BACKGROUND_MODE: Partial<AudioMode> = {
@@ -16,9 +15,9 @@ const BACKGROUND_MODE: Partial<AudioMode> = {
   interruptionMode: 'doNotMix',
 };
 
-/** 默认会话策略：iOS 恢复静音键生效，Android 按原生默认允许出声，允许混音且不后台常驻 */
+/** 默认会话策略：恢复静音键生效，允许混音且不后台常驻 */
 const DEFAULT_MODE: Partial<AudioMode> = {
-  playsInSilentMode: Platform.OS !== 'ios',
+  playsInSilentMode: false,
   interruptionMode: 'mixWithOthers',
   allowsRecording: false,
   shouldPlayInBackground: false,

@@ -54,10 +54,9 @@ export function useReaderDeviceStatus(enabled: boolean) {
     if (!enabled) return;
     let active = true;
 
-    // expo-battery 在 Android 上只在电量过低/恢复这两个事件里回调，
-    // 平时不会推送逐格变化，所以这里主动轮询，避免页脚一直停留在进入阅读页时的数值。
+    const refreshClock = () => setClock(formatClock(new Date()));
     const refreshStatus = () => {
-      setClock(formatClock(new Date()));
+      refreshClock();
       Battery.getBatteryLevelAsync()
         .then((level) => {
           if (active && level >= 0) {
@@ -68,7 +67,7 @@ export function useReaderDeviceStatus(enabled: boolean) {
     };
 
     refreshStatus();
-    const timer = setInterval(refreshStatus, 30_000);
+    const timer = setInterval(refreshClock, 30_000);
 
     const subscription = (() => {
       try {

@@ -1,4 +1,3 @@
-import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert } from 'react-native';
 
@@ -12,7 +11,6 @@ import { parseHttpTtsHeaders } from '@/utils/httpTtsHeaders';
 import { useHttpTtsImport } from './useHttpTtsImport';
 
 export function useTtsEnginesScreen() {
-  const router = useRouter();
   useHttpTtsImport();
 
   const engines = useReaderSettingsStore((state) => state.httpTtsEngines);
@@ -26,15 +24,6 @@ export function useTtsEnginesScreen() {
   const [editorOpen, setEditorOpen] = useState(false);
 
   const selectedId = engines.find((engine) => engine.id === activeEngineId)?.id ?? engines[0]?.id;
-
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/(tabs)/profile');
-  };
 
   const canAddEngine = () => {
     if (engines.length < HTTP_TTS_ENGINE_LIMIT) return true;
@@ -112,7 +101,6 @@ export function useTtsEnginesScreen() {
     engines,
     selectedId,
     setHttpTtsEngineId,
-    goBack,
     editorOpen,
     editingEngine,
     openEditor,

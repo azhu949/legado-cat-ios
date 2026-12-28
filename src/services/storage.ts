@@ -13,8 +13,7 @@ import { logger } from '@/utils/logger';
  *
  * - 正文缓存与阅读数据都在 SQLite（`chapter_contents` 等表），统计与清理走数据库；
  * - 导入书原文件、封面、字体、备份在文档目录，TTS 音频在缓存目录；
- * - 网页缓存由 WebView 维护：iOS 的磁盘缓存目录可以直接删除，
- *   Android 的缓存位于应用私有数据目录，只能用 WebView 的 clearCache 接口清理。
+ * - 网页缓存由 WebView 维护，可直接清理磁盘缓存目录。
  */
 
 const BOOKS_DIRECTORY = 'books';
@@ -24,7 +23,7 @@ const BACKUPS_DIRECTORY = 'backups';
 const TTS_DIRECTORY = 'readflow-tts';
 /** expo-sqlite 把数据库文件放在文档目录的 SQLite 子目录 */
 const DATABASE_DIRECTORY = 'SQLite';
-/** WebView 在 iOS 缓存目录下维护的磁盘缓存，Android 上不存在 */
+/** WebView 在 iOS 缓存目录下维护的磁盘缓存 */
 const WEB_CACHE_DIRECTORIES = ['WebKit', 'com.apple.WebKit.Networking'];
 
 export interface StorageFileGroup {
@@ -60,7 +59,7 @@ export interface StorageOverview {
     tables: StorageTableStat[];
   };
   files: StorageFileGroup[];
-  /** 网页缓存体积；Android 上由系统维护，无法统计 */
+  /** 网页缓存体积 */
   webCacheBytes: number;
   totalBytes: number;
 }
@@ -427,8 +426,7 @@ export function clearOldBackups(): ClearedBackupResult {
 }
 
 /**
- * 删除 iOS WebView 的磁盘缓存，返回按删除条目累计的释放字节数；
- * Android 需要配合 WebView 的 clearCache 调用。
+ * 删除 iOS WebView 的磁盘缓存，返回按删除条目累计的释放字节数。
  * 遍历与删除分批让出事件循环，调用方需 await 并在等待期间展示处理中状态。
  */
 export async function clearWebCacheFiles(): Promise<number> {

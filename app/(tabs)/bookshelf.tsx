@@ -398,10 +398,7 @@ export default function BookshelfScreen() {
         return;
       }
 
-      await Sharing.shareAsync(result.file.uri, {
-        mimeType: result.file.mimeType,
-        dialogTitle: '导出选中书籍',
-      });
+      await Sharing.shareAsync(result.file.uri, { mimeType: result.file.mimeType });
 
       if (result.failed.length > 0) {
         const failureLines = result.failed

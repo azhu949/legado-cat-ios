@@ -631,7 +631,7 @@ export interface PreparedSourceContentRequest extends LegadoHttpRequest {
  * followRedirects / dnsIp / proxy / serverID / origin；
  * 除 headers 与 timeoutMs 外显式传入的 options 优先；headers 对齐 Legado，URL 选项覆盖传入的 headers。
  * dnsIp（含别名 resolveIp）与 proxy 互斥，同时出现时抛 VALIDATION_FAILED；iOS 请求由原生网络模块
- * 实际应用连接配置，其他平台沿用系统网络能力。
+ * 实际应用连接配置，Expo Go 中使用系统网络设置。
  */
 export async function prepareSourceContentRequest(
   url: string,

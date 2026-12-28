@@ -110,10 +110,7 @@ export function SourceQrShareModal({
       file.create({ overwrite: true });
       await file.write(base64DecodeToBytes(normalized));
 
-      await Sharing.shareAsync(file.uri, {
-        mimeType: 'image/png',
-        dialogTitle: '分享书源二维码',
-      });
+      await Sharing.shareAsync(file.uri, { mimeType: 'image/png' });
     } catch (error) {
       Alert.alert('分享失败', getErrorMessage(error));
     } finally {

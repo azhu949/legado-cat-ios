@@ -10,7 +10,7 @@ import {
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
 import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/ui/AppText';
@@ -97,7 +97,7 @@ export function BookmarkEditPanel({
   return (
     <KeyboardAvoidingView
       accessibilityViewIsModal
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      behavior="padding"
       style={[StyleSheet.absoluteFill, styles.root, { backgroundColor: theme.colors.background }]}
     >
       <View
@@ -252,7 +252,6 @@ export function BookmarkEditPanel({
 const styles = StyleSheet.create({
   root: {
     zIndex: 30,
-    elevation: 30,
   },
   header: {
     flexDirection: 'row',

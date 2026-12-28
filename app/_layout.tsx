@@ -9,7 +9,7 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
-import { Platform, View } from 'react-native';
+import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -134,15 +134,12 @@ function RootNavigator() {
     headerShadowVisible: false,
     headerTransparent: false,
     // 保留页面从右侧推入，避免 iOS 同时对页面和原生导航栏做两次横向转场。
-    ...(Platform.OS === 'ios' && { animation: 'simple_push' as const }),
+    animation: 'simple_push' as const,
   });
   const profileHeader = (title: string) => ({
     ...nativeHeader(title),
     headerLeft: profileHeaderLeft,
   });
-  // 带 .ios.tsx 的页面在其他平台使用页内自绘标题栏。
-  const iosProfileHeader = (title: string) =>
-    Platform.OS === 'ios' ? profileHeader(title) : undefined;
 
   return (
     <NavigationThemeProvider value={navigationTheme}>
@@ -202,25 +199,21 @@ function RootNavigator() {
         <Stack.Screen name="replace-rules" options={profileHeader('替换净化')} />
         <Stack.Screen name="txt-toc-rules" options={profileHeader('TXT 目录规则')} />
         <Stack.Screen name="highlight-tag-rules" options={profileHeader('高亮标签规则')} />
-        <Stack.Screen name="dict-rules" options={iosProfileHeader('词典规则')} />
-        <Stack.Screen name="tts-engines" options={iosProfileHeader('朗读引擎')} />
+        <Stack.Screen name="dict-rules" options={profileHeader('词典规则')} />
+        <Stack.Screen name="tts-engines" options={profileHeader('朗读引擎')} />
         <Stack.Screen name="dict-query" />
-        <Stack.Screen name="rss" options={iosProfileHeader('RSS 订阅')} />
+        <Stack.Screen name="rss" options={profileHeader('RSS 订阅')} />
         <Stack.Screen name="rss-sources" />
         <Stack.Screen name="rss-source-edit" />
         <Stack.Screen name="rss-favorites" />
         <Stack.Screen name="rss-article" />
-        <Stack.Screen name="offline-books" options={iosProfileHeader('离线管理')} />
-        <Stack.Screen name="backup" options={iosProfileHeader('备份与恢复')} />
-        <Stack.Screen name="storage" options={iosProfileHeader('存储管理')} />
+        <Stack.Screen name="offline-books" options={profileHeader('离线管理')} />
+        <Stack.Screen name="backup" options={profileHeader('备份与恢复')} />
+        <Stack.Screen name="storage" options={profileHeader('存储管理')} />
         <Stack.Screen name="diagnostics" />
         <Stack.Screen
           name="webdav"
-          options={
-            Platform.OS === 'ios'
-              ? { ...nativeHeader('WebDAV 设置'), headerLeft: webDavHeaderLeft }
-              : undefined
-          }
+          options={{ ...nativeHeader('WebDAV 设置'), headerLeft: webDavHeaderLeft }}
         />
         <Stack.Screen name="network" />
         <Stack.Screen name="bookshelf-settings" />

@@ -1,7 +1,6 @@
 import * as Brightness from 'expo-brightness';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Platform } from 'react-native';
 
 import { SYSTEM_BRIGHTNESS, useReaderSettingsStore } from '@/stores/readerSettingsStore';
 
@@ -26,8 +25,7 @@ export function useReaderBrightness() {
       let release: (() => void) | undefined;
 
       async function start() {
-        // Android 只覆盖当前窗口，iOS 需要先记下手动调节前的实际亮度。
-        const original = Platform.OS === 'android' ? null : await Brightness.getBrightnessAsync();
+        const original = await Brightness.getBrightnessAsync();
         const current = useReaderSettingsStore.getState().brightness;
         if (!active || current === SYSTEM_BRIGHTNESS) {
           return;
@@ -42,11 +40,7 @@ export function useReaderBrightness() {
 
         release = () => {
           unsubscribe();
-          const restore =
-            original === null
-              ? Brightness.restoreSystemBrightnessAsync()
-              : Brightness.setBrightnessAsync(original);
-          void restore.catch(() => undefined);
+          void Brightness.setBrightnessAsync(original).catch(() => undefined);
         };
       }
 
@@ -82,19 +76,14 @@ export function useSystemBrightness(enabled: boolean) {
     };
 
     refresh();
-    const subscription =
-      Platform.OS === 'ios'
-        ? Brightness.addBrightnessListener(({ brightness }) => {
-            revision += 1;
-            setBrightness(brightness);
-          })
-        : Platform.OS === 'android'
-          ? AppState.addEventListener('focus', refresh)
-          : undefined;
+    const subscription = Brightness.addBrightnessListener(({ brightness }) => {
+      revision += 1;
+      setBrightness(brightness);
+    });
 
     return () => {
       revision += 1;
-      subscription?.remove();
+      subscription.remove();
     };
   }, [enabled]);
 

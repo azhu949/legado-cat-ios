@@ -176,10 +176,7 @@ export async function shareReaderImage(input: ReaderImageInput): Promise<void> {
 
     const file = await createReaderImageFile(input);
 
-    await Sharing.shareAsync(file.uri, {
-      mimeType: file.mimeType,
-      dialogTitle: '保存或分享图片',
-    });
+    await Sharing.shareAsync(file.uri, { mimeType: file.mimeType });
   } catch (error) {
     if (error instanceof AppError) {
       throw error;

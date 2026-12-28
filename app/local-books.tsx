@@ -9,7 +9,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Platform, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
 import { Spinner } from '@/components/ui/Spinner';
@@ -21,6 +21,7 @@ import { deleteBook } from '@/services/bookshelf';
 import { loadLocalBookList, type LocalBookListItem } from '@/services/localBooks';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
+import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
 /**
  * 本地书籍管理。
@@ -73,7 +74,7 @@ export default function LocalBooksScreen() {
 
   const renderEmptyState = (title: string, description: string, retry = false) => (
     <View style={styles.emptyState}>
-      {Platform.OS === 'ios' && Number.parseInt(String(Platform.Version), 10) >= 17 ? (
+      {IOS_MAJOR_VERSION >= 17 ? (
         <Host style={styles.emptyHost} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
           <ContentUnavailableView
             title={title}

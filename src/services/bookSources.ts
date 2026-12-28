@@ -1119,7 +1119,7 @@ function utf8ByteLength(text: string): number {
  * 书源文本是否超过大小上限。
  *
  * 粘贴与剪贴板链路没有下载时的 maxBytes 保护，几 MB 的合集塞进受控输入框再同步
- * JSON.parse，在 Android 上容易卡住主线程；输入框调用方应显式传入较小的输入上限。
+ * JSON.parse，容易卡住主线程；输入框调用方应显式传入较小的输入上限。
  */
 export function isSourceTextTooLarge(
   text: string,

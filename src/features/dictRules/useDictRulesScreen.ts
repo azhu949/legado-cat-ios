@@ -1,4 +1,4 @@
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert } from 'react-native';
 
@@ -20,7 +20,6 @@ export interface ImportNotice {
 }
 
 export function useDictRulesScreen() {
-  const router = useRouter();
   const loaded = useDictRulesStore((state) => state.loaded);
   const rules = useDictRulesStore((state) => state.rules);
   const load = useDictRulesStore((state) => state.load);
@@ -43,15 +42,6 @@ export function useDictRulesScreen() {
   );
 
   const enabledCount = rules.filter((rule) => rule.enabled).length;
-
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/(tabs)/profile');
-  };
 
   const openEditor = (rule: DictRule | null) => {
     if (!rule && rules.length >= DICT_RULE_LIMIT) {
@@ -182,7 +172,6 @@ export function useDictRulesScreen() {
     rules,
     loaded,
     enabledCount,
-    goBack,
     setRuleEnabled,
     moveRule,
     editorOpen,

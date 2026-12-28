@@ -1,7 +1,7 @@
 import { Button, ContentUnavailableView, Host } from '@expo/ui/swift-ui';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { Modal, Platform, StyleSheet, View } from 'react-native';
+import { Modal, StyleSheet, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
 import { Spinner } from '@/components/ui/Spinner';
@@ -17,6 +17,7 @@ import {
 } from '@/services/readerHighlights';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
+import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
 /**
  * 跨书划线汇总列表。
@@ -180,7 +181,7 @@ export default function HighlightsScreen() {
             onOpen={openHighlight}
             onEdit={setEditing}
           />
-        ) : Platform.OS === 'ios' && Number.parseInt(Platform.Version, 10) >= 17 ? (
+        ) : IOS_MAJOR_VERSION >= 17 ? (
           <Host style={styles.host} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
             <ContentUnavailableView
               systemImage={emptySymbol}

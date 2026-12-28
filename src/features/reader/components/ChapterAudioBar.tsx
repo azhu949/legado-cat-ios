@@ -6,7 +6,7 @@
  * - 倍速：1x / 1.25x / 1.5x / 2x 循环；
  * - 上下章与曲目列表：阅读页传入章节列表、当前章下标与切章回调，列表用 FlatList 定位到当前章；
  * - 后台播放：起播时申请后台播放会话模式（audioSession），暂停 / 结束 / 离开时释放并恢复默认模式，并在播放中注册锁屏媒体信息
- *   （Android 锁屏控制是后台持续播放的前提；iOS 还需 app.json 的 UIBackgroundModes 含 audio）。
+ *   （需在 app.json 的 UIBackgroundModes 中启用 audio）。
  */
 
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
@@ -77,12 +77,12 @@ function parseHeaderJson(json: string): Record<string, string> {
 /** 章节音频在全局音频会话里的持有者标识 */
 const AUDIO_SESSION_OWNER = 'chapter-audio';
 
-/** 播放中登记锁屏 / 通知媒体信息（Android 后台持续播放需要锁屏控制） */
+/** 播放中登记锁屏媒体信息 */
 function activateAudioLockScreen(player: AudioPlayer, title?: string): void {
   try {
     player.setActiveForLockScreen(true, title ? { title } : undefined);
   } catch {
-    // 平台不支持锁屏控制时忽略
+    // 锁屏控制注册失败不影响播放
   }
 }
 
@@ -95,7 +95,7 @@ function clearAudioLockScreen(player: AudioPlayer): void {
 }
 
 export interface ChapterAudioOptions {
-  /** 章节标题：写入锁屏 / 通知媒体信息 */
+  /** 章节标题：写入锁屏媒体信息 */
   title?: string;
   /** 书源请求头（含登录 Cookie）：与地址选项里的 header 合并，选项优先 */
   headers?: Record<string, string>;
@@ -726,13 +726,7 @@ export function ChapterAudioBar({
       ) : null}
 
       {listOpen && tracks.length > 0 ? (
-        <Modal
-          transparent
-          animationType="slide"
-          visible
-          statusBarTranslucent
-          onRequestClose={() => setListOpen(false)}
-        >
+        <Modal transparent animationType="slide" visible onRequestClose={() => setListOpen(false)}>
           <View style={[styles.listOverlay, { backgroundColor: theme.colors.overlay }]}>
             <Pressable
               style={StyleSheet.absoluteFill}

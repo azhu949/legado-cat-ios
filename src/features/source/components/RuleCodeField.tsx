@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import {
@@ -8,8 +8,6 @@ import {
   type RuleTokenKind,
 } from '@/features/source/ruleSyntax';
 import { useAppTheme, type AppTheme } from '@/theme';
-
-const CODE_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' }) ?? 'monospace';
 
 interface RuleCodeFieldProps {
   label: string;
@@ -118,10 +116,7 @@ export function RuleCodeField({
             scrollEnabled={false}
             autoCapitalize="none"
             autoCorrect={false}
-            textAlignVertical="top"
             selectionColor={theme.colors.accent}
-            cursorColor={theme.colors.accent}
-            underlineColorAndroid="transparent"
             accessibilityLabel={label}
             style={[
               styles.code,
@@ -154,7 +149,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   code: {
-    fontFamily: CODE_FONT,
+    fontFamily: 'Menlo',
     fontSize: 13,
     lineHeight: 20,
     padding: 0,

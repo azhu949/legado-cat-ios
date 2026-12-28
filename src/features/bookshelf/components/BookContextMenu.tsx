@@ -25,7 +25,7 @@ interface BookContextMenuProps {
  * 长按书籍弹出系统上下文菜单（iOS 原生 UIContextMenu，长按时书籍会被抬起），点按直接进入阅读页。
  *
  * 借用 expo-router 的 Link.Menu 实现：不传 Link.Preview 时，抬起的预览就是书籍视图本身，
- * 也不用给每本书单独挂一个 SwiftUI 宿主视图。只在 iOS 生效，其他平台只保留点按跳转。
+ * 也不用给每本书单独挂一个 SwiftUI 宿主视图。
  */
 export function BookContextMenu({
   book,

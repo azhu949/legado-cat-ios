@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { useState } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
@@ -17,8 +17,6 @@ export const DEBUG_STAGE_LABELS: Record<SourceDebugStage, string> = {
   toc: '目录',
   content: '正文',
 };
-
-const CODE_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' }) ?? 'monospace';
 
 function formatHeaders(headers: Record<string, string>): string {
   const entries = Object.entries(headers);
@@ -257,7 +255,7 @@ export function SourceDebugStepList({ steps }: { steps: readonly SourceDebugStep
 
 const styles = StyleSheet.create({
   code: {
-    fontFamily: CODE_FONT,
+    fontFamily: 'Menlo',
     fontSize: 11,
     lineHeight: 16,
   },

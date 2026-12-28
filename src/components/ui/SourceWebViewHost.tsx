@@ -15,9 +15,7 @@ interface WebViewProps {
   injectedJavaScriptBeforeContentLoaded?: string;
   originWhitelist?: string[];
   javaScriptEnabled?: boolean;
-  domStorageEnabled?: boolean;
   sharedCookiesEnabled?: boolean;
-  setSupportMultipleWindows?: boolean;
   onLoad?: () => void;
   onContentProcessDidTerminate?: () => void;
   onError?: () => void;
@@ -55,9 +53,7 @@ export function SourceWebViewHost() {
           source={session.source}
           originWhitelist={['*']}
           javaScriptEnabled
-          domStorageEnabled
           sharedCookiesEnabled
-          setSupportMultipleWindows={false}
           injectedJavaScriptBeforeContentLoaded={session.startScript}
           onLoad={() => session.loaded((script) => webRef.current?.injectJavaScript(script))}
           onError={session.failed}

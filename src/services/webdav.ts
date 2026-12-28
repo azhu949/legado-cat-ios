@@ -1,6 +1,5 @@
 import { Directory, File, Paths, UploadType, type UploadResult } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
-import { Platform } from 'react-native';
 
 import { createRepositories, getDatabase } from '@/database';
 import { base64Encode } from '@/engine/legado-js/encoding';
@@ -15,7 +14,7 @@ import { MAX_BACKUP_ZIP_BYTES } from '@/services/backup';
  * 只负责把一个备份 zip 上传、列出远程备份并从远程取回。
  *
  * 服务器地址、用户名与远程目录存 app_settings 的 webdav.config，
- * 密码单独保存在系统安全存储（Keychain / Keystore），都不会写进备份包。
+ * 密码单独保存在iOS 钥匙串，都不会写进备份包。
  */
 
 const CONFIG_KEY = 'webdav.config';
@@ -79,19 +78,10 @@ function normalizeDirectory(value: unknown): string {
 }
 
 async function loadWebDavSecret(): Promise<string> {
-  // Web 仅用于界面布局预览，没有可用的安全存储
-  if (Platform.OS === 'web') {
-    return '';
-  }
-
   return (await SecureStore.getItemAsync(SECRET_KEY)) ?? '';
 }
 
 async function saveWebDavSecret(secret: string): Promise<void> {
-  if (Platform.OS === 'web') {
-    return;
-  }
-
   if (secret) {
     await SecureStore.setItemAsync(SECRET_KEY, secret);
     return;

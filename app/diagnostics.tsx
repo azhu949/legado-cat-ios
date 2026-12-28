@@ -1,7 +1,7 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { ChevronLeft, Share, Trash2 } from 'lucide-react-native';
 import { useCallback, useState } from 'react';
-import { Alert, Platform, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
@@ -208,7 +208,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   logText: {
-    fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }),
+    fontFamily: 'Menlo',
     fontSize: 11,
     lineHeight: 16,
   },

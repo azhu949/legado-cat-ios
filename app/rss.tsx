@@ -1,30 +1,53 @@
-import { ChevronLeft, LogIn, Play, RefreshCw, Rss, Settings2, Star } from 'lucide-react-native';
 import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+  Button,
+  ContentUnavailableView,
+  Host,
+  HStack,
+  List,
+  ProgressView,
+  Section,
+  Text,
+  VStack,
+} from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  buttonStyle,
+  font,
+  foregroundStyle,
+  frame,
+  lineLimit,
+  listStyle,
+  multilineTextAlignment,
+  onAppear,
+  onScrollPhaseChange,
+  refreshable,
+  scrollContentBackground,
+  scrollDismissesKeyboard,
+} from '@expo/ui/swift-ui/modifiers';
+import { Stack } from 'expo-router';
+import { useCallback } from 'react';
+import { View } from 'react-native';
 
 import { RssArticleRow } from '@/components/ui/RssArticleRow';
 import { RssWebView } from '@/components/ui/RssWebView';
-import { AppText } from '@/components/ui/AppText';
-import { Chip } from '@/components/ui/Chip';
-import { EmptyState } from '@/components/ui/EmptyState';
-import { IconButton } from '@/components/ui/IconButton';
-import { SearchInput } from '@/components/ui/SearchInput';
+import { Screen } from '@/components/ui/Screen';
+import { BookstoreSearchField } from '@/features/bookstore/components/BookstoreSearchField';
+import { PillTabs } from '@/features/bookstore/components/PillTabs';
 import { useRssScreen } from '@/features/rss/useRssScreen';
+import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
+import type { RssArticle } from '@/services/rss';
+import type { RssSource } from '@/services/rssSources';
 import { useAppTheme } from '@/theme';
+import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
+
+function rowKey(items: RssArticle[]) {
+  return items[0].link;
+}
 
 export default function RssScreen() {
   const theme = useAppTheme();
-  const insets = useSafeAreaInsets();
+  const screen = useRssScreen();
   const {
-    goBack,
     openLogin,
     openFavorites,
     openSources,
@@ -40,6 +63,124 @@ export default function RssScreen() {
     selectSort,
     startPage,
     reload,
+    openArticle,
+  } = screen;
+  const video = startPage?.kind === 'video' ? startPage : null;
+  const status = !activeSource
+    ? sourceEmpty
+    : video
+      ? {
+          title: activeSource.sourceName || activeSource.sourceUrl,
+          description: undefined,
+          actionLabel: '播放视频',
+          onAction: () =>
+            openArticle({ link: video.url, title: activeSource.sourceName, pubDate: null }),
+        }
+      : null;
+  const symbol = video ? 'play.circle' : 'dot.radiowaves.up.forward';
+
+  return (
+    <>
+      <Stack.Toolbar placement="right">
+        {openLogin ? (
+          <Stack.Toolbar.Button icon="person.crop.circle" onPress={openLogin}>
+            登录当前订阅源
+          </Stack.Toolbar.Button>
+        ) : null}
+        <Stack.Toolbar.Button icon="star" onPress={openFavorites}>
+          收藏文章
+        </Stack.Toolbar.Button>
+        <Stack.Toolbar.Button icon="slider.horizontal.3" onPress={openSources}>
+          管理订阅源
+        </Stack.Toolbar.Button>
+      </Stack.Toolbar>
+
+      <Screen topInset={false} contentStyle={{ paddingHorizontal: 0 }}>
+        {activeSource ? (
+          <View
+            style={{
+              paddingHorizontal: theme.layout.screenPadding,
+              paddingVertical: theme.spacing.sm,
+              gap: theme.spacing.md,
+            }}
+          >
+            <PillTabs
+              bleed
+              tabs={enabledSources.map((source) => ({
+                key: source.id,
+                label: source.sourceName || source.sourceUrl,
+                selected: activeSource.id === source.id,
+              }))}
+              onSelect={selectSource}
+            />
+            {activeSource.searchUrl.trim() ? (
+              <BookstoreSearchField
+                value={searchQuery}
+                placeholder="搜索订阅内容"
+                onChangeText={updateSearchQuery}
+                onSubmit={submitSearch}
+              />
+            ) : null}
+            {sorts.length ? (
+              <PillTabs
+                key={activeSource.id}
+                bleed
+                tabs={sorts.map((sort, index) => ({
+                  key: String(index),
+                  label: sort.name.trim() || '默认',
+                  selected: selectedSort === sort,
+                }))}
+                onSelect={(key) => selectSort(sorts[Number(key)])}
+              />
+            ) : null}
+          </View>
+        ) : null}
+
+        {!activeSource || status ? (
+          status && IOS_MAJOR_VERSION < 17 ? (
+            <View style={{ flex: 1, justifyContent: 'center' }}>
+              <SourceEmptyState symbol={symbol} {...status} />
+            </View>
+          ) : (
+            <Host
+              style={{ flex: 1 }}
+              alignment="center"
+              colorScheme={theme.scheme}
+              seedColor={theme.colors.accent}
+            >
+              {status ? (
+                <ContentUnavailableView
+                  systemImage={symbol}
+                  title={status.title}
+                  description={status.description}
+                  actions={<Button label={status.actionLabel} onPress={status.onAction} />}
+                />
+              ) : (
+                <ProgressView>
+                  <Text>正在读取订阅源</Text>
+                </ProgressView>
+              )}
+            </Host>
+          )
+        ) : startPage && startPage.kind !== 'video' ? (
+          <RssWebView key={activeSource.id + reload} source={activeSource} page={startPage} />
+        ) : (
+          <ArticleList key={activeSource.id} source={activeSource} screen={screen} />
+        )}
+      </Screen>
+    </>
+  );
+}
+
+function ArticleList({
+  source,
+  screen,
+}: {
+  source: RssSource;
+  screen: ReturnType<typeof useRssScreen>;
+}) {
+  const { colors, spacing, scheme, layout } = useAppTheme();
+  const {
     rows,
     readLinks,
     openArticle,
@@ -55,291 +196,131 @@ export default function RssScreen() {
     convertBusy,
     convertLabel,
     handleConvert,
-  } = useRssScreen();
+  } = screen;
+  const renderRow = useCallback(
+    ({ item }: { item: RssArticle[] }) => (
+      <RssArticleRow items={item} source={source} readLinks={readLinks} onOpen={openArticle} />
+    ),
+    [source, readLinks, openArticle],
+  );
+  const hasArticles = rows.length > 0;
+  const centered = frame({ maxWidth: Infinity, minHeight: layout.minTouchTarget });
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <View
-        style={[
-          styles.header,
-          {
-            paddingTop: insets.top + 6,
-            backgroundColor: theme.colors.surface,
-            borderBottomColor: theme.colors.separator,
-          },
-        ]}
-      >
-        <IconButton icon={ChevronLeft} label="返回" onPress={goBack} />
-
-        <AppText variant="headline" style={styles.headerTitle}>
-          RSS 订阅
-        </AppText>
-
-        <View style={styles.headerActions}>
-          {openLogin ? (
-            <IconButton icon={LogIn} label="登录当前订阅源" onPress={openLogin} />
-          ) : null}
-          <IconButton icon={Star} label="收藏文章" onPress={openFavorites} />
-          <IconButton icon={Settings2} label="管理订阅源" onPress={openSources} />
-        </View>
-      </View>
-
-      {!activeSource ? (
-        sourceEmpty ? (
-          <EmptyState
-            icon={Rss}
-            title={sourceEmpty.title}
-            description={sourceEmpty.description}
-            actionLabel={sourceEmpty.actionLabel}
-            onActionPress={sourceEmpty.onAction}
-          />
-        ) : (
-          <View style={styles.emptyLoading}>
-            <ActivityIndicator color={theme.colors.accent} />
-          </View>
-        )
-      ) : (
-        <>
-          <View
-            style={{
-              borderBottomWidth: theme.layout.hairline,
-              borderBottomColor: theme.colors.separator,
-            }}
+    // iOS 18 以前没有滚动阶段回调，滑动后由分页按钮出现时触发预加载。
+    <View
+      style={{ flex: 1 }}
+      onTouchMove={source.preload && IOS_MAJOR_VERSION < 18 ? beginScroll : undefined}
+    >
+      <Host style={{ flex: 1 }} colorScheme={scheme} seedColor={colors.accent}>
+        <List
+          modifiers={[
+            listStyle('insetGrouped'),
+            scrollContentBackground('hidden'),
+            scrollDismissesKeyboard('immediately'),
+            refreshable(refresh),
+            onScrollPhaseChange((phase, geometry) => {
+              if (!source.preload) return;
+              if (phase === 'interacting') beginScroll();
+              const { contentOffsetY, contentHeight, containerHeight } = geometry;
+              if (
+                (phase === 'decelerating' || phase === 'idle') &&
+                contentOffsetY > 0 &&
+                contentHeight - contentOffsetY - containerHeight <= containerHeight * 0.8
+              ) {
+                preloadMore();
+              }
+            }),
+          ]}
+        >
+          <Section
+            header={
+              <HStack spacing={spacing.md}>
+                <Text
+                  modifiers={[lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}
+                >
+                  {source.sourceName || source.sourceUrl}
+                </Text>
+                {convertBusy ? (
+                  <ProgressView modifiers={[accessibilityLabel(convertLabel)]} />
+                ) : hasArticles ? (
+                  <Button
+                    label={convertLabel}
+                    systemImage="book"
+                    onPress={handleConvert}
+                    modifiers={[buttonStyle('borderless')]}
+                  />
+                ) : null}
+              </HStack>
+            }
           >
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 10 }}
-            >
-              {enabledSources.map((source) => (
-                <Chip
-                  key={source.id}
-                  label={source.sourceName || source.sourceUrl}
-                  selected={activeSource.id === source.id}
-                  onPress={() => selectSource(source.id)}
+            {visibleError ? (
+              <VStack spacing={spacing.sm} modifiers={[centered, multilineTextAlignment('center')]}>
+                <Text modifiers={[font({ textStyle: 'footnote' }), foregroundStyle(colors.danger)]}>
+                  {visibleError}
+                </Text>
+                <Button
+                  label="重试"
+                  systemImage="arrow.clockwise"
+                  onPress={refresh}
+                  modifiers={[buttonStyle('borderless')]}
                 />
-              ))}
-            </ScrollView>
-
-            {activeSource.searchUrl.trim() ? (
-              <View style={styles.searchBarWrap}>
-                <SearchInput
-                  value={searchQuery}
-                  placeholder="搜索订阅内容"
-                  onChangeText={updateSearchQuery}
-                  onSubmit={submitSearch}
-                />
-              </View>
+              </VStack>
             ) : null}
-
-            {sorts.length > 0 ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.sortBar}
+            {hasArticles ? (
+              <List.ForEach
+                data={rows}
+                keyExtractor={rowKey}
+                overscanCount={source.articleStyle === 3 ? 1 : 5}
               >
-                {sorts.map((sort, index) => (
-                  <Chip
-                    key={`${sort.name}-${sort.url}-${index}`}
-                    label={sort.name.trim() || '默认'}
-                    selected={selectedSort === sort}
-                    onPress={() => selectSort(sort)}
-                  />
-                ))}
-              </ScrollView>
+                {renderRow}
+              </List.ForEach>
+            ) : articleLoading ? (
+              <ProgressView modifiers={[centered]}>
+                <Text>正在加载文章</Text>
+              </ProgressView>
+            ) : !visibleError ? (
+              <VStack spacing={spacing.xs} modifiers={[centered, multilineTextAlignment('center')]}>
+                <Text>这个订阅源暂时没有文章</Text>
+                <Text
+                  modifiers={[
+                    font({ textStyle: 'footnote' }),
+                    foregroundStyle(colors.secondaryLabel),
+                  ]}
+                >
+                  稍后再来看看，或换一个订阅源
+                </Text>
+              </VStack>
             ) : null}
-          </View>
-
-          {startPage?.kind === 'video' ? (
-            <EmptyState
-              icon={Play}
-              title={activeSource.sourceName}
-              actionLabel="播放视频"
-              onActionPress={() =>
-                openArticle({ link: startPage.url, title: activeSource.sourceName, pubDate: null })
-              }
-            />
-          ) : startPage ? (
-            <RssWebView key={activeSource.id + reload} source={activeSource} page={startPage} />
-          ) : (
-            <FlatList
-              key={activeSource.id}
-              data={rows}
-              keyExtractor={(item) => item[0].link}
-              onScrollBeginDrag={beginScroll}
-              onEndReachedThreshold={0.8}
-              onEndReached={preloadMore}
-              contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
-              refreshControl={
-                <RefreshControl
-                  refreshing={refreshing}
-                  onRefresh={refresh}
-                  tintColor={theme.colors.accent}
-                  colors={[theme.colors.accent]}
-                />
-              }
-              ListHeaderComponent={
-                <View>
-                  <View style={styles.sourceBar}>
-                    <AppText
-                      variant="caption1"
-                      color="secondaryLabel"
-                      numberOfLines={1}
-                      style={styles.sourceBarText}
-                    >
-                      {activeSource.sourceName}
-                    </AppText>
-
-                    <Pressable
-                      onPress={handleConvert}
-                      disabled={convertBusy}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel={convertLabel}
-                      style={styles.convertButton}
-                    >
-                      {convertBusy ? (
-                        <ActivityIndicator size="small" color={theme.colors.accent} />
-                      ) : (
-                        <AppText variant="caption1" color="accent">
-                          {convertLabel}
-                        </AppText>
-                      )}
-                    </Pressable>
-                  </View>
-
-                  {visibleError ? (
-                    <View style={styles.errorRow}>
-                      <AppText variant="caption1" style={{ color: theme.colors.danger }}>
-                        {visibleError}
-                      </AppText>
-                      <Pressable
-                        onPress={refresh}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel="重试"
-                      >
-                        <RefreshCw size={16} color={theme.colors.secondaryLabel} />
-                      </Pressable>
-                    </View>
-                  ) : null}
-                </View>
-              }
-              renderItem={({ item }) => (
-                <RssArticleRow
-                  items={item}
-                  source={activeSource}
-                  readLinks={readLinks}
-                  onOpen={openArticle}
-                />
-              )}
-              ListEmptyComponent={
-                articleLoading ? (
-                  <View style={styles.footer}>
-                    <ActivityIndicator color={theme.colors.accent} />
-                  </View>
-                ) : (
-                  <EmptyState
-                    icon={Rss}
-                    title={visibleError ? '加载失败' : '这个订阅源暂时没有文章'}
-                    description={
-                      visibleError ? '下拉刷新或点上方重试' : '稍后再来看看，或换一个订阅源'
-                    }
-                  />
-                )
-              }
-              ListFooterComponent={
-                loadingMore ? (
-                  <View style={styles.footer}>
-                    <ActivityIndicator color={theme.colors.accent} />
-                  </View>
-                ) : refreshing ? undefined : hasMore && rows.length > 0 ? (
-                  <Pressable
-                    onPress={loadMore}
-                    accessibilityRole="button"
-                    accessibilityLabel="加载更多文章"
-                    style={styles.footer}
-                  >
-                    <AppText variant="caption1" color="accent">
-                      加载更多
-                    </AppText>
-                  </Pressable>
-                ) : rows.length > 0 ? (
-                  <View style={styles.footer}>
-                    <AppText variant="caption2" color="tertiaryLabel">
-                      没有更多文章了
-                    </AppText>
-                  </View>
-                ) : undefined
-              }
-            />
-          )}
-        </>
-      )}
+            {loadingMore ? (
+              <ProgressView modifiers={[centered, accessibilityLabel('正在加载更多文章')]} />
+            ) : hasArticles && !refreshing ? (
+              hasMore ? (
+                <Button
+                  onPress={loadMore}
+                  modifiers={[
+                    buttonStyle('borderless'),
+                    accessibilityLabel('加载更多文章'),
+                    onAppear(preloadMore),
+                  ]}
+                >
+                  <Text modifiers={[centered]}>加载更多</Text>
+                </Button>
+              ) : (
+                <Text
+                  modifiers={[
+                    centered,
+                    font({ textStyle: 'footnote' }),
+                    foregroundStyle(colors.secondaryLabel),
+                  ]}
+                >
+                  没有更多文章了
+                </Text>
+              )
+            ) : null}
+          </Section>
+        </List>
+      </Host>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 8,
-    paddingBottom: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerTitle: {
-    flex: 1,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  sortBar: {
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingTop: 2,
-    paddingBottom: 10,
-  },
-  searchBarWrap: {
-    paddingHorizontal: 16,
-    paddingBottom: 10,
-  },
-  sourceBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 4,
-  },
-  sourceBarText: {
-    flex: 1,
-  },
-  convertButton: {
-    minWidth: 64,
-    alignItems: 'flex-end',
-  },
-  errorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-  },
-  footer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 20,
-  },
-  emptyLoading: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});

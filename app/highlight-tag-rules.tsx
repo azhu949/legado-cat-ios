@@ -16,7 +16,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, Platform, StyleSheet } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
 import {
@@ -30,11 +30,12 @@ import { exportHighlightTagRules } from '@/services/ruleExport';
 import { useHighlightTagRulesStore } from '@/stores/highlightTagRulesStore';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
+import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
 const EMPTY_TITLE = '还没有高亮标签规则';
 const RULE_HELP =
   '给书源正文中的 i、em 或 span.em 等标签着色，不会改动正文。旧缓存如果没有标签信息，需要重新缓存章节。';
-const hasNativeEmptyState = Platform.OS === 'ios' && Number.parseInt(Platform.Version, 10) >= 17;
+const hasNativeEmptyState = IOS_MAJOR_VERSION >= 17;
 
 function ruleKey(rule: HighlightTagRule) {
   return rule.id;

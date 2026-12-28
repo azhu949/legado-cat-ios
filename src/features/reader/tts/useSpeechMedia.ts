@@ -1,7 +1,6 @@
 import type { AudioPlayer } from 'expo-audio';
 import { requireOptionalNativeModule, type NativeModule } from 'expo-modules-core';
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
 
 type MediaAction = 'play' | 'pause' | 'toggle';
 
@@ -12,10 +11,7 @@ declare class SpeechMediaModule extends NativeModule<{
   clear(): Promise<void>;
 }
 
-const media =
-  Platform.OS === 'ios'
-    ? requireOptionalNativeModule<SpeechMediaModule>('ReadFlowSpeechMedia')
-    : null;
+const media = requireOptionalNativeModule<SpeechMediaModule>('ReadFlowSpeechMedia');
 
 interface MediaSessionOptions {
   active: boolean;
@@ -42,7 +38,7 @@ export function useSpeechMedia({
   resume,
 }: MediaSessionOptions) {
   // iOS 原生会话由队列处理播放命令。Expo Go 只能直接播放已装载的音源。
-  const playerControls = usesPlayerCommands && online && (Platform.OS !== 'ios' || hasPlayerSource);
+  const playerControls = usesPlayerCommands && online && hasPlayerSource;
 
   useEffect(() => {
     if (!active || !media) return;
@@ -87,4 +83,4 @@ export function useSpeechMedia({
   }, [active, player, playerControls]);
 }
 
-export const usesPlayerCommands = !media && Platform.OS !== 'web';
+export const usesPlayerCommands = !media;

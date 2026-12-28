@@ -30,9 +30,7 @@ interface WebViewProps {
   originWhitelist?: string[];
   javaScriptEnabled?: boolean;
   injectedJavaScriptBeforeContentLoaded?: string;
-  domStorageEnabled?: boolean;
   sharedCookiesEnabled?: boolean;
-  setSupportMultipleWindows?: boolean;
   onLoadEnd?: () => void;
   onShouldStartLoadWithRequest?: (event: { url: string }) => boolean;
   onMessage?: (event: { nativeEvent: { data: string } }) => void;
@@ -180,7 +178,7 @@ function parseBrowserPageConfig(value: string | undefined): BrowserPageConfig {
   }
 }
 
-/** Android 配置使用 0..1 比例，同时兼容旧书源的百分数写法。 */
+/** Legado 书源配置使用 0..1 比例，同时兼容旧书源的百分数写法。 */
 function percentage(value?: number): `${number}%` | undefined {
   if (!value || value > 100) {
     return undefined;
@@ -225,12 +223,7 @@ function PageNotice({ text }: { text: string }) {
   if (!visible) return null;
   return (
     <View style={styles.notice} pointerEvents="none">
-      <AppText
-        variant="footnote"
-        numberOfLines={3}
-        style={styles.noticeText}
-        accessibilityLiveRegion="polite"
-      >
+      <AppText variant="footnote" numberOfLines={3} style={styles.noticeText}>
         {text}
       </AppText>
     </View>
@@ -439,9 +432,7 @@ export function SourceWebPage({
                 originWhitelist={['*']}
                 javaScriptEnabled
                 injectedJavaScriptBeforeContentLoaded={preloadScript}
-                domStorageEnabled
                 sharedCookiesEnabled
-                setSupportMultipleWindows={false}
                 onShouldStartLoadWithRequest={onShouldStartLoadWithRequest}
                 onLoadEnd={() => {
                   if (activePageRef.current === page) setLoadedPage(page);

@@ -883,10 +883,7 @@ export default function BookDetailScreen() {
         return;
       }
 
-      await Sharing.shareAsync(file.uri, {
-        mimeType: file.mimeType,
-        dialogTitle: '导出书籍',
-      });
+      await Sharing.shareAsync(file.uri, { mimeType: file.mimeType });
     } catch (exportError) {
       Alert.alert('导出失败', getErrorMessage(exportError));
     } finally {

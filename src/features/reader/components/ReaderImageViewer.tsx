@@ -264,13 +264,7 @@ export function ReaderImageViewer({ image, onClose }: ReaderImageViewerProps) {
     image.referer && /^https?:\/\//i.test(image.referer) ? { Referer: image.referer } : undefined;
 
   return (
-    <Modal
-      visible
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={onClose}
-      presentationStyle="fullScreen"
-    >
+    <Modal visible animationType="fade" onRequestClose={onClose} presentationStyle="fullScreen">
       <View style={styles.root}>
         <View style={[styles.gestureArea, StyleSheet.absoluteFill]} {...panResponder.panHandlers}>
           <View

@@ -257,7 +257,6 @@ export default function RssSourceEditScreen() {
             { text: '取消', style: 'cancel', onPress: () => resolve(false) },
             { text: '修改', onPress: () => resolve(true) },
           ],
-          { cancelable: true, onDismiss: () => resolve(false) },
         );
       });
 

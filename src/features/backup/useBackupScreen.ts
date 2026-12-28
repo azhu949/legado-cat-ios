@@ -255,15 +255,6 @@ export function useBackupScreen() {
     }, [refreshLocalBackups]),
   );
 
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/(tabs)/profile');
-  };
-
   const runRestore = useCallback(
     async (loadBytes: () => Promise<Uint8Array>, preserveUri?: string) => {
       if (busy) {
@@ -318,10 +309,7 @@ export function useBackupScreen() {
             return;
           }
 
-          await Sharing.shareAsync(backup.uri, {
-            mimeType: 'application/zip',
-            dialogTitle: '备份文件',
-          });
+          await Sharing.shareAsync(backup.uri, { mimeType: 'application/zip' });
         } catch (error) {
           Alert.alert('备份失败', getErrorMessage(error));
         }
@@ -461,10 +449,7 @@ export function useBackupScreen() {
         return;
       }
 
-      await Sharing.shareAsync(exported.uri, {
-        mimeType: exported.mimeType,
-        dialogTitle: '导出书单',
-      });
+      await Sharing.shareAsync(exported.uri, { mimeType: exported.mimeType });
     } catch (error) {
       Alert.alert('导出书单失败', getErrorMessage(error));
     } finally {
@@ -625,10 +610,7 @@ export function useBackupScreen() {
         return;
       }
 
-      await Sharing.shareAsync(item.uri, {
-        mimeType: 'application/zip',
-        dialogTitle: '备份文件',
-      });
+      await Sharing.shareAsync(item.uri, { mimeType: 'application/zip' });
     } catch (error) {
       Alert.alert('分享失败', getErrorMessage(error));
     }
@@ -666,7 +648,6 @@ export function useBackupScreen() {
   };
 
   return {
-    goBack,
     busy,
     webdavConfigured,
     webdavListOpen,

@@ -113,7 +113,7 @@ export interface LegadoSessionState {
   locals: Record<string, unknown>;
   /** 发现页筛选参数 InfoMap（脚本 infoMap / saveKeys 持久化） */
   infoMap: Record<string, string>;
-  /** java.androidId 返回值，与 Legado 一样取真实的 ANDROID_ID */
+  /** 兼容旧会话的设备号字段，iOS 上初始值为字符串 "null" */
   deviceId: string;
 }
 

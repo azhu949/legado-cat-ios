@@ -41,7 +41,6 @@ import {
 } from 'react';
 import {
   ActivityIndicator,
-  BackHandler,
   Modal,
   Pressable,
   StyleSheet,
@@ -523,7 +522,7 @@ export function ChapterVideoPlayer({
         setDuration(0);
         setCurrentTime(0);
 
-        // 原生侧以暂停为确定起点（Android prepare 不重置 playWhenReady）
+        // 原生侧以暂停为确定起点
         if (current) {
           try {
             current.pause();
@@ -843,20 +842,6 @@ export function ChapterVideoPlayer({
   const toggleFullscreen = useCallback(() => {
     setFullscreenState(!fullscreenRef.current);
   }, [setFullscreenState]);
-
-  // 全屏时接管 Android 物理返回键：先退出全屏，不直接离开阅读页
-  useEffect(() => {
-    if (!fullscreen) {
-      return;
-    }
-
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      setFullscreenState(false);
-      return true;
-    });
-
-    return () => subscription.remove();
-  }, [fullscreen, setFullscreenState]);
 
   const progressRatio =
     dragRatio ?? (duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0);
@@ -1203,7 +1188,6 @@ export function VideoPlayerOverlay({
       visible
       transparent
       animationType="fade"
-      statusBarTranslucent
       onRequestClose={() => {
         if (fullscreen) {
           playerRef.current?.exitFullscreen();

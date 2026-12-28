@@ -1,47 +1,43 @@
-import { AudioLines, ChevronLeft, Plus, Trash, X } from 'lucide-react-native';
-import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-
-import { AppButton } from '@/components/ui/AppButton';
-import { AppText } from '@/components/ui/AppText';
-import { Card } from '@/components/ui/Card';
-import { EmptyState } from '@/components/ui/EmptyState';
-import { FormField } from '@/components/ui/FormField';
-import { IconButton } from '@/components/ui/IconButton';
-import { Screen } from '@/components/ui/Screen';
-import { HTTP_TTS_PLACEHOLDER_HINT } from '@/features/reader/tts/httpTts';
-import { useTtsEnginesScreen } from '@/features/reader/tts/useTtsEnginesScreen';
-import { DEFAULT_HTTP_TTS_BODY } from '@/services/preferences';
 import {
-  HTTP_TTS_METHOD_ORDER,
-  type HttpTtsEngineInput,
-  type HttpTtsEngineRecord,
-} from '@/stores/readerSettingsStore';
+  BottomSheet,
+  Button,
+  Host,
+  HStack,
+  Image,
+  List,
+  Section,
+  Text,
+  VStack,
+} from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  buttonStyle,
+  contentShape,
+  font,
+  foregroundStyle,
+  frame,
+  lineLimit,
+  listStyle,
+  shapes,
+  truncationMode,
+} from '@expo/ui/swift-ui/modifiers';
+import { Stack } from 'expo-router';
+
+import { TtsEngineEditor } from '@/features/reader/tts/TtsEngineEditor';
+import { useTtsEnginesScreen } from '@/features/reader/tts/useTtsEnginesScreen';
+import type { HttpTtsEngineRecord } from '@/stores/readerSettingsStore';
 import { useAppTheme } from '@/theme';
 
-const EMPTY_DRAFT: HttpTtsEngineInput = {
-  name: '',
-  url: '',
-  method: 'GET',
-  headers: '',
-  body: DEFAULT_HTTP_TTS_BODY,
-};
+function engineKey(engine: HttpTtsEngineRecord) {
+  return engine.id;
+}
 
-/**
- * HTTP TTS 引擎管理。
- *
- * 每条引擎包含名称、接口地址、请求方法、请求头与请求体，
- * 朗读面板选择「HTTP 接口」时会列出这里配置的引擎。
- */
 export default function TtsEnginesScreen() {
   const theme = useAppTheme();
-  const insets = useSafeAreaInsets();
   const {
     engines,
     selectedId,
     setHttpTtsEngineId,
-    goBack,
     editorOpen,
     editingEngine,
     openEditor,
@@ -49,292 +45,105 @@ export default function TtsEnginesScreen() {
     handleSave,
     handleDelete,
   } = useTtsEnginesScreen();
-  const [draft, setDraft] = useState<HttpTtsEngineInput>(EMPTY_DRAFT);
+  const openCreate = () => openEditor(null);
 
-  const openCreate = () => {
-    setDraft(EMPTY_DRAFT);
-    openEditor(null);
-  };
-
-  const openEdit = (engine: HttpTtsEngineRecord) => {
-    const { name, url, method, headers, body } = engine;
-    setDraft({ name, url, method, headers, body });
-    openEditor(engine);
+  const renderEngine = ({ item: engine }: { item: HttpTtsEngineRecord }) => {
+    const title = engine.name || '未命名接口';
+    const size = theme.layout.minTouchTarget;
+    return (
+      <HStack spacing={theme.spacing.md}>
+        <Button
+          onPress={() => openEditor(engine)}
+          modifiers={[buttonStyle('plain'), accessibilityLabel(`编辑引擎 ${title}`)]}
+        >
+          <VStack
+            alignment="leading"
+            spacing={theme.spacing.xs}
+            modifiers={[
+              frame({ maxWidth: Infinity, minHeight: size, alignment: 'leading' }),
+              contentShape(shapes.rectangle()),
+            ]}
+          >
+            <Text modifiers={[lineLimit(1)]}>{title}</Text>
+            <Text
+              modifiers={[
+                font({ textStyle: 'footnote' }),
+                foregroundStyle(theme.colors.secondaryLabel),
+                lineLimit(1),
+                truncationMode('middle'),
+              ]}
+            >
+              {`${engine.method} · ${engine.url}`}
+            </Text>
+          </VStack>
+        </Button>
+        {selectedId === engine.id ? (
+          <HStack spacing={theme.spacing.xs}>
+            <Image systemName="checkmark" color={theme.colors.accent} />
+            <Text
+              modifiers={[font({ textStyle: 'subheadline' }), foregroundStyle(theme.colors.accent)]}
+            >
+              使用中
+            </Text>
+          </HStack>
+        ) : (
+          <Button
+            onPress={() => setHttpTtsEngineId(engine.id)}
+            modifiers={[buttonStyle('borderless'), accessibilityLabel(`设为当前引擎 ${title}`)]}
+          >
+            <Text modifiers={[font({ textStyle: 'subheadline' }), frame({ minHeight: size })]}>
+              设为当前
+            </Text>
+          </Button>
+        )}
+      </HStack>
+    );
   };
 
   return (
-    <Screen scroll>
-      <View style={[styles.header, { paddingTop: theme.spacing.sm }]}>
-        <View style={styles.headerSide}>
-          <IconButton icon={ChevronLeft} label="返回" onPress={goBack} />
-        </View>
-        <AppText variant="headline">HTTP TTS 引擎</AppText>
-        <View style={[styles.headerSide, styles.headerActions]}>
-          <IconButton icon={Plus} label="新建引擎" onPress={openCreate} />
-        </View>
-      </View>
+    <>
+      <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Button icon="plus" onPress={openCreate}>
+          新建引擎
+        </Stack.Toolbar.Button>
+      </Stack.Toolbar>
 
-      <AppText variant="caption1" color="tertiaryLabel" style={{ marginTop: theme.spacing.md }}>
-        朗读面板选择「HTTP 接口」时会列出这里的引擎并逐段请求音频。接口需直接返回音频字节（mp3 / wav
-        / m4a / ogg），单段不超过 8MB。
-      </AppText>
-
-      <AppText variant="caption1" color="tertiaryLabel" style={{ marginTop: theme.spacing.xs }}>
-        {HTTP_TTS_PLACEHOLDER_HINT}
-      </AppText>
-
-      {engines.length === 0 ? (
-        <EmptyState
-          icon={AudioLines}
-          title="还没有 HTTP TTS 引擎"
-          description="添加接口地址、请求头与请求体后，即可在朗读面板中选用"
-          actionLabel="新建引擎"
-          onActionPress={openCreate}
-        />
-      ) : (
-        <Card padded={false} style={{ marginTop: theme.spacing.lg }}>
-          {engines.map((engine, index) => {
-            const selected = selectedId === engine.id;
-
-            return (
-              <View
-                key={engine.id}
-                style={[
-                  styles.engineRow,
-                  {
-                    paddingVertical: theme.spacing.md,
-                    paddingHorizontal: theme.layout.cardPadding,
-                    borderBottomWidth: index < engines.length - 1 ? theme.layout.hairline : 0,
-                    borderBottomColor: theme.colors.separator,
-                  },
-                ]}
-              >
-                <Pressable
-                  onPress={() => openEdit(engine)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`编辑引擎 ${engine.name || engine.url}`}
-                  style={styles.engineMain}
-                >
-                  <AppText variant="body" numberOfLines={1}>
-                    {engine.name || '未命名接口'}
-                  </AppText>
-                  <AppText
-                    variant="caption1"
-                    color="secondaryLabel"
-                    numberOfLines={1}
-                    style={{ marginTop: 2 }}
-                  >
-                    {engine.method} · {engine.url}
-                  </AppText>
-                </Pressable>
-
-                <Pressable
-                  onPress={() => setHttpTtsEngineId(engine.id)}
-                  disabled={selected}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel={selected ? '当前使用中的引擎' : `设为当前引擎 ${engine.name}`}
-                  accessibilityState={{ selected }}
-                >
-                  <AppText
-                    variant="footnote"
-                    color={selected ? 'accent' : 'secondaryLabel'}
-                    style={{ fontWeight: selected ? '600' : '400' }}
-                  >
-                    {selected ? '使用中' : '设为当前'}
-                  </AppText>
-                </Pressable>
-              </View>
-            );
-          })}
-        </Card>
-      )}
-
-      <Modal
-        transparent
-        animationType="slide"
-        visible={editorOpen}
-        statusBarTranslucent
-        onRequestClose={closeEditor}
-      >
-        <View style={[styles.overlay, { backgroundColor: theme.colors.overlay }]}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={closeEditor}
-            accessibilityLabel="关闭引擎编辑"
-          />
-
-          <View
-            style={[
-              styles.sheet,
-              {
-                backgroundColor: theme.colors.surface,
-                borderTopColor: theme.colors.separator,
-                paddingBottom: insets.bottom + theme.spacing.lg,
-                borderTopLeftRadius: theme.radius.xl,
-                borderTopRightRadius: theme.radius.xl,
-              },
-            ]}
+      <Host style={{ flex: 1 }} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+        <List modifiers={[listStyle('insetGrouped')]}>
+          <Section
+            title={engines.length ? 'HTTP 接口' : '还没有 HTTP 朗读引擎'}
+            footer={
+              <Text>
+                {engines.length
+                  ? '点引擎名称可编辑配置。'
+                  : '添加后，在朗读面板选择「HTTP 接口」即可使用。'}
+                接口需直接返回 MP3、WAV、M4A 或 OGG 音频，每段不超过 8 MB。
+              </Text>
+            }
           >
-            <View style={[styles.sheetHeader, { borderBottomColor: theme.colors.separator }]}>
-              <AppText variant="headline">{editingEngine ? '编辑引擎' : '新建引擎'}</AppText>
-
-              <Pressable onPress={closeEditor} hitSlop={10} accessibilityLabel="关闭">
-                <X size={20} color={theme.colors.label} strokeWidth={2} />
-              </Pressable>
-            </View>
-
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ gap: theme.spacing.lg, paddingTop: theme.spacing.lg }}
-            >
-              <FormField
-                label="名称"
-                value={draft.name}
-                onChangeText={(name) => setDraft((current) => ({ ...current, name }))}
-                placeholder="例如：本地 TTS 服务"
-              />
-
-              <FormField
-                label="接口地址"
-                value={draft.url}
-                onChangeText={(url) => setDraft((current) => ({ ...current, url }))}
-                placeholder="https://example.com/tts?text={text}&speed={speed}"
-                hint="GET 直接把正文放进地址；正文较长时建议改用 POST 请求体"
-                autoCapitalize="none"
-                keyboardType="url"
-              />
-
-              <View style={{ gap: theme.spacing.sm }}>
-                <AppText variant="subheadline" color="secondaryLabel">
-                  请求方法
-                </AppText>
-
-                <View style={styles.methodRow}>
-                  {HTTP_TTS_METHOD_ORDER.map((method) => {
-                    const selected = draft.method === method;
-
-                    return (
-                      <Pressable
-                        key={method}
-                        onPress={() => setDraft((current) => ({ ...current, method }))}
-                        accessibilityRole="button"
-                        accessibilityLabel={`请求方法 ${method}`}
-                        accessibilityState={{ selected }}
-                        style={[
-                          styles.methodChip,
-                          {
-                            borderColor: selected ? theme.colors.label : theme.colors.separator,
-                            backgroundColor: selected ? theme.colors.fill : 'transparent',
-                          },
-                        ]}
-                      >
-                        <AppText
-                          variant="footnote"
-                          color={selected ? 'label' : 'secondaryLabel'}
-                          style={{ fontWeight: selected ? '600' : '400' }}
-                        >
-                          {method}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <FormField
-                label="请求头（可选）"
-                value={draft.headers}
-                onChangeText={(headers) => setDraft((current) => ({ ...current, headers }))}
-                placeholder='{"Authorization":"Bearer ..."}'
-                hint="JSON 对象，键值都是字符串"
-                autoCapitalize="none"
-                multiline
-              />
-
-              {draft.method === 'POST' ? (
-                <FormField
-                  label="请求体"
-                  value={draft.body}
-                  onChangeText={(body) => setDraft((current) => ({ ...current, body }))}
-                  placeholder={DEFAULT_HTTP_TTS_BODY}
-                  hint={HTTP_TTS_PLACEHOLDER_HINT}
-                  autoCapitalize="none"
-                  multiline
-                />
-              ) : null}
-
-              <AppButton
-                label={editingEngine ? '保存修改' : '添加引擎'}
-                onPress={() => handleSave(draft)}
-                fullWidth
-              />
-
-              {editingEngine ? (
-                <AppButton
-                  label="删除引擎"
-                  icon={Trash}
-                  variant="danger"
-                  onPress={handleDelete}
-                  fullWidth
-                />
-              ) : null}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-    </Screen>
+            {engines.length ? (
+              <List.ForEach data={engines} keyExtractor={engineKey}>
+                {renderEngine}
+              </List.ForEach>
+            ) : (
+              <Button label="新建引擎" systemImage="plus" onPress={openCreate} />
+            )}
+          </Section>
+        </List>
+        <BottomSheet
+          isPresented={editorOpen}
+          onIsPresentedChange={(open) => {
+            if (!open) closeEditor();
+          }}
+        >
+          <TtsEngineEditor
+            engine={editingEngine}
+            onClose={closeEditor}
+            onSave={handleSave}
+            onDelete={handleDelete}
+          />
+        </BottomSheet>
+      </Host>
+    </>
   );
 }
-
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerSide: {
-    width: 96,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerActions: {
-    justifyContent: 'flex-end',
-  },
-  engineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  engineMain: {
-    flex: 1,
-  },
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    maxHeight: '90%',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingBottom: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  methodRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  methodChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-});

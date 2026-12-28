@@ -286,7 +286,6 @@ export default function RssSourcesScreen() {
         transparent
         animationType="slide"
         visible={importOpen}
-        statusBarTranslucent
         onRequestClose={() => setImportOpen(false)}
       >
         <View style={[styles.overlay, { backgroundColor: theme.colors.overlay }]}>

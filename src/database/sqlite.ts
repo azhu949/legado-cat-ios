@@ -24,17 +24,8 @@ export interface SqlDatabase {
   closeAsync(): Promise<void>;
 }
 
-export interface ExpoSqlDatabaseOptions {
-  /** Web 平台不支持独占事务，降级为普通事务 */
-  supportsExclusiveTransaction?: boolean;
-}
-
-export function createExpoSqlDatabase(
-  db: SQLiteDatabase,
-  options: ExpoSqlDatabaseOptions = {},
-): SqlDatabase {
-  const supportsExclusiveTransaction = options.supportsExclusiveTransaction ?? true;
-  const adapter: SqlDatabase = {
+export function createExpoSqlDatabase(db: SQLiteDatabase): SqlDatabase {
+  return {
     execAsync: (sql) => db.execAsync(sql),
 
     runAsync: async (sql, params = []) => {
@@ -48,19 +39,9 @@ export function createExpoSqlDatabase(
 
     withTransactionAsync: (task) => db.withTransactionAsync(task),
 
-    withExclusiveTransactionAsync: async (task) => {
-      if (!supportsExclusiveTransaction) {
-        await db.withTransactionAsync(() => task(adapter));
-        return;
-      }
-
-      await db.withExclusiveTransactionAsync(async (txn) => {
-        await task(createExpoSqlDatabase(txn, options));
-      });
-    },
+    withExclusiveTransactionAsync: (task) =>
+      db.withExclusiveTransactionAsync((txn) => task(createExpoSqlDatabase(txn))),
 
     closeAsync: () => db.closeAsync(),
   };
-
-  return adapter;
 }

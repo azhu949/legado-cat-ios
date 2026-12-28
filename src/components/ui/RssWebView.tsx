@@ -102,7 +102,6 @@ export function RssWebView({ source, page, onRead }: Props) {
       {...(allowScripts ? rssWebScripts(source, start) : {})}
       sharedCookiesEnabled={shareCookies}
       incognito={!shareCookies}
-      setSupportMultipleWindows={false}
       allowsBackForwardNavigationGestures
       startInLoadingState
       renderLoading={() => (

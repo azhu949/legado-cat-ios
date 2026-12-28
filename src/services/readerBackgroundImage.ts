@@ -1,7 +1,6 @@
 import { File, Paths } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImagePicker from 'expo-image-picker';
-import { Platform } from 'react-native';
 
 /**
  * 阅读背景图文件服务。
@@ -162,19 +161,16 @@ function mimeTypeFromUri(uri: string): string {
  */
 export async function pickReaderBackgroundFromLibrary(): Promise<PickReaderBackgroundResult> {
   try {
-    // Android 的系统选图器不需要相册权限；iOS 开启裁剪时走系统图片选择器，需要相册授权
-    if (Platform.OS === 'ios') {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    // 启用裁剪时，系统图片选择器需要相册授权。
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-      if (!permission.granted) {
-        return { status: 'denied' };
-      }
+    if (!permission.granted) {
+      return { status: 'denied' };
     }
 
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: true,
-      aspect: [9, 16],
       quality: 0.8,
     });
 

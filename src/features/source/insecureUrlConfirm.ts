@@ -1,4 +1,4 @@
-import { Alert, Platform } from 'react-native';
+import { Alert } from 'react-native';
 
 import { isInsecureSourceUrl } from '@/services/bookSources';
 
@@ -19,30 +19,12 @@ export function confirmInsecureSourceUrl(url: string): Promise<boolean> {
     return Promise.resolve(true);
   }
 
-  // react-native-web 的 Alert.alert 是空实现，Web 端改用浏览器原生确认框
-  if (Platform.OS === 'web') {
-    if (typeof window === 'undefined' || typeof window.confirm !== 'function') {
-      return Promise.resolve(false);
-    }
-
-    try {
-      return Promise.resolve(window.confirm(`${INSECURE_TITLE}\n\n${INSECURE_MESSAGE}`));
-    } catch {
-      return Promise.resolve(false);
-    }
-  }
-
   return new Promise((resolve) => {
     try {
-      Alert.alert(
-        INSECURE_TITLE,
-        INSECURE_MESSAGE,
-        [
-          { text: '取消', style: 'cancel', onPress: () => resolve(false) },
-          { text: '继续下载', style: 'destructive', onPress: () => resolve(true) },
-        ],
-        { cancelable: false, onDismiss: () => resolve(false) },
-      );
+      Alert.alert(INSECURE_TITLE, INSECURE_MESSAGE, [
+        { text: '取消', style: 'cancel', onPress: () => resolve(false) },
+        { text: '继续下载', style: 'destructive', onPress: () => resolve(true) },
+      ]);
     } catch {
       resolve(false);
     }

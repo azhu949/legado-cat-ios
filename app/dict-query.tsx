@@ -86,13 +86,10 @@ export default function DictQueryScreen() {
         />
       ) : (
         <View style={styles.webWrap}>
-          {/* Android 默认拦截 window.open，词典站点的词条常用 target="_blank"，
-              关掉多窗口支持让这类链接直接在当前页打开 */}
           <WebView
             key={reloadKey}
             source={{ uri: url }}
             style={styles.web}
-            setSupportMultipleWindows={false}
             onLoadEnd={() => setLoading(false)}
             onError={() => setFailed(true)}
             onHttpError={() => setFailed(true)}

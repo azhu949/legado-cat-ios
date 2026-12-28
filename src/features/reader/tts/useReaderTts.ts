@@ -2,7 +2,6 @@ import { setIsAudioActiveAsync, useAudioPlayer } from 'expo-audio';
 import * as Speech from 'expo-speech';
 import type { SpeechOptions } from 'expo-speech';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
 
 import type { SpeechEngine } from '@/stores/readerSettingsStore';
 
@@ -93,21 +92,10 @@ const EMPTY_HTTP_TTS: HttpTtsRequestConfig = {
   body: '',
 };
 
-/**
- * expo-speech 在 Android 上用 Locale.Builder#setLanguage 解析 language，
- * 只接受语言码本身；传 "zh-CN" 会被判为非法并回退到系统默认语言，
- * 系统默认不是中文时会用英文音色读中文，听起来接近无声。
- */
-function defaultLanguage(): string {
-  return Platform.OS === 'android' ? 'zh' : 'zh-CN';
-}
+const DEFAULT_LANGUAGE = 'zh-CN';
 
 /** 读取系统音色，中文排在最前，供朗读面板展示 */
 export async function listReaderTtsVoices(): Promise<ReaderTtsVoice[]> {
-  if (Platform.OS === 'web') {
-    return [];
-  }
-
   try {
     const voices = await Speech.getAvailableVoicesAsync();
     const unique = new Map<string, ReaderTtsVoice>();
@@ -148,14 +136,9 @@ export async function listReaderTtsVoices(): Promise<ReaderTtsVoice[]> {
 /**
  * 优先使用用户选中的音色；未选择时挑系统里的中文音色，
  * 拿不到语音列表时回退到 language。
- * Web 的 getVoices 可能一直不返回，而且 speak 必须在用户手势内调用，直接跳过。
  */
 async function resolveSpeechVoice(voiceId: string): Promise<{ language: string; voice?: string }> {
-  const fallback = { language: defaultLanguage() };
-
-  if (Platform.OS === 'web') {
-    return fallback;
-  }
+  const fallback = { language: DEFAULT_LANGUAGE };
 
   try {
     const voices = await Speech.getAvailableVoicesAsync();
@@ -164,9 +147,8 @@ async function resolveSpeechVoice(voiceId: string): Promise<{ language: string; 
       const chosen = voices.find((voice) => voice.identifier === voiceId);
 
       if (chosen) {
-        // Android 只接受语言码本身，音色由 identifier 决定，固定传 zh 避免回退到系统默认语言
         return {
-          language: defaultLanguage(),
+          language: DEFAULT_LANGUAGE,
           voice: chosen.identifier,
         };
       }
@@ -196,14 +178,10 @@ const TTS_AUDIO_SESSION_OWNER = 'reader-tts';
  * - 系统语音（expo-speech）也共用同一音频会话，因此同样受益。
  */
 async function enableBackgroundSpeechAudio(): Promise<void> {
-  if (Platform.OS === 'web') {
-    return;
-  }
-
   try {
     await holdBackgroundAudioMode(TTS_AUDIO_SESSION_OWNER);
   } catch {
-    // 平台不支持或参数校验失败时忽略，朗读仍按前台模式运行
+    // 设置后台播放失败时，朗读仍按前台模式运行
     return;
   }
 
@@ -226,7 +204,7 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
   const onErrorRef = useRef(options?.onError);
   const onQueueEndRef = useRef(options?.onQueueEnd);
   const continueQueueRef = useRef<() => Promise<void>>(async () => undefined);
-  const voiceRef = useRef<{ language: string; voice?: string }>({ language: defaultLanguage() });
+  const voiceRef = useRef<{ language: string; voice?: string }>({ language: DEFAULT_LANGUAGE });
   /** 已经解析到 voiceRef 的 voiceId，避免语速变化时重复读取系统音色列表 */
   const resolvedVoiceIdRef = useRef<string | null>(null);
   const engineRef = useRef<SpeechEngine>(options?.engine ?? 'system');
@@ -306,7 +284,7 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
 
   /** 个别设备会静默忽略 speak，不触发任何回调，用超时兜底给出提示 */
   const guardStart = useCallback(() => {
-    if (Platform.OS === 'web' || engineRef.current !== 'system') {
+    if (engineRef.current !== 'system') {
       return;
     }
 
@@ -670,17 +648,9 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
         return;
       }
 
-      if (Platform.OS === 'web' && engineRef.current === 'system') {
-        void Speech.stop().catch(() => undefined);
-        // Web 的 speak 必须在用户手势内触发，不能经过 await
-        speakAt(target);
-        return;
-      }
-
       await enableBackgroundSpeechAudio();
       if (stoppedRef.current || generation !== generationRef.current) return;
 
-      // Android 上 stop 是异步的，紧接着 speak 会互相竞争，第一段容易被取消
       await Speech.stop().catch(() => undefined);
 
       if (stoppedRef.current || generation !== generationRef.current) {
@@ -763,8 +733,7 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
       if (!audioDoneRef.current || engineRef.current === 'system') return;
       if (stoppedRef.current) {
         // iOS 中断结束后 expo-audio 可以自行恢复。核对实时状态，忽略暂停前排队的旧事件。
-        if (Platform.OS === 'web' || !audioPausedRef.current || !status.playing || !player.playing)
-          return;
+        if (!audioPausedRef.current || !status.playing || !player.playing) return;
         resume();
       }
       if (status.error) {

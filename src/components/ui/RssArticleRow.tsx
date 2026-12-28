@@ -1,4 +1,18 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Button, HStack, RNHostView, Text, VStack } from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  accessibilityValue,
+  buttonStyle,
+  contentShape,
+  font,
+  foregroundStyle,
+  frame,
+  lineLimit,
+  listRowSeparator,
+  multilineTextAlignment,
+  shapes,
+} from '@expo/ui/swift-ui/modifiers';
+import { View } from 'react-native';
 
 import { RssArticleCover } from '@/features/rss/RssArticleCover';
 import {
@@ -8,71 +22,106 @@ import {
 } from '@/features/rss/rssArticleRows';
 import type { RssArticle } from '@/services/rss';
 import { useAppTheme } from '@/theme';
-import { AppText } from './AppText';
 
+/** 同一行可能容纳多篇文章。每篇独立响应点按，封面沿用订阅源的解码规则。 */
 export function RssArticleRow({ items, source, readLinks, onOpen }: RssArticleRowProps) {
-  const theme = useAppTheme();
-  const layout = source.articleStyle;
-  const columns = rssArticleColumns(items, layout);
-  const renderItem = (item: RssArticle) => {
+  const { colors, spacing, layout } = useAppTheme();
+  const columns = rssArticleColumns(items, source.articleStyle);
+  const thumbnail = source.articleStyle === 0;
+  const grid = columns.length > 1;
+  const renderArticle = (item: RssArticle) => {
     const { read, summary, image, meta } = rssArticlePreview(item, source, readLinks);
-    const cover = image ? <RssArticleCover key={image} source={source} url={image} /> : null;
+    const cover = image ? (
+      <RNHostView key={image} matchContents={thumbnail ? true : { vertical: true }}>
+        <View collapsable={false} pointerEvents="none" accessibilityElementsHidden>
+          <RssArticleCover source={source} url={image} />
+        </View>
+      </RNHostView>
+    ) : null;
+    const label = (
+      <VStack
+        alignment="leading"
+        spacing={spacing.xs}
+        modifiers={[frame({ minWidth: 0, maxWidth: Infinity, alignment: 'leading' })]}
+      >
+        {!thumbnail && cover}
+        <Text
+          modifiers={[
+            font({ textStyle: grid ? 'footnote' : 'body' }),
+            foregroundStyle(read ? colors.secondaryLabel : colors.label),
+            lineLimit(2),
+          ]}
+        >
+          {item.title}
+        </Text>
+        {summary ? (
+          <Text
+            modifiers={[
+              font({ textStyle: 'caption' }),
+              foregroundStyle(colors.secondaryLabel),
+              lineLimit(2),
+            ]}
+          >
+            {summary}
+          </Text>
+        ) : null}
+        {meta ? (
+          <Text
+            modifiers={[
+              font({ textStyle: 'caption2' }),
+              foregroundStyle(colors.secondaryLabel),
+              lineLimit(1),
+            ]}
+          >
+            {meta}
+          </Text>
+        ) : null}
+      </VStack>
+    );
+
     return (
-      <Pressable
+      <Button
         key={item.link}
         onPress={() => onOpen(item)}
-        accessibilityRole="button"
-        accessibilityLabel={(read ? '已读，' : '') + item.title}
-        style={({ pressed }) => [
-          styles.cell,
-          layout === 0 && styles.list,
-          {
-            borderBottomColor: theme.colors.separator,
-            borderBottomWidth: columns.length === 1 ? theme.layout.hairline : 0,
-            opacity: pressed ? 0.65 : 1,
-            paddingVertical: columns.length === 1 ? theme.spacing.md : theme.spacing.sm,
-          },
+        modifiers={[
+          buttonStyle('plain'),
+          accessibilityLabel(item.title),
+          accessibilityValue([meta, summary].filter(Boolean).join('，')),
         ]}
       >
-        {layout !== 0 && cover}
-        <View style={[styles.text, layout === 0 && styles.column]}>
-          <AppText
-            variant={columns.length === 1 ? 'body' : 'footnote'}
-            numberOfLines={2}
-            color={read ? 'tertiaryLabel' : 'label'}
-          >
-            {item.title}
-          </AppText>
-          {summary ? (
-            <AppText variant="caption1" color="secondaryLabel" numberOfLines={2}>
-              {summary}
-            </AppText>
-          ) : null}
-          {meta ? (
-            <AppText variant="caption2" color="tertiaryLabel" numberOfLines={1}>
-              {meta}
-            </AppText>
-          ) : null}
-        </View>
-        {layout === 0 && cover}
-      </Pressable>
+        <HStack
+          spacing={spacing.md}
+          modifiers={[
+            frame({
+              minWidth: 0,
+              maxWidth: Infinity,
+              minHeight: layout.minTouchTarget,
+              alignment: 'leading',
+            }),
+            multilineTextAlignment('leading'),
+            contentShape(shapes.rectangle()),
+          ]}
+        >
+          {label}
+          {thumbnail && cover}
+        </HStack>
+      </Button>
     );
   };
+
+  if (!grid) return renderArticle(items[0]);
+
   return (
-    <View style={[styles.row, { paddingHorizontal: theme.layout.cardPadding }]}>
+    <HStack alignment="top" spacing={spacing.md} modifiers={[listRowSeparator('hidden')]}>
       {columns.map((entries, column) => (
-        <View key={column} style={styles.column}>
-          {entries.map(renderItem)}
-        </View>
+        <VStack
+          key={column}
+          spacing={spacing.lg}
+          modifiers={[frame({ minWidth: 0, maxWidth: Infinity })]}
+        >
+          {entries.map(renderArticle)}
+        </VStack>
       ))}
-    </View>
+    </HStack>
   );
 }
-
-const styles = StyleSheet.create({
-  row: { flexDirection: 'row', gap: 12 },
-  column: { flex: 1, minWidth: 0 },
-  cell: { gap: 8 },
-  list: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  text: { gap: 4 },
-});

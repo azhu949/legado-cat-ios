@@ -1,4 +1,3 @@
-import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Alert } from 'react-native';
 
@@ -18,8 +17,6 @@ import { getErrorMessage } from '@/utils/errors';
  * 都不会写进备份包；密码输入框不显示明文，保存后也只有本机的备份上传/下载会读取。
  */
 export function useWebDavScreen() {
-  const router = useRouter();
-
   const [initialConfig, setInitialConfig] = useState<WebDavConfig | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -45,15 +42,6 @@ export function useWebDavScreen() {
       active = false;
     };
   }, []);
-
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/backup');
-  };
 
   const handleSave = async (config: WebDavConfig) => {
     if (saving || testing) {
@@ -99,7 +87,6 @@ export function useWebDavScreen() {
 
   return {
     initialConfig,
-    goBack,
     saving,
     testing,
     status,

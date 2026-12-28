@@ -350,15 +350,6 @@ export function useRssScreen() {
     };
   }, [activeSourceKey, activeSourceUrl]);
 
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/(tabs)/profile');
-  };
-
   const openArticle = useCallback(
     (article: Pick<RssArticle, 'link' | 'title' | 'pubDate'>) => {
       if (!activeSource) {
@@ -493,7 +484,6 @@ export function useRssScreen() {
   };
 
   return {
-    goBack,
     openLogin,
     openFavorites,
     openSources,

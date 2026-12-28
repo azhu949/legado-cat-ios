@@ -5,7 +5,6 @@ import {
   Alert,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   StyleSheet,
   TextInput,
@@ -83,13 +82,12 @@ export function ChapterContentEditor({
     <Modal
       visible
       animationType="slide"
-      statusBarTranslucent
       presentationStyle="fullScreen"
       onRequestClose={handleCancel}
     >
       <KeyboardAvoidingView
         style={[styles.root, { backgroundColor: theme.colors.background }]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
       >
         <View
           style={[
@@ -196,7 +194,6 @@ export function ChapterContentEditor({
           multiline
           autoCorrect={false}
           autoCapitalize="none"
-          textAlignVertical="top"
           placeholder="正文内容"
           placeholderTextColor={theme.colors.tertiaryLabel}
           style={[styles.editor, { color: theme.colors.label }]}
@@ -250,6 +247,6 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
     fontSize: 15,
     lineHeight: 23,
-    fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace', default: 'monospace' }),
+    fontFamily: 'Menlo',
   },
 });
