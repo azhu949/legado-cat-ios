@@ -1,6 +1,7 @@
 import { AppError } from '@/utils/errors';
 
 import { withoutProxyHeader } from '../legado-js/urlOptions';
+import { beginRequestWait } from './requestIdle';
 import type { SourceWebViewExecutor, SourceWebViewRequest, SourceWebViewResult } from './webView';
 import { createWebViewCapture } from './webViewCapture';
 
@@ -81,6 +82,7 @@ export function createSourceWebViewQueue(display: (page: SourceWebViewSession | 
         Math.max(request.timeoutMs ?? DEFAULT_TIMEOUT_MS, 1),
         MAX_TIMEOUT_MS,
       );
+      const endWait = beginRequestWait(signal, timeoutMs);
       let timeout: ReturnType<typeof setTimeout> | undefined;
       let settleTimer: ReturnType<typeof setTimeout> | undefined;
       let capture: ReturnType<typeof createWebViewCapture> | undefined;
@@ -89,6 +91,7 @@ export function createSourceWebViewQueue(display: (page: SourceWebViewSession | 
       function finish(outcome: SourceWebViewResult | Error) {
         if (done) return;
         done = true;
+        endWait?.();
         clearTimeout(timeout);
         clearTimeout(settleTimer);
         signal?.removeEventListener('abort', cancel);

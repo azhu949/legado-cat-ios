@@ -11,6 +11,7 @@ import {
   RNHostView,
   Section,
   Text,
+  Toggle,
   VStack,
 } from '@expo/ui/swift-ui';
 import {
@@ -43,12 +44,104 @@ import {
   useOfflineBooksScreen,
 } from '@/features/offline-books/useOfflineBooksScreen';
 import type { OfflineBookItem } from '@/services/offlineBooks';
+import { AUTO_CACHE_COUNT_OPTIONS, useReaderSettingsStore } from '@/stores/readerSettingsStore';
 import { useAppTheme } from '@/theme';
 import { formatFileSize } from '@/utils/format';
 import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
 function bookKey(item: OfflineBookItem) {
   return item.bookId;
+}
+
+function AutoCacheSection() {
+  const enabled = useReaderSettingsStore((state) => state.autoCacheEnabled);
+  const nextCount = useReaderSettingsStore((state) => state.autoCacheCount);
+  const previousCount = useReaderSettingsStore((state) => state.autoCachePreviousCount);
+  const setEnabled = useReaderSettingsStore((state) => state.setAutoCacheEnabled);
+  const setNextCount = useReaderSettingsStore((state) => state.setAutoCacheCount);
+  const setPreviousCount = useReaderSettingsStore((state) => state.setAutoCachePreviousCount);
+
+  return (
+    <Section title="阅读时预读" footer={<Text>关闭自动缓存会保留预读章数，不影响手动离线。</Text>}>
+      <Toggle label="自动缓存" isOn={enabled} onIsOnChange={setEnabled} />
+      {enabled ? (
+        <>
+          <Picker
+            label="后续预读章数"
+            selection={nextCount}
+            onSelectionChange={setNextCount}
+            modifiers={[pickerStyle('menu')]}
+          >
+            {AUTO_CACHE_COUNT_OPTIONS.map((count) => (
+              <Text key={count} modifiers={[tag(count)]}>{`${count} 章`}</Text>
+            ))}
+          </Picker>
+          <Picker
+            label="前向预读章数"
+            selection={previousCount}
+            onSelectionChange={setPreviousCount}
+            modifiers={[pickerStyle('menu')]}
+          >
+            {AUTO_CACHE_COUNT_OPTIONS.map((count) => (
+              <Text key={count} modifiers={[tag(count)]}>{`${count} 章`}</Text>
+            ))}
+          </Picker>
+        </>
+      ) : null}
+    </Section>
+  );
+}
+
+const CHAPTER_PRESETS = [1, 5, 10, 20, 50, 100, 200, 500];
+
+function ChapterCountMenu({
+  item,
+  count,
+  busy,
+  onSelect,
+  onCustom,
+}: {
+  item: OfflineBookItem;
+  count: number;
+  busy: boolean;
+  onSelect: (value: number) => void;
+  onCustom: () => void;
+}) {
+  const needsCatalog = item.totalChapters === 0;
+  const selection = needsCatalog || count < item.pendingChapters ? count : 0;
+  const remaining = needsCatalog ? '全部章节' : `全部剩余 ${item.pendingChapters} 章`;
+  const value = selection ? `${selection} 章` : remaining;
+  const options = CHAPTER_PRESETS.filter((preset) => needsCatalog || preset < item.pendingChapters);
+  if (selection && !options.includes(selection)) {
+    options.push(selection);
+    options.sort((a, b) => a - b);
+  }
+
+  return (
+    <Menu
+      label={`本次离线 · ${value}`}
+      systemImage="chevron.up.chevron.down"
+      modifiers={[
+        menuOrder('fixed'),
+        disabled(busy),
+        accessibilityLabel(`${item.title} 本次离线章数`),
+        accessibilityValue(value),
+      ]}
+    >
+      <Picker
+        label="本次离线章数"
+        selection={selection}
+        onSelectionChange={onSelect}
+        modifiers={[pickerStyle('inline')]}
+      >
+        <Text modifiers={[tag(0)]}>{remaining}</Text>
+        {options.map((option) => (
+          <Text key={option} modifiers={[tag(option)]}>{`${option} 章`}</Text>
+        ))}
+      </Picker>
+      <Button label="自定义章数…" systemImage="number" onPress={onCustom} />
+    </Menu>
+  );
 }
 
 function OfflineStat({ label, value }: { label: string; value: string }) {
@@ -76,6 +169,7 @@ export default function OfflineBooksScreen() {
   const theme = useAppTheme();
   const searchBar = useRef<SearchBarCommands>(null);
   const {
+    ready,
     summary,
     error,
     retry,
@@ -108,7 +202,10 @@ export default function OfflineBooksScreen() {
   const renderBook = ({ item }: { item: OfflineBookItem }) => {
     const row = getBookRow(item);
     const author = item.author ?? '未知作者';
-    const meta = `${item.cachedChapters} / ${item.totalChapters} 章 · ${formatFileSize(item.cachedBytes)}`;
+    const meta =
+      item.totalChapters === 0
+        ? '离线时自动加载目录'
+        : `${item.cachedChapters} / ${item.totalChapters} 章 · ${formatFileSize(item.cachedBytes)}`;
     const action = row.task ? (row.task.canceling ? '取消中' : '取消') : row.startLabel;
 
     return (
@@ -184,6 +281,16 @@ export default function OfflineBooksScreen() {
             modifiers={[progressViewStyle('linear'), accessibilityLabel(`${item.title} 离线进度`)]}
           />
         ) : null}
+        {row.startLabel && (item.totalChapters === 0 || item.pendingChapters > 1) ? (
+          <ChapterCountMenu
+            key={item.bookId}
+            item={item}
+            count={row.chapterLimit}
+            busy={busy}
+            onSelect={row.selectChapterLimit}
+            onCustom={row.onCustomChapterLimit}
+          />
+        ) : null}
         <HStack spacing={theme.spacing.sm}>
           <Text modifiers={[...detailStyle, frame({ maxWidth: Infinity, alignment: 'leading' })]}>
             {row.clearing ? '正在清除缓存' : row.exporting ? '正在导出' : row.statusLabel}
@@ -213,7 +320,7 @@ export default function OfflineBooksScreen() {
   };
 
   const emptyTitle = error ? '离线书籍加载失败' : '还没有在线书籍';
-  const emptyDescription = error ?? '加入书架的在线书可以在这里整本离线缓存，并管理已占用的空间。';
+  const emptyDescription = error ?? '将在线书加入书架后，就可以在这里选择离线章数和管理缓存。';
   const emptyAction = error ? <Button label="重试" onPress={retry} /> : undefined;
 
   return (
@@ -265,95 +372,105 @@ export default function OfflineBooksScreen() {
         colorScheme={theme.scheme}
         seedColor={theme.colors.accent}
       >
-        {!summary && !error ? (
-          <ProgressView>
-            <Text>正在读取离线书籍</Text>
-          </ProgressView>
-        ) : !hasBooks ? (
-          IOS_MAJOR_VERSION >= 17 ? (
-            <ContentUnavailableView
-              systemImage={error ? 'exclamationmark.triangle' : 'arrow.down.circle'}
-              title={emptyTitle}
-              description={emptyDescription}
-              actions={emptyAction}
-            />
+        <List modifiers={[listStyle('insetGrouped')]}>
+          {ready ? <AutoCacheSection /> : null}
+          {!ready || (!summary && !error) ? (
+            <ProgressView>
+              <Text>正在读取离线书籍</Text>
+            </ProgressView>
+          ) : !hasBooks ? (
+            IOS_MAJOR_VERSION >= 17 ? (
+              <ContentUnavailableView
+                systemImage={error ? 'exclamationmark.triangle' : 'arrow.down.circle'}
+                title={emptyTitle}
+                description={emptyDescription}
+                actions={emptyAction}
+              />
+            ) : (
+              <VStack spacing={theme.spacing.md}>
+                <Text modifiers={[font({ textStyle: 'headline' })]}>{emptyTitle}</Text>
+                <Text modifiers={detailStyle}>{emptyDescription}</Text>
+                {emptyAction}
+              </VStack>
+            )
           ) : (
-            <VStack spacing={theme.spacing.md}>
-              <Text modifiers={[font({ textStyle: 'headline' })]}>{emptyTitle}</Text>
-              <Text modifiers={detailStyle}>{emptyDescription}</Text>
-              {emptyAction}
-            </VStack>
-          )
-        ) : (
-          <List modifiers={[listStyle('insetGrouped')]}>
-            <Section footer={<Text>整书离线会逐本补齐未缓存章节，取消后已下载的章节会保留。</Text>}>
-              <HStack spacing={theme.spacing.sm}>
-                <OfflineStat
-                  label="已离线"
-                  value={`${summary.offlineBooks} / ${summary.totalBooks} 本`}
-                />
-                <OfflineStat
-                  label="已缓存章节"
-                  value={`${summary.cachedChapters} / ${summary.totalChapters} 章`}
-                />
-                <OfflineStat label="正文占用" value={formatFileSize(summary.cachedBytes)} />
-              </HStack>
-              {exportingAll || clearingAll ? (
-                <ProgressView>
-                  <Text>{exportingAll ? '正在导出缓存' : '正在清除全部缓存'}</Text>
-                </ProgressView>
-              ) : hasActiveTasks ? (
-                <Button
-                  label={cancelingAll ? '取消中' : '取消全部'}
-                  systemImage="xmark.circle"
-                  onPress={cancelAll}
-                  modifiers={[disabled(cancelingAll)]}
-                />
-              ) : (
-                <Button
-                  label="全部离线"
-                  systemImage="arrow.down.circle"
-                  onPress={handleStartAll}
-                  modifiers={[disabled(!canStartAll)]}
-                />
-              )}
-            </Section>
-            <Section
-              title={
-                filtering
-                  ? `匹配 ${filteredBooks.length} 本 / 共 ${summary.totalBooks} 本`
-                  : '在线书籍'
-              }
-              footer={
-                <Text>
-                  清除缓存会保留手动编辑的正文、阅读进度、书签与划线，不影响本地书籍和 RSS
-                  文章。单本导出为 TXT，批量导出为 ZIP，未缓存章节会标记为
-                  [未缓存章节]，不会额外下载。
-                </Text>
-              }
-            >
-              <Picker
-                label="离线状态"
-                selection={filter}
-                onSelectionChange={setFilter}
-                modifiers={[pickerStyle('segmented')]}
-              >
-                {OFFLINE_FILTER_OPTIONS.map(({ value, label }) => (
-                  <Text key={value} modifiers={[tag(value)]}>
-                    {label}
+            <>
+              <Section
+                title="离线缓存"
+                footer={
+                  <Text>
+                    单本按目录顺序下载所选章数。「全部离线」会补齐所有书的剩余章节，取消后保留已下载的章节。
                   </Text>
-                ))}
-              </Picker>
-              {filteredBooks.length === 0 ? (
-                <Text modifiers={detailStyle}>没有匹配的书籍，换个关键词或筛选条件试试</Text>
-              ) : (
-                <List.ForEach data={filteredBooks} keyExtractor={bookKey}>
-                  {renderBook}
-                </List.ForEach>
-              )}
-            </Section>
-          </List>
-        )}
+                }
+              >
+                <HStack spacing={theme.spacing.sm}>
+                  <OfflineStat
+                    label="已离线"
+                    value={`${summary.offlineBooks} / ${summary.totalBooks} 本`}
+                  />
+                  <OfflineStat
+                    label="已缓存章节"
+                    value={`${summary.cachedChapters} / ${summary.totalChapters} 章`}
+                  />
+                  <OfflineStat label="正文占用" value={formatFileSize(summary.cachedBytes)} />
+                </HStack>
+                {exportingAll || clearingAll ? (
+                  <ProgressView>
+                    <Text>{exportingAll ? '正在导出缓存' : '正在清除全部缓存'}</Text>
+                  </ProgressView>
+                ) : hasActiveTasks ? (
+                  <Button
+                    label={cancelingAll ? '取消中' : '取消全部'}
+                    systemImage="xmark.circle"
+                    onPress={cancelAll}
+                    modifiers={[disabled(cancelingAll)]}
+                  />
+                ) : (
+                  <Button
+                    label="全部离线"
+                    systemImage="arrow.down.circle"
+                    onPress={handleStartAll}
+                    modifiers={[disabled(!canStartAll)]}
+                  />
+                )}
+              </Section>
+              <Section
+                title={
+                  filtering
+                    ? `匹配 ${filteredBooks.length} 本 / 共 ${summary.totalBooks} 本`
+                    : '在线书籍'
+                }
+                footer={
+                  <Text>
+                    清除缓存会保留手动编辑的正文、阅读进度、书签与划线，不影响本地书籍和 RSS
+                    文章。单本导出为 TXT，批量导出为 ZIP，未缓存章节会标记为
+                    [未缓存章节]，不会额外下载。
+                  </Text>
+                }
+              >
+                <Picker
+                  label="离线状态"
+                  selection={filter}
+                  onSelectionChange={setFilter}
+                  modifiers={[pickerStyle('segmented')]}
+                >
+                  {OFFLINE_FILTER_OPTIONS.map(({ value, label }) => (
+                    <Text key={value} modifiers={[tag(value)]}>
+                      {label}
+                    </Text>
+                  ))}
+                </Picker>
+                {filteredBooks.length === 0 ? (
+                  <Text modifiers={detailStyle}>没有匹配的书籍，换个关键词或筛选条件试试</Text>
+                ) : (
+                  <List.ForEach data={filteredBooks} keyExtractor={bookKey}>
+                    {renderBook}
+                  </List.ForEach>
+                )}
+              </Section>
+            </>
+          )}
+        </List>
       </Host>
     </>
   );

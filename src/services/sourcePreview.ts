@@ -1,5 +1,6 @@
 import { jarCookieFor, hostOfUrl } from '@/engine/legado-js/interpreter';
 import type { LegadoJsAction } from '@/engine/legado-js/types';
+import { watchRequestIdle } from '@/engine/network/requestIdle';
 import { resolveRuleUrl } from '@/engine/network/url';
 import { parseScriptRule, scriptValueToText } from '@/engine/rule/script';
 import {
@@ -11,6 +12,7 @@ import {
   parseCatalog,
   parseContent,
   type SourceBookDetail,
+  type SourceBookSummary,
   type SourceChapter,
 } from '@/engine/source/legadoBook';
 import {
@@ -35,6 +37,7 @@ import {
   type SourceRuntime,
 } from '@/services/sourceScript';
 import { appendSourceDebugLog } from '@/services/sourceDebugLogs';
+import { getNetworkSettings } from '@/services/networkSettings';
 import { runJsSourceBookInfo, runJsSourceChapters, runJsSourceContent } from '@/services/jsSource';
 import { searchBookUrlForRefresh } from '@/services/sourceRefresh';
 import { AppError, getErrorMessage } from '@/utils/errors';
@@ -172,7 +175,18 @@ function createCatalogActionCollector() {
   return { onSourceAction, onChapterParsed, finish };
 }
 
+export interface DecodedSourceCover {
+  sourceId: string;
+  bookUrl: string;
+  sourceUrl: string;
+  decodedUrl: string;
+}
+
 export interface SourcePreviewOptions {
+  /** 仅预览页订阅，已解析的展示字段无需等待目录和分页。 */
+  onDetail?: (detail: SourceBookSummary) => void;
+  /** 已处理的目录条目数，尚未去重、排序或格式化。 */
+  onCatalogProgress?: (processed: number) => void;
   /** 外部取消信号，用于批量测源停止时中止在途请求 */
   signal?: AbortSignal;
   /** 批量任务停止检查，返回 true 时不再发起后续请求 */
@@ -190,6 +204,8 @@ export interface SourcePreviewOptions {
   canReName?: boolean;
   /** 跳过 coverDecodeJs 封面下载与解密，用于刷新、测源等不需要新封面的场景 */
   skipCoverDecode?: boolean;
+  /** 同一预览页的详情、目录和重试共用一张已解密的封面。 */
+  coverCache?: { current: DecodedSourceCover | null };
   /** 仅在线刷新收集动作，普通预览、加架和测源不收集。 */
   collectActions?: boolean;
 }
@@ -204,24 +220,86 @@ function throwIfCancelled(options: SourcePreviewOptions): void {
   }
 }
 
-export interface SourceCatalogPreview {
-  actions?: readonly LegadoJsAction[];
+export interface SourceDetailPreview {
   detail: SourceBookDetail;
-  chapters: SourceChapter[];
-  requestUrl: string;
-  /** 本次解析实际使用的书籍地址：preUpdateJs 的 reGetBook 可能把它换成搜索到的新地址 */
-  finalBookUrl: string;
   /** 书源类型：文件书源没有章节目录，上层据此禁用「加入书架」 */
   bookKind: LegadoBookKind;
 }
 
-export async function loadSourceCatalog(
+export interface SourceCatalogPreview extends SourceDetailPreview {
+  actions?: readonly LegadoJsAction[];
+  chapters: SourceChapter[];
+  requestUrl: string;
+  /** 本次解析实际使用的书籍地址：preUpdateJs 的 reGetBook 可能把它换成搜索到的新地址 */
+  finalBookUrl: string;
+}
+
+/** 预览与首次阅读都要能从停滞的书源恢复。即使脚本未及时退出，取消也要释放目录队列。 */
+export async function runPreviewRequest<T>(
+  stage: '详情' | '目录',
+  controller: AbortController,
+  load: (signal: AbortSignal, progress: () => void) => Promise<T>,
+): Promise<T> {
+  const { signal } = controller;
+  if (signal.aborted) throw new AppError('CANCELLED', '已停止加载。');
+  const idleMs = Math.max(30_000, getNetworkSettings().requestTimeoutSeconds * 2000);
+  let timedOut = false;
+  const idle = watchRequestIdle(signal, idleMs, () => {
+    timedOut = true;
+    controller.abort();
+  });
+  let cancel: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () =>
+      reject(
+        timedOut
+          ? new AppError('SCRIPT_TIMEOUT', `${stage}加载超时，请重试或换源。`)
+          : new AppError('CANCELLED', '已停止加载。'),
+      );
+    signal.addEventListener('abort', cancel, { once: true });
+  });
+  try {
+    return await Promise.race([cancelled, load(signal, idle.progress)]);
+  } finally {
+    idle.dispose();
+    signal.removeEventListener('abort', cancel!);
+  }
+}
+
+/** 预览先独立完成详情，及时保存脚本会话。显式打开目录时再运行完整规则链。 */
+export function loadSourceDetail(
+  sourceId: string,
+  bookUrl: string,
+  options: SourcePreviewOptions = {},
+): Promise<SourceDetailPreview> {
+  return loadSourcePreview(sourceId, bookUrl, options, true);
+}
+
+export function loadSourceCatalog(
   sourceId: string,
   bookUrl: string,
   options: SourcePreviewOptions = {},
 ): Promise<SourceCatalogPreview> {
+  return loadSourcePreview(sourceId, bookUrl, options, false);
+}
+
+async function loadSourcePreview(
+  sourceId: string,
+  bookUrl: string,
+  options: SourcePreviewOptions,
+  detailOnly: boolean,
+): Promise<SourceCatalogPreview> {
   const collector = options.collectActions ? createCatalogActionCollector() : undefined;
   const hooks = { signal: options.signal, onSourceAction: collector?.onSourceAction };
+  const publishDetail = options.onDetail
+    ? async (detail: SourceBookSummary) => {
+        throwIfCancelled(options);
+        options.onDetail?.(detail);
+        // 让详情先完成一次渲染，再进入可能很长的目录脚本和逐章规则。
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        throwIfCancelled(options);
+      }
+    : undefined;
   let requestUrl = bookUrl;
   let preview: PreviewRuntime | null = null;
 
@@ -253,15 +331,15 @@ export async function loadSourceCatalog(
 
       throwIfCancelled(options);
 
-      if (info.bookKind === 'file') {
-        if (info.detail.downloadUrls.length === 0) {
+      if (info.bookKind === 'file' || detailOnly) {
+        if (info.bookKind === 'file' && info.detail.downloadUrls.length === 0) {
           throw new AppError('VALIDATION_FAILED', '文件书源没有解析到下载链接');
         }
 
         await appendSourceDebugLog({
           sourceId,
           level: 'info',
-          message: `JS 源详情解析成功：${info.detail.name ?? '未命名'}（文件书源）`,
+          message: `JS 源详情解析成功：${info.detail.name ?? '未命名'}`,
           detail: bookUrl,
         }).catch(() => undefined);
 
@@ -274,6 +352,7 @@ export async function loadSourceCatalog(
         };
       }
 
+      if (publishDetail) await publishDetail(info.detail);
       const chapters = await runJsSourceChapters(runtime, info.book, hooks);
 
       throwIfCancelled(options);
@@ -304,12 +383,8 @@ export async function loadSourceCatalog(
       };
     }
 
-    // 同一次目录加载内 preUpdateJs 可能触发重抓详情：书址与原始封面未变时复用首次封面解密结果
-    let coverDecodeCache: {
-      bookUrl: string;
-      sourceUrl: string;
-      decodedUrl: string;
-    } | null = null;
+    // 非预览调用也可在本次 preUpdateJs 重抓详情时复用解密结果。
+    const coverCache = options.coverCache ?? { current: null };
     /**
      * 解析一页详情。
      *
@@ -350,7 +425,7 @@ export async function loadSourceCatalog(
           runner,
           values: { book: detailBook },
         },
-        { canReName: options.canReName },
+        { canReName: options.canReName, onDetail: publishDetail, skipToc: detailOnly },
       );
       const coverBook = createLegadoBookContext(
         {
@@ -370,16 +445,14 @@ export async function loadSourceCatalog(
       );
 
       // 配置了 coverDecodeJs 时下载封面字节并解密为 data URL，失败保留原封面地址
+      const sourceCoverUrl = detail.coverUrl;
       if (!options.skipCoverDecode) {
-        const sourceCoverUrl = detail.coverUrl;
-        const cachedCover =
-          coverDecodeCache &&
-          coverDecodeCache.bookUrl === bookUrlForContext &&
-          coverDecodeCache.sourceUrl === sourceCoverUrl
-            ? coverDecodeCache
-            : null;
-
-        if (cachedCover) {
+        const cachedCover = coverCache.current;
+        if (
+          cachedCover?.sourceId === sourceId &&
+          cachedCover.bookUrl === bookUrlForContext &&
+          cachedCover.sourceUrl === sourceCoverUrl
+        ) {
           detail.coverUrl = cachedCover.decodedUrl;
         } else {
           detail.coverUrl = await decodeSourceCover(
@@ -389,11 +462,13 @@ export async function loadSourceCatalog(
             { signal: options.signal },
           );
 
+          throwIfCancelled(options);
           const decodedCoverUrl = detail.coverUrl;
 
           // 只在真正解出 data URL 时缓存；失败保留原地址时仍允许后续重试
           if (sourceCoverUrl && decodedCoverUrl && decodedCoverUrl !== sourceCoverUrl) {
-            coverDecodeCache = {
+            coverCache.current = {
+              sourceId,
               bookUrl: bookUrlForContext,
               sourceUrl: sourceCoverUrl,
               decodedUrl: decodedCoverUrl,
@@ -402,6 +477,9 @@ export async function loadSourceCatalog(
         }
       }
 
+      if (detail.coverUrl !== sourceCoverUrl && bookKind !== 'file' && publishDetail) {
+        await publishDetail(detail);
+      }
       return { detail, response };
     };
 
@@ -411,8 +489,8 @@ export async function loadSourceCatalog(
     let detailResponse = detailPage.response;
 
     // 文件书源（bookSourceType=3）没有章节目录：详情阶段取 downloadUrls，缺失时报错
-    if (bookKind === 'file') {
-      if (detail.downloadUrls.length === 0) {
+    if (bookKind === 'file' || detailOnly) {
+      if (bookKind === 'file' && detail.downloadUrls.length === 0) {
         throw new AppError('VALIDATION_FAILED', '文件书源没有解析到下载链接');
       }
 
@@ -569,15 +647,26 @@ export async function loadSourceCatalog(
       preUpdateRun !== null && preUpdateRun.baseUrl === tocUrl && preUpdateRun.input === tocHtml
         ? { body: preUpdateRun.output }
         : null;
+    let lastProgressAt = 0;
     const chapters = await parseCatalog(tocHtml, config, tocUrl, tocContext, {
       firstPageUrl: tocPageUrl,
-      onChapterParsed: collector?.onChapterParsed,
+      onChapterParsed: options.onCatalogProgress
+        ? (index, chapter, fallback) => {
+            collector?.onChapterParsed(index, chapter, fallback);
+            const now = Date.now();
+            if (now - lastProgressAt >= 200) {
+              lastProgressAt = now;
+              options.onCatalogProgress?.(index + 1);
+            }
+          }
+        : collector?.onChapterParsed,
       fromBookInfo: true,
       signal: options.signal,
       ...(preUpdateJsResult ? { preUpdateJsResult } : {}),
       requestContent: (url, requestOptions) =>
         requestRuntimeSourceContent(runtime, url, requestOptions, hooks),
     });
+    throwIfCancelled(options);
     const chapterCount = chapters.filter((chapter) => !chapter.isVolume).length;
 
     await appendSourceDebugLog({

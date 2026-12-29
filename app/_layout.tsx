@@ -229,14 +229,14 @@ function RootNavigator() {
           name="about-update"
           options={{ ...nativeHeader('更新日志'), headerLeft: aboutHeaderLeft }}
         />
-        <Stack.Screen name="diagnostics" />
+        <Stack.Screen name="diagnostics" options={profileHeader('运行日志')} />
         <Stack.Screen
           name="webdav"
           options={{ ...nativeHeader('WebDAV 设置'), headerLeft: webDavHeaderLeft }}
         />
-        <Stack.Screen name="network" />
-        <Stack.Screen name="bookshelf-settings" />
-        <Stack.Screen name="settings" />
+        <Stack.Screen name="reader-settings" options={profileHeader('阅读设置')} />
+        <Stack.Screen name="bookshelf-settings" options={profileHeader('书架设置')} />
+        <Stack.Screen name="network" options={profileHeader('网络设置')} />
         <Stack.Screen name="bookmarks" options={profileHeader('书签')} />
         <Stack.Screen name="highlights" options={profileHeader('划线')} />
         <Stack.Screen name="reading-history" options={profileHeader('阅读历史')} />

@@ -34,7 +34,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Animated,
   AppState,
   FlatList,
   Linking,
@@ -91,7 +90,6 @@ import {
   hasChapterExtras,
 } from '@/features/reader/components/ChapterExtrasSheet';
 import { ChapterProgressBar } from '@/features/reader/components/ChapterProgressBar';
-import { SourceIconButton } from '@/features/source/components/SourceIconButton';
 import { useDanmakuSettings } from '@/features/reader/useDanmakuSettings';
 import { useReaderBrightness } from '@/features/reader/useReaderBrightness';
 import {
@@ -219,6 +217,7 @@ import {
   type ResolvedAutoReadMode,
   type SpeechEngine,
 } from '@/stores/readerSettingsStore';
+import { useShelfBookId } from '@/stores/bookshelfUpdateStore';
 import { useDictRulesStore } from '@/stores/dictRulesStore';
 import { useHighlightTagRulesStore } from '@/stores/highlightTagRulesStore';
 import { useReplaceRulesStore } from '@/stores/replaceRulesStore';
@@ -414,7 +413,7 @@ function resolveReaderMode(
 
 export default function ReaderScreen() {
   const params = useLocalSearchParams<{ id: string; chapter?: string }>();
-  const bookId = typeof params.id === 'string' ? params.id : '';
+  const bookId = useShelfBookId(typeof params.id === 'string' ? params.id : '');
   const requestedChapter = Number.parseInt(
     typeof params.chapter === 'string' ? params.chapter : '',
     10,
@@ -748,7 +747,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   const [selection, setSelection] = useState<(ReaderSelectionInfo & { mode: ReaderMode }) | null>(
     null,
   );
-  /** 只记录进度栏和播放控件的高度，避免搜索按钮复用外观面板的高度。 */
+  /** 记录进度栏和播放控件的高度，供朗读悬浮条定位。 */
   const [bottomBarHeight, setBottomBarHeight] = useState(0);
   /** 多词典时弹出的选择面板 */
   const [dictSheetOpen, setDictSheetOpen] = useState(false);
@@ -1117,7 +1116,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
     loadReaderSession(bookId)
       .then((data) => {
-        if (!active) {
+        if (!active || data.book.id !== bookId) {
           return;
         }
 
@@ -4736,10 +4735,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   );
   const readerProgressAreaVisible = chromeMode === 'progress';
   const toolbarMode = chromeVisible && !autoReadPageOpen ? chromeMode : null;
-  const readerSearchFabAvailable =
-    toolbarMode !== null && bottomBarHeight > 0 && displayFormatted !== null;
-  const readerSearchFabVisible = readerProgressAreaVisible && readerSearchFabAvailable;
-  const toolbarMotion = useReaderToolbarMotion(toolbarMode, readerSearchFabVisible);
+  const toolbarMotion = useReaderToolbarMotion(toolbarMode);
 
   if (status === 'error') {
     return (
@@ -4802,7 +4798,6 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
   const catalogHeight = Math.min(windowHeight * 0.9, windowHeight - insets.top, 880);
   const catalogColors = { ...panelColors, secondary: withReaderColorAlpha(palette.text, 0.8) };
-  const readerSearchBottom = Math.max(insets.bottom + 170, bottomBarHeight + theme.spacing.md);
   const bottomBarMaxHeight =
     windowHeight - insets.top - READER_GLASS_CONTROL_SIZE - TOP_BAR_FADE_HEIGHT;
   const bottomToolbarActiveBackground = withReaderColorAlpha(
@@ -5333,32 +5328,6 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
               onOpenSettings={openAutoReadPanel}
             />
           </View>
-        ) : null}
-
-        {/* 阅读快捷入口：工具栏显示时为底部工具栏留出空间 */}
-        {displayFormatted ? (
-          <Animated.View
-            pointerEvents={readerSearchFabVisible ? 'auto' : 'none'}
-            aria-hidden={!readerSearchFabVisible}
-            style={[
-              styles.readerSearchFab,
-              {
-                bottom: readerSearchBottom,
-                backgroundColor: palette.toolbar,
-                borderColor: palette.separator,
-                opacity: readerSearchFabAvailable ? toolbarMotion.searchOpacity : 0,
-              },
-            ]}
-          >
-            <SourceIconButton
-              symbol="magnifyingglass"
-              size={28}
-              boxSize={56}
-              tintColor={palette.text}
-              label="搜索正文"
-              onPress={openSearch}
-            />
-          </Animated.View>
         ) : null}
 
         {selection && displayFormatted ? (
@@ -6822,6 +6791,7 @@ const styles = StyleSheet.create({
   },
   topTitle: {
     flex: 1,
+    minWidth: 0,
     alignItems: 'center',
   },
   topBarSpacer: {
@@ -6963,21 +6933,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  readerSearchFab: {
-    position: 'absolute',
-    right: 18,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    zIndex: 4,
-    shadowColor: '#000000',
-    shadowOpacity: 0.14,
-    shadowRadius: 7,
-    shadowOffset: { width: 0, height: 2 },
   },
   selectionBar: {
     position: 'absolute',

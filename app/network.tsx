@@ -1,16 +1,26 @@
-import { useRouter } from 'expo-router';
-import { ChevronLeft } from 'lucide-react-native';
+import {
+  Button,
+  Form,
+  Host,
+  Menu,
+  ProgressView,
+  Section,
+  Text,
+  TextField,
+  useNativeState,
+} from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  autocorrectionDisabled,
+  disabled,
+  keyboardType,
+  lineLimit,
+  scrollDismissesKeyboard,
+  textInputAutocapitalization,
+} from '@expo/ui/swift-ui/modifiers';
 import { useEffect, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Alert } from 'react-native';
 
-import { AppButton } from '@/components/ui/AppButton';
-import { AppText } from '@/components/ui/AppText';
-import { Card } from '@/components/ui/Card';
-import { Chip } from '@/components/ui/Chip';
-import { FormField } from '@/components/ui/FormField';
-import { IconButton } from '@/components/ui/IconButton';
-import { ListRow } from '@/components/ui/ListRow';
-import { Screen } from '@/components/ui/Screen';
 import {
   NETWORK_CONCURRENCY_DEFAULT,
   NETWORK_CONCURRENCY_MAX,
@@ -19,8 +29,9 @@ import {
   NETWORK_TIMEOUT_DEFAULT_SECONDS,
   NETWORK_TIMEOUT_MAX_SECONDS,
   NETWORK_TIMEOUT_MIN_SECONDS,
-  loadNetworkSettings,
+  type NetworkSettings,
 } from '@/services/networkSettings';
+import { useAppStore } from '@/stores/appStore';
 import { useNetworkSettingsStore } from '@/stores/networkSettingsStore';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
@@ -49,55 +60,53 @@ const USER_AGENT_PRESETS: readonly { label: string; value: string }[] = [
 
 export default function NetworkSettingsScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
+  const ready = useAppStore((state) => state.bootstrapStatus === 'ready');
+  const loaded = useNetworkSettingsStore((state) => state.loaded);
+  const settings = useNetworkSettingsStore((state) => state.settings);
+  const load = useNetworkSettingsStore((state) => state.load);
 
+  // 正常启动已预热。备份恢复中途失败时，进入页面仍可重新读取配置。
+  useEffect(() => {
+    if (ready && !loaded) void load();
+  }, [ready, loaded, load]);
+
+  return (
+    <Host style={{ flex: 1 }} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+      {loaded ? (
+        <NetworkForm settings={settings} />
+      ) : (
+        <ProgressView>
+          <Text>正在读取网络设置</Text>
+        </ProgressView>
+      )}
+    </Host>
+  );
+}
+
+function NetworkForm({ settings }: { settings: NetworkSettings }) {
   const save = useNetworkSettingsStore((state) => state.save);
-
-  const [userAgent, setUserAgent] = useState('');
-  const [timeoutText, setTimeoutText] = useState(`${NETWORK_TIMEOUT_DEFAULT_SECONDS}`);
-  const [concurrencyText, setConcurrencyText] = useState(`${NETWORK_CONCURRENCY_DEFAULT}`);
+  const userAgent = useNativeState(settings.userAgent);
+  const timeoutText = useNativeState(String(settings.requestTimeoutSeconds));
+  const concurrencyText = useNativeState(String(settings.searchConcurrency));
+  const [preset, setPreset] = useState(() => presetName(settings.userAgent));
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
 
-  // 回填已保存的取值；设置层未加载过时会顺带读一次 app_settings
-  useEffect(() => {
-    let active = true;
-
-    loadNetworkSettings()
-      .then((value) => {
-        if (!active) {
-          return;
-        }
-
-        setUserAgent(value.userAgent);
-        setTimeoutText(`${value.requestTimeoutSeconds}`);
-        setConcurrencyText(`${value.searchConcurrency}`);
-      })
-      .catch(() => undefined);
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/profile');
+  const clearStatus = () => setStatus('');
+  const changeUserAgent = (value: string) => {
+    setPreset(presetName(value));
+    clearStatus();
+  };
+  const applyPreset = (value: string) => {
+    userAgent.set(value);
+    changeUserAgent(value);
   };
 
   const handleSave = async () => {
-    if (saving) {
-      return;
-    }
+    if (saving) return;
 
-    const timeoutSeconds = Number.parseInt(timeoutText.trim(), 10);
-
+    const timeoutSeconds = positiveInteger(timeoutText.get());
     if (
-      !Number.isFinite(timeoutSeconds) ||
       timeoutSeconds < NETWORK_TIMEOUT_MIN_SECONDS ||
       timeoutSeconds > NETWORK_TIMEOUT_MAX_SECONDS
     ) {
@@ -108,10 +117,8 @@ export default function NetworkSettingsScreen() {
       return;
     }
 
-    const searchConcurrency = Number.parseInt(concurrencyText.trim(), 10);
-
+    const searchConcurrency = positiveInteger(concurrencyText.get());
     if (
-      !Number.isFinite(searchConcurrency) ||
       searchConcurrency < NETWORK_CONCURRENCY_MIN ||
       searchConcurrency > NETWORK_CONCURRENCY_MAX
     ) {
@@ -122,19 +129,18 @@ export default function NetworkSettingsScreen() {
       return;
     }
 
+    clearStatus();
     setSaving(true);
-
     try {
       const saved = await save({
-        userAgent,
+        userAgent: userAgent.get(),
         requestTimeoutSeconds: timeoutSeconds,
         searchConcurrency,
       });
-
-      // 回填规范化后的取值：UA 去掉换行、超时与并发已夹到合法区间
-      setUserAgent(saved.userAgent);
-      setTimeoutText(`${saved.requestTimeoutSeconds}`);
-      setConcurrencyText(`${saved.searchConcurrency}`);
+      userAgent.set(saved.userAgent);
+      setPreset(presetName(saved.userAgent));
+      timeoutText.set(String(saved.requestTimeoutSeconds));
+      concurrencyText.set(String(saved.searchConcurrency));
       setStatus('已保存，下一次请求开始生效');
     } catch (error) {
       Alert.alert('保存失败', getErrorMessage(error));
@@ -143,157 +149,99 @@ export default function NetworkSettingsScreen() {
     }
   };
 
-  const updateUserAgent = (value: string) => {
-    setUserAgent(value);
-    setStatus('');
-  };
-
   return (
-    <Screen scroll>
-      <View style={[styles.header, { paddingTop: theme.spacing.sm }]}>
-        <View style={styles.headerSide}>
-          <IconButton icon={ChevronLeft} label="返回" onPress={goBack} />
-        </View>
-
-        <AppText variant="headline">网络设置</AppText>
-
-        <View style={styles.headerSide} />
-      </View>
-
-      <View style={{ marginTop: theme.spacing.md }}>
-        <AppText
-          variant="footnote"
-          color="secondaryLabel"
-          style={{ marginBottom: theme.spacing.sm, marginLeft: theme.spacing.xs }}
-        >
-          请求头
-        </AppText>
-
-        <Card style={{ gap: theme.spacing.md }}>
-          <FormField
-            label="User-Agent"
-            value={userAgent}
-            onChangeText={updateUserAgent}
-            placeholder={NETWORK_DEFAULT_USER_AGENT}
-            autoCapitalize="none"
-            multiline
-            hint="留空使用内置的安卓 Chrome UA。所有书源、目录与正文请求都会带上；书源自己写的 UA 仍然优先"
-          />
-
-          <View style={[styles.presets, { gap: theme.spacing.sm }]}>
-            {USER_AGENT_PRESETS.map((preset) => (
-              <Chip
-                key={preset.label}
-                label={preset.label}
-                selected={userAgent.trim() === preset.value}
-                onPress={() => updateUserAgent(preset.value)}
-              />
-            ))}
-
-            {userAgent.length > 0 ? (
-              <Chip label="恢复默认" onPress={() => updateUserAgent('')} />
-            ) : null}
-          </View>
-        </Card>
-      </View>
-
-      <View style={{ marginTop: theme.layout.sectionGap }}>
-        <AppText
-          variant="footnote"
-          color="secondaryLabel"
-          style={{ marginBottom: theme.spacing.sm, marginLeft: theme.spacing.xs }}
-        >
-          请求
-        </AppText>
-
-        <Card style={{ gap: theme.spacing.lg }}>
-          <FormField
-            label="请求超时（秒）"
-            value={timeoutText}
-            onChangeText={(value) => {
-              setTimeoutText(value);
-              setStatus('');
-            }}
-            keyboardType="number-pad"
-            hint={`${NETWORK_TIMEOUT_MIN_SECONDS}-${NETWORK_TIMEOUT_MAX_SECONDS} 秒，默认 ${NETWORK_TIMEOUT_DEFAULT_SECONDS} 秒；书源规则自带的超时优先`}
-          />
-
-          <FormField
-            label="搜索并发数"
-            value={concurrencyText}
-            onChangeText={(value) => {
-              setConcurrencyText(value);
-              setStatus('');
-            }}
-            keyboardType="number-pad"
-            hint={`${NETWORK_CONCURRENCY_MIN}-${NETWORK_CONCURRENCY_MAX}，默认 ${NETWORK_CONCURRENCY_DEFAULT}：同时请求多少个书源，越高越快，也越容易被站点限流`}
-          />
-        </Card>
-      </View>
-
-      <View style={{ marginTop: theme.spacing.lg, gap: theme.spacing.sm }}>
-        <AppButton
-          label={saving ? '保存中' : '保存'}
-          fullWidth
-          onPress={() => void handleSave()}
-          disabled={saving}
+    <Form modifiers={[scrollDismissesKeyboard('interactively'), disabled(saving)]}>
+      <Section
+        title="User-Agent"
+        footer={
+          <Text>留空使用内置的安卓 Chrome UA。书源、目录和正文请求优先使用书源指定的 UA。</Text>
+        }
+      >
+        <TextField
+          text={userAgent}
+          axis="vertical"
+          placeholder={NETWORK_DEFAULT_USER_AGENT}
+          onTextChange={changeUserAgent}
+          modifiers={[
+            accessibilityLabel('User-Agent'),
+            textInputAutocapitalization('never'),
+            autocorrectionDisabled(),
+            lineLimit({ min: 2, max: 6 }),
+          ]}
         />
-
-        {status ? (
-          <AppText variant="footnote" color="secondaryLabel">
-            {status}
-          </AppText>
-        ) : null}
-      </View>
-
-      <View style={{ marginTop: theme.layout.sectionGap }}>
-        <AppText
-          variant="footnote"
-          color="secondaryLabel"
-          style={{ marginBottom: theme.spacing.sm, marginLeft: theme.spacing.xs }}
-        >
-          需要原生支持
-        </AppText>
-
-        <Card padded={false}>
-          <ListRow
-            title="全局代理"
-            subtitle="HTTP / HTTPS / SOCKS5 转发，需要原生网络模块"
-            showDivider
+        <Menu label={`预设 · ${preset}`} systemImage="list.bullet">
+          {USER_AGENT_PRESETS.map(({ label, value }) => (
+            <Button
+              key={label}
+              label={label}
+              systemImage={preset === label ? 'checkmark' : undefined}
+              onPress={() => applyPreset(value)}
+            />
+          ))}
+          <Button
+            label="恢复默认"
+            systemImage="arrow.counterclockwise"
+            onPress={() => applyPreset('')}
           />
-          <ListRow
-            title="自定义 Hosts"
-            subtitle="把域名指向指定 IP，需要原生网络模块与证书例外"
-            showDivider
-          />
-          <ListRow title="忽略证书错误" subtitle="自签名或过期证书的站点，需要原生网络模块" />
-        </Card>
-
-        <AppText
-          variant="caption1"
-          color="tertiaryLabel"
-          style={{ marginTop: theme.spacing.sm, marginLeft: theme.spacing.xs }}
-        >
-          这三项改的是系统网络栈，当前客户端通过 JS 网络层发请求，在应用内无法生效，因此不提供开关。
-        </AppText>
-      </View>
-    </Screen>
+        </Menu>
+      </Section>
+      <Section
+        title="请求超时（秒）"
+        footer={
+          <Text>{`${NETWORK_TIMEOUT_MIN_SECONDS}–${NETWORK_TIMEOUT_MAX_SECONDS} 秒，默认 ${NETWORK_TIMEOUT_DEFAULT_SECONDS} 秒。书源规则自带的超时优先。`}</Text>
+        }
+      >
+        <TextField
+          text={timeoutText}
+          placeholder={String(NETWORK_TIMEOUT_DEFAULT_SECONDS)}
+          onTextChange={clearStatus}
+          modifiers={[
+            keyboardType('ascii-capable-number-pad'),
+            accessibilityLabel('请求超时（秒）'),
+          ]}
+        />
+      </Section>
+      <Section
+        title="搜索并发数"
+        footer={
+          <Text>{`同时请求 ${NETWORK_CONCURRENCY_MIN}–${NETWORK_CONCURRENCY_MAX} 个书源，默认 ${NETWORK_CONCURRENCY_DEFAULT} 个。并发越高，越容易被站点限流。`}</Text>
+        }
+      >
+        <TextField
+          text={concurrencyText}
+          placeholder={String(NETWORK_CONCURRENCY_DEFAULT)}
+          onTextChange={clearStatus}
+          modifiers={[keyboardType('ascii-capable-number-pad'), accessibilityLabel('搜索并发数')]}
+        />
+      </Section>
+      <Section
+        footer={
+          <Text>
+            {status ||
+              `当前超时 ${settings.requestTimeoutSeconds} 秒 · 并发 ${settings.searchConcurrency}`}
+            {'\n当前网络层不支持全局代理、自定义 Hosts 和忽略证书错误。'}
+          </Text>
+        }
+      >
+        {saving ? (
+          <ProgressView>
+            <Text>正在保存</Text>
+          </ProgressView>
+        ) : (
+          <Button label="保存" systemImage="checkmark" onPress={() => void handleSave()} />
+        )}
+      </Section>
+    </Form>
   );
 }
 
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerSide: {
-    width: 96,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  presets: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-  },
-});
+function presetName(value: string) {
+  const ua = value.trim();
+  if (!ua) return '默认';
+  return USER_AGENT_PRESETS.find((item) => item.value === ua)?.label ?? '自定义';
+}
+
+function positiveInteger(text: string) {
+  const value = text.trim();
+  return /^\d+$/.test(value) ? Number(value) : 0;
+}

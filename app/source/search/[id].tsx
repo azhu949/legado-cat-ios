@@ -12,6 +12,7 @@ import { SearchResultRow } from '@/features/bookstore/components/SearchResultRow
 import { SourceActionButton } from '@/features/source/components/SourceActionButton';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { SourceGlassIconButton } from '@/features/source/components/SourceGlassIconButton';
+import { previewBookParams } from '@/features/source/previewBook';
 import { loadBookSource } from '@/services/bookSources';
 import { searchAcrossSources } from '@/services/sourceSearch';
 import { useAppTheme } from '@/theme';
@@ -165,7 +166,7 @@ export default function SourceSearchScreen() {
 
     router.push({
       pathname: '/source/preview',
-      params: { sourceId, bookUrl: book.bookUrl, title: book.name, bookType: book.type },
+      params: previewBookParams(sourceId, book),
     });
   };
 

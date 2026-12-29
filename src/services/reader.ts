@@ -32,7 +32,7 @@ import {
   planChapterExtrasPatch,
   readChapterExtras,
 } from '@/services/chapterExtras';
-import { fetchOnlineChapter } from '@/services/onlineBook';
+import { ensureOnlineBookCatalog, fetchOnlineChapter } from '@/services/onlineBook';
 import { resolveRssChapterBody } from '@/services/rss';
 import { findRssSourceByUrl } from '@/services/rssSources';
 import {
@@ -41,6 +41,7 @@ import {
   loadSourceRuntime,
   type SourceRuntime,
 } from '@/services/sourceScript';
+import { resolveShelfBookId } from '@/stores/bookshelfUpdateStore';
 import { AppError, getErrorMessage, InvalidRequestHeaderError, toAppError } from '@/utils/errors';
 import { logger } from '@/utils/logger';
 
@@ -115,7 +116,15 @@ export interface ReaderSession extends BookDetailData {
 
 /** 阅读器启动数据：在书籍详情基础上补齐合法的起始章节 */
 export async function loadReaderSession(bookId: string): Promise<ReaderSession> {
-  const detail = await loadBookDetail(bookId);
+  let detail = await loadBookDetail(resolveShelfBookId(bookId));
+  // 预览加架或备份恢复后可能只有书籍信息。已有目录的书（包括离线阅读）不发网络请求。
+  if (detail.book.format === 'online' && detail.chapters.length === 0) {
+    const targetId = await ensureOnlineBookCatalog(bookId);
+    detail = await loadBookDetail(targetId);
+    if (detail.chapters.length === 0) {
+      throw new AppError('TOC_EMPTY', '目录加载失败，请重试或换源。');
+    }
+  }
   const lastIndex = Math.max(detail.chapters.length - 1, 0);
   const savedIndex = detail.progress?.chapterIndex ?? 0;
 

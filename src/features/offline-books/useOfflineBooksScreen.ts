@@ -15,6 +15,7 @@ import {
   type OfflineBookItem,
   type OfflineBooksData,
 } from '@/services/offlineBooks';
+import { useAppStore } from '@/stores/appStore';
 import { useOfflineBooksStore, type OfflineBookTask } from '@/stores/offlineBooksStore';
 import { getErrorMessage } from '@/utils/errors';
 import { formatFileSize } from '@/utils/format';
@@ -22,7 +23,7 @@ import { formatFileSize } from '@/utils/format';
 /**
  * 离线管理。
  *
- * 汇总在线书的整书离线进度与正文占用，支持单本/批量离线、取消任务与清除缓存，
+ * 汇总在线书的离线进度与正文占用，支持单本/批量离线、取消任务与清除缓存，
  * 并可搜索/筛选后单本或批量导出已缓存正文（未缓存章节写入占位标记）。
  * 任务通过 offlineBooksStore 的串行队列执行，离开页面后仍会继续。
  */
@@ -60,12 +61,15 @@ function bookStatusLabel(item: OfflineBookItem, task: OfflineBookTask | undefine
       return '正在取消，已完成部分会保留';
     }
 
-    if (task.status === 'queued') {
-      return `排队中 · 已缓存 ${item.cachedChapters} / ${task.totalChapters} 章`;
+    if (task.pendingTotal === null) {
+      return task.status === 'queued' ? '排队中 · 待加载目录' : '正在加载目录';
     }
 
-    const processed = Math.min(task.baseCached + task.done, task.totalChapters);
-    return `离线中 · 进度 ${processed} / ${task.totalChapters} 章`;
+    if (task.status === 'queued') {
+      return `排队中 · 本次 ${task.pendingTotal} 章`;
+    }
+
+    return `离线中 · 本次 ${task.done} / ${task.pendingTotal} 章`;
   }
 
   if (isBookOffline(item)) {
@@ -81,11 +85,7 @@ function bookStatusLabel(item: OfflineBookItem, task: OfflineBookTask | undefine
 
 function bookProgressRatio(item: OfflineBookItem, task: OfflineBookTask | undefined): number {
   if (task) {
-    if (task.totalChapters <= 0) {
-      return 0;
-    }
-
-    return Math.min(1, (task.baseCached + task.done) / task.totalChapters);
+    return task.pendingTotal ? Math.min(1, task.done / task.pendingTotal) : 0;
   }
 
   if (item.totalChapters <= 0) {
@@ -98,6 +98,7 @@ function bookProgressRatio(item: OfflineBookItem, task: OfflineBookTask | undefi
 export function useOfflineBooksScreen() {
   const router = useRouter();
   const isFocused = useIsFocused();
+  const ready = useAppStore((state) => state.bootstrapStatus === 'ready');
   const [data, setData] = useState<OfflineBooksData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
@@ -105,6 +106,7 @@ export function useOfflineBooksScreen() {
   const [clearingAll, setClearingAll] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [filter, setFilter] = useState<OfflineFilter>('all');
+  const [chapterLimits, setChapterLimits] = useState<Record<string, number>>({});
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [exportingAll, setExportingAll] = useState(false);
 
@@ -123,7 +125,7 @@ export function useOfflineBooksScreen() {
 
   // 只在页面可见时读取统计，任务结束或重试时使上一次查询失效。
   useEffect(() => {
-    if (!isFocused) return;
+    if (!isFocused || !ready) return;
 
     let active = true;
     loadOfflineBooks()
@@ -140,7 +142,7 @@ export function useOfflineBooksScreen() {
     return () => {
       active = false;
     };
-  }, [isFocused, revision, retryCount]);
+  }, [isFocused, ready, revision, retryCount]);
 
   const busy = clearingId !== null || clearingAll || exportingId !== null || exportingAll;
   const books = data?.books ?? EMPTY_BOOKS;
@@ -149,13 +151,13 @@ export function useOfflineBooksScreen() {
   const hasActiveTasks = taskList.length > 0;
   const canClearAll = !busy && !hasActiveTasks && (summary?.cachedChapters ?? 0) > 0;
 
-  const runOffline = async (bookIds: string[]) => {
+  const runOffline = async (bookIds: string[], chapterLimit?: number) => {
     if (bookIds.length === 0) {
       return;
     }
 
     try {
-      const results = await startOffline(bookIds);
+      const results = await startOffline(bookIds, chapterLimit);
       const cached = results.reduce((sum, result) => sum + result.cached, 0);
       const failed = results.reduce((sum, result) => sum + result.failed, 0);
       const canceledCount = results.filter((result) => result.canceled).length;
@@ -182,12 +184,12 @@ export function useOfflineBooksScreen() {
         }
 
         if (result.cached === 0 && result.failed === 0) {
-          Alert.alert('无需离线', '这本书的章节都已经缓存。');
+          Alert.alert('无需离线', '本次范围内没有需要下载的章节。');
           return;
         }
 
         Alert.alert(
-          result.failed > 0 ? '离线部分完成' : '离线完成',
+          result.failed > 0 ? '离线部分完成' : '本次离线完成',
           result.failed > 0
             ? `本次缓存 ${result.cached} 章，失败 ${result.failed} 章。失败的章节可稍后重新离线。`
             : `本次缓存 ${result.cached} 章。`,
@@ -319,7 +321,9 @@ export function useOfflineBooksScreen() {
     (item) => item.cachedChapters > 0 && !tasks[item.bookId],
   );
   const exportChapters = exportTargets.reduce((sum, item) => sum + item.cachedChapters, 0);
-  const offlineTargets = books.filter((item) => item.pendingChapters > 0 && !tasks[item.bookId]);
+  const offlineTargets = books.filter(
+    (item) => (item.totalChapters === 0 || item.pendingChapters > 0) && !tasks[item.bookId],
+  );
   const remainingChapters = offlineTargets.reduce((sum, item) => sum + item.pendingChapters, 0);
 
   const canStartAll = !busy && !hasActiveTasks && offlineTargets.length > 0;
@@ -446,10 +450,14 @@ export function useOfflineBooksScreen() {
     }
 
     const targetIds = offlineTargets.map((item) => item.bookId);
+    const missingCatalogs = offlineTargets.filter((item) => item.totalChapters === 0).length;
+    const scope = missingCatalogs
+      ? `其中 ${missingCatalogs} 本需先加载目录，章数待确认`
+      : `共约 ${remainingChapters} 章`;
 
     Alert.alert(
       '全部离线',
-      `将为 ${offlineTargets.length} 本书离线剩余章节，共约 ${remainingChapters} 章。任务会逐本串行执行，可随时取消。`,
+      `将为 ${offlineTargets.length} 本书离线剩余章节，${scope}。任务会逐本串行执行，可随时取消。`,
       [
         { text: '取消', style: 'cancel' },
         {
@@ -465,18 +473,56 @@ export function useOfflineBooksScreen() {
   const getBookRow = (item: OfflineBookItem) => {
     const task = tasks[item.bookId];
     const hasCache = item.cachedChapters > 0;
-    const canStart = !task && item.pendingChapters > 0;
+    const needsCatalog = item.totalChapters === 0;
+    const canStart = !task && (needsCatalog || item.pendingChapters > 0);
+    // 0 表示全部剩余章节。按书保存选择，筛选或列表行复用时不会串到其他书。
+    const selected = chapterLimits[item.bookId] ?? 0;
+    const chapterLimit = needsCatalog ? selected : Math.min(selected, item.pendingChapters);
+    const selectChapterLimit = (count: number) => {
+      if (!canStart || busy) return;
+      setChapterLimits((previous) => ({ ...previous, [item.bookId]: count }));
+    };
 
     return {
       task,
+      chapterLimit,
+      selectChapterLimit,
+      onCustomChapterLimit: () => {
+        if (!canStart || busy) return;
+        Alert.prompt(
+          '本次离线章数',
+          needsCatalog
+            ? `《${item.title}》将在加载目录后按顺序离线，最多下载指定章数。`
+            : `《${item.title}》还有 ${item.pendingChapters} 章待下载，按目录顺序离线。`,
+          [
+            { text: '取消', style: 'cancel' },
+            {
+              text: '确定',
+              onPress: (value) => {
+                const input = value?.trim() ?? '';
+                const count = Number(input);
+                if (!/^\d+$/.test(input) || !Number.isSafeInteger(count) || count < 1) {
+                  Alert.alert('章数无效', '请输入正整数。');
+                  return;
+                }
+                selectChapterLimit(needsCatalog ? count : Math.min(count, item.pendingChapters));
+              },
+            },
+          ],
+          'plain-text',
+          chapterLimit ? String(chapterLimit) : '',
+          'number-pad',
+        );
+      },
       statusLabel: bookStatusLabel(item, task),
-      progress: task || hasCache ? bookProgressRatio(item, task) : null,
+      progress:
+        task?.pendingTotal !== null && (task || hasCache) ? bookProgressRatio(item, task) : null,
       startLabel: canStart ? (hasCache ? '继续离线' : '开始离线') : null,
       clearing: clearingId === item.bookId,
       exporting: exportingId === item.bookId,
       onOpen: () => router.push(`/book/${item.bookId}`),
       onStart: () => {
-        if (canStart && !busy) void runOffline([item.bookId]);
+        if (canStart && !busy) void runOffline([item.bookId], chapterLimit || undefined);
       },
       onCancel: () => cancelBook(item.bookId),
       onExport: () => handleExportBook(item),
@@ -485,6 +531,7 @@ export function useOfflineBooksScreen() {
   };
 
   return {
+    ready,
     summary,
     error,
     retry,

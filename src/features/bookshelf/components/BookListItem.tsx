@@ -36,6 +36,8 @@ export function BookListItem({
 }: BookListItemProps) {
   const theme = useAppTheme();
   const isOnlineBook = book.format === 'online';
+  const chapterLabel =
+    isOnlineBook && book.totalChapters === 0 ? '目录未加载' : `共 ${book.totalChapters} 章`;
   // 打开过就算开始阅读，哪怕进度四舍五入后还是 0%
   const started = book.lastReadAt !== null || book.percent > 0;
   const progressText = started ? `已读 ${formatPercent(book.percent)}` : '未读';
@@ -57,7 +59,7 @@ export function BookListItem({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${book.title}，${book.author ?? '未知作者'}，共 ${book.totalChapters} 章，${progressText}`}
+      accessibilityLabel={`${book.title}，${book.author ?? '未知作者'}，${chapterLabel}，${progressText}`}
       accessibilityHint={selectionMode ? '点击选择或取消选择' : '长按显示更多操作'}
       accessibilityState={selectionMode ? { selected } : undefined}
       style={({ pressed }) => [
@@ -105,7 +107,7 @@ export function BookListItem({
             ·
           </AppText>
           <AppText variant="footnote" color="tertiaryLabel" numberOfLines={1}>
-            共 {book.totalChapters} 章
+            {chapterLabel}
           </AppText>
         </View>
 

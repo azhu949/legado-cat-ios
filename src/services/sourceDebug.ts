@@ -184,7 +184,7 @@ function previewResponseBody(text: string): { body: string; truncated: boolean }
 
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       return {
-        body: `（JSON 响应共 ${text.length} 字符，内容过大已省略）`,
+        body: `（JSON 响应共 ${text.length} 字符，仅日志省略正文，解析使用完整响应）`,
         truncated: true,
       };
     }

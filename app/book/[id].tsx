@@ -65,6 +65,7 @@ import {
 } from '@/services/sourceCallback';
 import { rebuildTxtChapters } from '@/services/txtImport';
 import { useAppStore } from '@/stores/appStore';
+import { resolveShelfBookId, useShelfBookId } from '@/stores/bookshelfUpdateStore';
 import { useOfflineBooksStore } from '@/stores/offlineBooksStore';
 import { useTxtTocRulesStore } from '@/stores/txtTocRulesStore';
 import { useAppTheme } from '@/theme';
@@ -295,7 +296,7 @@ export default function BookDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string }>();
-  const bookId = typeof params.id === 'string' ? params.id : '';
+  const bookId = useShelfBookId(typeof params.id === 'string' ? params.id : '');
   const missingParams = bookId.length === 0;
   const bootstrapStatus = useAppStore((state) => state.bootstrapStatus);
   const offlineTask = useOfflineBooksStore((state) =>
@@ -418,6 +419,10 @@ export default function BookDetailScreen() {
   const progress = data?.progress ?? null;
   const isLocalBook = book !== null && (book.format === 'txt' || book.format === 'epub');
   const isOnlineBook = book?.format === 'online' && Boolean(book.sourceId);
+  const offlineInfoLoaded = offlineInfo?.bookId === bookId;
+  const offlineStats = offlineInfoLoaded ? (offlineInfo?.stats ?? null) : null;
+  const totalChapters = offlineStats?.totalChapters ?? book?.totalChapters ?? 0;
+  const needsCatalog = isOnlineBook && totalChapters === 0;
   const isRssBook = book?.format === 'rss';
   const isTxtBook = book?.format === 'txt';
   const localDetailsLoaded = localDetails?.bookId === bookId;
@@ -693,12 +698,15 @@ export default function BookDetailScreen() {
       }
 
       const result = await refreshOnlineBook(bookId);
+      if (result.book.id !== bookId) return;
       await reload();
 
       const relocationNotice = formatRelocationNotice(result.relocation);
 
       if (relocationNotice) {
         Alert.alert('目录未更新', relocationNotice);
+      } else if (needsCatalog) {
+        Alert.alert('目录已加载', `共 ${result.totalChapters} 章。`);
       } else if (result.addedCount > 0) {
         Alert.alert(
           '更新完成',
@@ -708,7 +716,7 @@ export default function BookDetailScreen() {
         Alert.alert('已是最新', `当前共 ${result.totalChapters} 章，没有发现新章节。`);
       }
     } catch (updateError) {
-      Alert.alert('检查更新失败', getErrorMessage(updateError));
+      Alert.alert(needsCatalog ? '目录加载失败' : '检查更新失败', getErrorMessage(updateError));
     } finally {
       setUpdateBusy(false);
     }
@@ -988,7 +996,6 @@ export default function BookDetailScreen() {
     }
   };
 
-  const totalChapters = book ? book.totalChapters : 0;
   const readChapter = progress
     ? Math.min(progress.chapterIndex + 1, Math.max(totalChapters, 1))
     : 0;
@@ -1004,8 +1011,6 @@ export default function BookDetailScreen() {
   const previewChapters = localChapters.slice(0, LOCAL_CATALOG_PREVIEW_COUNT);
   const hasMoreChapters = localChapters.length > LOCAL_CATALOG_PREVIEW_COUNT;
 
-  const offlineInfoLoaded = offlineInfo?.bookId === bookId;
-  const offlineStats = offlineInfoLoaded ? (offlineInfo?.stats ?? null) : null;
   const offlinePending = offlineStats?.pendingChapters ?? 0;
   const offlineComplete = offlineStats !== null && isBookOffline(offlineStats);
   const activeOfflineTask = offlineTask && offlineTask.bookId === bookId ? offlineTask : null;
@@ -1017,6 +1022,9 @@ export default function BookDetailScreen() {
 
     try {
       const [result] = await startOffline([bookId]);
+      if (needsCatalog && !removedRef.current && resolveShelfBookId(bookId) === bookId) {
+        await reload();
+      }
 
       if (!result) {
         return;
@@ -1051,9 +1059,15 @@ export default function BookDetailScreen() {
   };
 
   const offlineRowTitle = activeOfflineTask
-    ? activeOfflineTask.status === 'queued'
-      ? '整书离线排队中'
-      : '正在整书离线'
+    ? activeOfflineTask.canceling
+      ? '正在取消离线'
+      : activeOfflineTask.status === 'queued'
+        ? activeOfflineTask.pendingTotal === null
+          ? '取消排队（待加载目录）'
+          : `取消排队（${activeOfflineTask.pendingTotal} 章）`
+        : activeOfflineTask.pendingTotal === null
+          ? '取消离线（正在加载目录）'
+          : `取消离线（${activeOfflineTask.done}/${activeOfflineTask.pendingTotal} 章）`
     : '整书离线';
 
   const offlineRowPressable = activeOfflineTask
@@ -1068,7 +1082,7 @@ export default function BookDetailScreen() {
               void loadOfflineInfo(book);
             }
           }
-        : offlineComplete || offlinePending === 0
+        : offlineComplete || (offlinePending === 0 && offlineStats.totalChapters > 0)
           ? undefined
           : () => void handleStartOffline();
 
@@ -1154,7 +1168,7 @@ export default function BookDetailScreen() {
                 onLongPress: () => handleBookLabelLongPress(label),
               })),
             ]}
-            chapterCount={totalChapters}
+            chapterCount={needsCatalog ? null : totalChapters}
             wordCount={book.wordCount ? formatCount(book.wordCount) : null}
             latestChapter={book.latestChapterTitle}
             notice={book.newChapterCount > 0 ? `有新 ${book.newChapterCount} 章` : null}
@@ -1176,9 +1190,12 @@ export default function BookDetailScreen() {
             primaryLabel={progress ? '继续阅读' : '开始阅读'}
             primarySymbol="book.fill"
             onPrimary={openReader}
-            secondaryLabel={isLocalBook ? '目录' : undefined}
+            secondaryLabel={needsCatalog ? (updateBusy ? '正在加载目录' : '加载目录') : '目录'}
             secondarySymbol="list.bullet"
-            onSecondary={isLocalBook ? openFullCatalog : undefined}
+            secondaryDisabled={needsCatalog && updateBusy}
+            onSecondary={
+              isLocalBook ? openFullCatalog : needsCatalog ? handleCheckUpdates : undefined
+            }
           />
 
           {isLocalBook ? (

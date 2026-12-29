@@ -17,6 +17,7 @@ import { decodeHtmlEntities } from '@/features/local-books/epub/html';
 import { cleanupHttpTtsCache } from '@/features/reader/tts/httpTts';
 import { getNetworkSettings, resolveUserAgent } from '@/services/networkSettings';
 import { encodeTextWithCharset, javaUrlEncode, normalizePostBody } from '@/engine/network/charset';
+import { beginRequestWait } from '@/engine/network/requestIdle';
 import { AppError, getErrorMessage, isScriptAbortError } from '@/utils/errors';
 import { lengthIndex, type JsonPathScriptRunner } from '@/engine/rule/jsonpath';
 
@@ -701,13 +702,129 @@ const LOCALS_PROTECTED_PREFIXES = ['loginHeader.'];
 /**
  * 优先淘汰的临时键前缀。
  *
- * cache.putMemory 这类缓存可按段写入，一本书就能产生数百个键；它们可随时重建，
- * 必须先于业务键淘汰，否则会把 java.put 写入的 token 一起挤掉。
+ * cache.put 写入的持久化项可重建，应先于 java.put 写入的业务键淘汰。
+ * cache.putMemory 使用独立的进程内缓存，不参与会话容量统计。
  * ruleData.* 是规则求值上下文的临时变量（流程结束即清空），同样先于业务键淘汰。
  */
 const CACHE_MEMORY_PREFIX = 'cacheMemory.';
 const CACHE_ENTRY_PREFIX = 'cacheEntry.';
-const LOCALS_TEMP_PREFIXES = ['cache.', CACHE_MEMORY_PREFIX, CACHE_ENTRY_PREFIX, 'ruleData.'];
+const LOCALS_TEMP_PREFIXES = ['cache.', CACHE_ENTRY_PREFIX, 'ruleData.'];
+
+/**
+ * CacheManager 的内存缓存只在当前进程有效，不应进入书源会话 JSON。
+ *
+ * Legado 使用带大小限制的进程内 LRU。这里同时限制条目数，避免少量超长值或
+ * 书源持续生成不同键时占满 JS 堆；持久化的 `cacheEntry.*` 仍由会话 locals 保存。
+ */
+const SCRIPT_MEMORY_CACHE_MAX_ENTRIES = 1024;
+const SCRIPT_MEMORY_CACHE_MAX_CHARS = 50 * 1024 * 1024;
+type ScriptMemoryEntry = { value: unknown; chars: number };
+let scriptMemoryCache = new Map<string, ScriptMemoryEntry>();
+let scriptMemoryCacheChars = 0;
+
+function memoryKeyPrefix(source: string) {
+  return `${source.length}:${source}`;
+}
+
+export function clearScriptMemoryCache(source?: string): void {
+  if (source === undefined) {
+    scriptMemoryCache.clear();
+    scriptMemoryCacheChars = 0;
+    return;
+  }
+  const prefix = memoryKeyPrefix(source);
+  for (const [key, entry] of scriptMemoryCache) {
+    if (key.startsWith(prefix)) {
+      scriptMemoryCache.delete(key);
+      scriptMemoryCacheChars -= entry.chars;
+    }
+  }
+}
+
+/** 在 runExclusive 内按需复制索引。挂起时丢弃本轮改动，防止重放重复执行读改写。 */
+function createScriptMemoryRound(source?: string) {
+  const prefix = memoryKeyPrefix(source ?? '');
+  let draft: Map<string, ScriptMemoryEntry> | undefined;
+  let mutable: Set<string> | undefined;
+  let chars = scriptMemoryCacheChars;
+  const edit = () => (draft ??= new Map(scriptMemoryCache));
+
+  function remove(key: string): void {
+    const entry = (draft ?? scriptMemoryCache).get(key);
+    if (entry) {
+      edit().delete(key);
+      mutable?.delete(key);
+      chars -= entry.chars;
+    }
+  }
+
+  function evict(entries: Map<string, ScriptMemoryEntry>) {
+    while (
+      entries.size > SCRIPT_MEMORY_CACHE_MAX_ENTRIES ||
+      chars > SCRIPT_MEMORY_CACHE_MAX_CHARS
+    ) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) break;
+      remove(oldest);
+    }
+  }
+
+  return {
+    get(name: string): unknown {
+      const key = prefix + name;
+      let entry = (draft ?? scriptMemoryCache).get(key);
+      if (!entry) return undefined;
+
+      // 对象也按轮次隔离，同一轮重复读取仍返回同一引用。
+      if (typeof entry.value === 'object' && entry === scriptMemoryCache.get(key)) {
+        entry = { ...entry, value: cloneSessionEntry(entry.value) };
+        (mutable ??= new Set()).add(key);
+      }
+      const entries = edit();
+      entries.delete(key);
+      entries.set(key, entry);
+      return entry.value;
+    },
+    put(name: string, value: unknown): void {
+      const key = prefix + name;
+      remove(key);
+      if (value === null || value === undefined) return;
+      const text = localValueText(value);
+      if (text === null || key.length + text.length > SCRIPT_MEMORY_CACHE_MAX_CHARS) return;
+
+      const entries = edit();
+      const size = key.length + text.length;
+      entries.set(key, { value, chars: size });
+      if (typeof value === 'object') (mutable ??= new Set()).add(key);
+      chars += size;
+      evict(entries);
+    },
+    delete(name: string): void {
+      remove(prefix + name);
+    },
+    commit(): void {
+      if (!draft || !source) return;
+      // 脚本可以直接修改 put/get 返回的对象。只重计本轮接触过的对象，并断开脚本持有的引用。
+      if (mutable) {
+        for (const key of mutable) {
+          const entry = draft.get(key);
+          if (!entry) continue;
+          const text = localValueText(entry.value);
+          if (text === null || key.length + text.length > SCRIPT_MEMORY_CACHE_MAX_CHARS) {
+            remove(key);
+            continue;
+          }
+          const size = key.length + text.length;
+          chars += size - entry.chars;
+          draft.set(key, { value: cloneSessionEntry(entry.value), chars: size });
+        }
+        evict(draft);
+      }
+      scriptMemoryCache = draft;
+      scriptMemoryCacheChars = chars;
+    },
+  };
+}
 
 function parseTimedCacheEntry(raw: unknown): { value: string; deadline: number } | null {
   if (typeof raw !== 'string' || !raw) return null;
@@ -728,20 +845,33 @@ function parseTimedCacheEntry(raw: unknown): { value: string; deadline: number }
   return null;
 }
 
-/** 在新会话副本建立容量统计前迁移，保留原插入顺序。旧键冲突时按实际存储格式判别。 */
-function migrateScriptCache(locals: Record<string, unknown>): Record<string, unknown> {
+/**
+ * 在新会话副本建立容量统计前迁移。
+ *
+ * 旧版把 `cache.*` 与新版 `cacheMemory.*` 写进了会话 locals。它们都是进程内缓存，
+ * 重新启动后没有可靠的有效期，继续保留只会挤占真正的书源变量。旧的带 TTL 格式
+ * `cache.entry.*` 仍迁移为可持久化的 `cacheEntry.*`，其余旧缓存直接丢弃。
+ */
+export function migrateScriptCache(locals: Record<string, unknown>): Record<string, unknown> {
   const keys = Object.keys(locals);
-  if (!keys.some((key) => key.startsWith('cache.'))) return locals;
+  if (!keys.some((key) => key.startsWith('cache.') || key.startsWith(CACHE_MEMORY_PREFIX))) {
+    return locals;
+  }
 
   const migrated: Record<string, unknown> = {};
   for (const key of keys) {
     let target = key;
+    if (key.startsWith(CACHE_MEMORY_PREFIX)) {
+      continue;
+    }
     if (key.startsWith('cache.')) {
-      target =
-        key.startsWith('cache.entry.') && parseTimedCacheEntry(locals[key])
-          ? CACHE_ENTRY_PREFIX + key.slice('cache.entry.'.length)
-          : CACHE_MEMORY_PREFIX + key.slice('cache.'.length);
-      if (Object.prototype.hasOwnProperty.call(locals, target)) continue;
+      if (!key.startsWith('cache.entry.') || !parseTimedCacheEntry(locals[key])) {
+        continue;
+      }
+      target = CACHE_ENTRY_PREFIX + key.slice('cache.entry.'.length);
+      if (Object.prototype.hasOwnProperty.call(locals, target)) {
+        continue;
+      }
     }
     migrated[target] = locals[key];
   }
@@ -3491,7 +3621,21 @@ function bindLoginRequest(java: Record<string, unknown>, context: ExecutionConte
   };
 }
 
-function createHostObjects(context: ExecutionContext): Record<string, unknown> {
+function hasPendingWork(context: ExecutionContext): boolean {
+  return !!(
+    context.pending.length ||
+    context.login?.pending ||
+    context.archives.pending ||
+    context.pendingBrowsers.length ||
+    context.pendingWebViews.length ||
+    context.pendingVerifications.length
+  );
+}
+
+function createHostObjects(
+  context: ExecutionContext,
+  memoryCache: ReturnType<typeof createScriptMemoryRound>,
+): Record<string, unknown> {
   const { input, state, cache, counters, options, pending, guard } = context;
   const {
     browserCache,
@@ -4155,15 +4299,7 @@ function createHostObjects(context: ExecutionContext): Record<string, unknown> {
     deleteCacheRecord: deleteFileCacheRecord,
     archiveReplay: context.archives,
     commitDelete: context.commitDelete,
-    canWrite: () =>
-      !(
-        pending.length ||
-        context.login?.pending ||
-        context.archives.pending ||
-        pendingBrowsers.length ||
-        pendingWebViews.length ||
-        pendingVerifications.length
-      ),
+    canWrite: () => !hasPendingWork(context),
   });
 
   const queryTtfValue = (data: unknown, useCache?: unknown): unknown => {
@@ -5281,20 +5417,18 @@ function createHostObjects(context: ExecutionContext): Record<string, unknown> {
   /**
    * 脚本缓存（对齐 Legado CacheManager），与重放请求缓存（context.cache）彻底分离。
    *
-   * 存储按书源会话落在 state.locals，键格式：
-   * - cacheMemory.<key>：内存缓存，putMemory / getFromMemory 与不设 deadline 的 put；
+   * `putMemory` / `getFromMemory` 存在进程内 LRU，不写入 state.locals；
    * - cacheEntry.<key>：put 写入的缓存项，d 为绝对到期毫秒，0 表示不过期。
    *
    * get 对齐参考 CacheManager.get：先命中内存中的字符串，再查带过期时间的缓存项；
    * 过期返回 null。值统一按字符串读写（参考返回 String?）。
    */
-  const memoryCacheKey = (name: string): string => CACHE_MEMORY_PREFIX + name;
   const timedCacheKey = (name: string): string => CACHE_ENTRY_PREFIX + name;
 
   const cacheApi = {
     get: (key: unknown) => {
       const name = String(key);
-      const memory = state.locals[memoryCacheKey(name)];
+      const memory = memoryCache.get(name);
 
       if (typeof memory === 'string') {
         return memory;
@@ -5312,6 +5446,7 @@ function createHostObjects(context: ExecutionContext): Record<string, unknown> {
         return null;
       }
 
+      // locals 是运行时快照，其他脚本可能已经删除或改写该项。读取不能回填共享缓存。
       return entry.value;
     },
     put: (key: unknown, value: unknown, saveTime?: unknown) => {
@@ -5330,14 +5465,14 @@ function createHostObjects(context: ExecutionContext): Record<string, unknown> {
 
       if (deadline > 0) {
         // 对照参考：带过期时间的项不进内存缓存
-        deleteLocal(state, memoryCacheKey(name));
+        memoryCache.delete(name);
       }
 
       writeLocal(state, options, timedCacheKey(name), JSON.stringify({ v: text, d: deadline }));
 
       if (deadline === 0) {
         // saveTime<=0 不设 deadline，对照参考同时写内存缓存（put 后 getFromMemory 可读）
-        writeLocal(state, options, memoryCacheKey(name), text);
+        memoryCache.put(name, text);
       }
     },
     delete: (key: unknown) => {
@@ -5345,7 +5480,9 @@ function createHostObjects(context: ExecutionContext): Record<string, unknown> {
       // 先取路径再删记录：记录删掉后就找不到对应缓存文件了
       const cachedPath = readCacheRecordPath(getFileCacheRecord(name));
 
-      deleteLocal(state, memoryCacheKey(name));
+      memoryCache.delete(name);
+      // 清理升级前可能仍在本次运行快照中的旧键。
+      deleteLocal(state, `${CACHE_MEMORY_PREFIX}${name}`);
       deleteLocal(state, timedCacheKey(name));
       // cache.delete(java.md5Encode16(url)) 同时让 java.cacheFile 的缓存记录失效
       deleteFileCacheRecord(name);
@@ -5363,11 +5500,14 @@ function createHostObjects(context: ExecutionContext): Record<string, unknown> {
      * 整段正文脚本失败。
      */
     putMemory: (key: unknown, value: unknown) => {
-      writeLocal(state, options, memoryCacheKey(String(key)), value);
+      memoryCache.put(String(key), value);
     },
-    getFromMemory: (key: unknown) => state.locals[memoryCacheKey(String(key))],
+    getFromMemory: (key: unknown) => memoryCache.get(String(key)),
     deleteMemory: (key: unknown) => {
-      deleteLocal(state, memoryCacheKey(String(key)));
+      const name = String(key);
+      memoryCache.delete(name);
+      // 清理升级前可能仍在本次运行快照中的旧键。
+      deleteLocal(state, `${CACHE_MEMORY_PREFIX}${name}`);
     },
   };
 
@@ -7290,9 +7430,24 @@ function invalidateLibScope(lib: string): void {
   libScopes.delete(md5Hex(lib));
 }
 
+/** 未提交的轮次只回滚脚本缓存，仍向宿主交付本轮的 Cookie 和会话变量。 */
+function rollbackScriptCache(context: ExecutionContext): void {
+  const { stateSink, state } = context.options;
+  if (!stateSink) return;
+  const locals = { ...context.state.locals };
+  for (const key of Object.keys(locals)) {
+    if (key.startsWith(CACHE_ENTRY_PREFIX)) delete locals[key];
+  }
+  for (const [key, value] of Object.entries(state.locals)) {
+    if (key.startsWith(CACHE_ENTRY_PREFIX)) locals[key] = value;
+  }
+  stateSink.current = { ...context.state, locals };
+}
+
 function executeOnce(context: ExecutionContext): { value: unknown; gInt: unknown } {
   const { input, guard, deterministic } = context;
-  const host = createHostObjects(context);
+  const memoryCache = createScriptMemoryRound(context.options.memoryCacheKey);
+  const host = createHostObjects(context, memoryCache);
 
   // 每轮重放从 1 重新编号随机调用序号；已缓存结果在 run 级复用（缺口 62）
   deterministic?.beginRound();
@@ -7339,7 +7494,23 @@ function executeOnce(context: ExecutionContext): { value: unknown; gInt: unknown
     injected.chapter = null;
   }
 
-  return executeInScriptScope(input.code, injected, guard, { input, deterministic, warn });
+  let committed = false;
+  try {
+    const outcome = executeInScriptScope(input.code, injected, guard, {
+      input,
+      deterministic,
+      warn,
+    });
+    // 书源可能自行捕获挂起异常。只有最终成功轮能在释放脚本锁前提交两层缓存。
+    if (!hasPendingWork(context)) {
+      guard.check();
+      memoryCache.commit();
+      committed = true;
+    }
+    return outcome;
+  } finally {
+    if (!committed) rollbackScriptCache(context);
+  }
 }
 
 /** 纯表达式共用全局与内建对象的隔离逻辑，不挂载书源的宿主方法或共享作用域。 */
@@ -8130,15 +8301,15 @@ async function runWithReplay(options: LegadoScriptOptions): Promise<LegadoScript
   const awaitInteractionWithGuard = async <T>(task: () => Promise<T>): Promise<T> => {
     guard.checkCancel();
     const startedAt = hostDateNow();
+    const endWait = beginRequestWait(options.signal, Infinity);
 
     try {
       const result = await task();
-      guard.extend(hostDateNow() - startedAt);
       guard.checkCancel();
       return result;
-    } catch (error) {
+    } finally {
       guard.extend(hostDateNow() - startedAt);
-      throw error;
+      endWait?.();
     }
   };
   const initial = cloneSessionState(options.state);
@@ -8177,8 +8348,7 @@ async function runWithReplay(options: LegadoScriptOptions): Promise<LegadoScript
 
     const state = cloneSessionState(initial);
 
-    // 每轮都把最新状态暴露给宿主：脚本抛错时走不到 4662 的 return，
-    // 失败轮已写入的 Cookie / 会话变量只能靠这个引用取回。
+    // 失败轮已写入的 Cookie / 会话变量通过此引用取回，未提交的缓存由 executeOnce 回滚。
     if (options.stateSink) {
       options.stateSink.current = state;
     }
@@ -8214,6 +8384,7 @@ async function runWithReplay(options: LegadoScriptOptions): Promise<LegadoScript
     const cacheContent = options.onCacheContent;
     const roundOptions: LegadoScriptOptions = {
       ...options,
+      state: initial,
       onCacheContent: cacheContent
         ? (chapter, text) => {
             // 挂起后的 catch / finally 只是在模拟同步执行，不能触发宿主回存。

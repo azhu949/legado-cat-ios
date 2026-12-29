@@ -595,7 +595,13 @@ async function extractBookDownloadUrls(
   return urls;
 }
 
+/** 书籍展示字段已经可用，目录地址和下载链接仍可能需要执行网络脚本。 */
+export type SourceBookSummary = Omit<SourceBookDetail, 'tocUrl' | 'tocHtml' | 'downloadUrls'>;
+
 export interface ParseBookDetailOptions {
+  onDetail?: (detail: SourceBookSummary) => Promise<void>;
+  /** 仅展示书籍信息，避免 tocUrl 脚本提前请求整份目录。文件源仍需解析下载地址。 */
+  skipToc?: boolean;
   /**
    * 是否允许详情解析覆盖 book 上下文中已有的书名与作者，
    * 对齐 Legado BookInfo.analyzeBookInfo 的 canReName 参数（默认 true）。
@@ -693,12 +699,30 @@ export async function parseBookDetail(
   const coverUrl = coverRaw ? resolveRuleUrl(baseUrl, coverRaw) || null : null;
   updateBook({ coverUrl });
 
+  const summary: SourceBookSummary = {
+    name,
+    // 书源解析原值单独返回：刷新书籍信息时需要在 canReName=false 下比较解析值与本地值
+    parsedName: parsedName?.trim() || null,
+    author,
+    parsedAuthor: parsedAuthor?.trim() || null,
+    intro,
+    kind,
+    lastChapter,
+    updateTime,
+    coverUrl,
+    wordCount,
+    type: legadoBookTypeOf(config.bookSourceType ?? 0),
+  };
+
   // 文件书源（bookSourceType=3）不取目录，详情规则取 downloadUrls 且为空时报错
   const webFile = config.bookSourceType === 3;
   let tocUrl: string | null = null;
   let tocHtml: string | null = null;
 
   if (!webFile) {
+    // 有些书源在 tocUrl 字段脚本里就开始请求整份目录。
+    if (options.onDetail) await options.onDetail(summary);
+    if (options.skipToc) return { ...summary, tocUrl: null, downloadUrls: [] };
     const tocRaw = await field('tocUrl', rules.tocUrl ?? '', { mergeHtmlValues: false });
     tocUrl = tocRaw ? resolveRuleUrl(baseUrl, tocRaw) || null : null;
 
@@ -759,23 +783,7 @@ export async function parseBookDetail(
     throw new AppError('VALIDATION_FAILED', '下载链接为空');
   }
 
-  return {
-    name,
-    // 书源解析原值单独返回：刷新书籍信息时需要在 canReName=false 下比较解析值与本地值
-    parsedName: parsedName?.trim() || null,
-    author,
-    parsedAuthor: parsedAuthor?.trim() || null,
-    intro,
-    kind,
-    lastChapter,
-    updateTime,
-    coverUrl,
-    wordCount,
-    tocUrl,
-    tocHtml,
-    downloadUrls,
-    type: legadoBookTypeOf(config.bookSourceType ?? 0),
-  };
+  return { ...summary, tocUrl, tocHtml, downloadUrls };
 }
 
 interface CatalogPageTask {

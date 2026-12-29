@@ -1,5 +1,16 @@
-import { Button, Grid, HStack, Host, Image, ScrollView, Text, VStack } from '@expo/ui/swift-ui';
 import {
+  Button,
+  Grid,
+  HStack,
+  Host,
+  Image,
+  RNHostView,
+  ScrollView,
+  Text,
+  VStack,
+} from '@expo/ui/swift-ui';
+import {
+  accessibilityHint,
   accessibilityLabel,
   buttonStyle,
   contentShape,
@@ -14,7 +25,7 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useState, type ComponentProps } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Linking, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { AppText } from '@/components/ui/AppText';
@@ -32,7 +43,7 @@ import {
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
 import { loadReadingHistory, type ReadingHistoryEntry } from '@/services/readingHistory';
 import { useAppStore } from '@/stores/appStore';
-import { useThemeStore } from '@/stores/themeStore';
+import { THEME_MODE_LABELS, useThemeStore, type ThemeMode } from '@/stores/themeStore';
 import { useAppTheme } from '@/theme';
 
 /** SF Symbols 名称（iOS 原生图标） */
@@ -40,7 +51,8 @@ type SymbolName = NonNullable<ComponentProps<typeof Image>['systemName']>;
 
 interface FeatureItem {
   label: string;
-  symbol: SymbolName;
+  symbol: SymbolName | 'github';
+  hint?: string;
   onPress: () => void;
 }
 
@@ -52,16 +64,19 @@ const GRID_COLUMNS = 4;
 const GRID_ICON_SIZE = 24;
 const GITHUB_URL = 'https://github.com/azhu949/read-flow';
 
-/**
- * 我的。
- *
- * 按常用功能、最近阅读、更多功能和系统设置分组，右上角齿轮保留阅读等偏好设置。
- */
+const THEME_ICONS: Record<ThemeMode, SymbolName> = {
+  system: 'circle.lefthalf.filled',
+  light: 'sun.max.fill',
+  dark: 'moon.fill',
+};
+
+/** 我的。右上角依次切换跟随系统、浅色和深色。 */
 export default function ProfileScreen() {
   const theme = useAppTheme();
   const router = useRouter();
 
-  const setThemeMode = useThemeStore((state) => state.setMode);
+  const themeMode = useThemeStore((state) => state.mode);
+  const cycleThemeMode = useThemeStore((state) => state.cycleMode);
   const bootstrapStatus = useAppStore((state) => state.bootstrapStatus);
 
   const [recentBooks, setRecentBooks] = useState<ReadingHistoryEntry[] | null>(null);
@@ -97,7 +112,6 @@ export default function ProfileScreen() {
     }, [bootstrapStatus, loadRecentBooks]),
   );
 
-  const isDark = theme.scheme === 'dark';
   const greeting = getGreeting(visit?.focusedAt ?? null);
   const quote = visit?.quote ?? pickDailyQuote(null);
   const openGithub = useCallback(() => {
@@ -150,14 +164,39 @@ export default function ProfileScreen() {
   ];
 
   const systemItems: readonly FeatureItem[] = [
-    { label: '备份恢复', symbol: 'archivebox.fill', onPress: () => router.push('/backup') },
+    {
+      label: '阅读设置',
+      symbol: 'book.fill',
+      hint: '调整翻页模式、正文字号和阅读主题',
+      onPress: () => router.push('/reader-settings'),
+    },
+    {
+      label: '书架设置',
+      symbol: 'books.vertical.fill',
+      onPress: () => router.push('/bookshelf-settings'),
+    },
+    { label: '网络设置', symbol: 'network', onPress: () => router.push('/network') },
     {
       label: '离线管理',
       symbol: 'arrow.down.circle.fill',
+      hint: '设置自动预读，下载和管理离线章节',
       onPress: () => router.push('/offline-books'),
     },
     { label: '存储管理', symbol: 'internaldrive.fill', onPress: () => router.push('/storage') },
+    { label: '备份恢复', symbol: 'archivebox.fill', onPress: () => router.push('/backup') },
+    {
+      label: '运行日志',
+      symbol: 'doc.text.fill',
+      hint: '查看运行日志并导出诊断报告',
+      onPress: () => router.push('/diagnostics'),
+    },
     { label: '关于我们', symbol: 'info.circle.fill', onPress: () => router.push('/about') },
+    {
+      label: 'GitHub',
+      symbol: 'github',
+      hint: '打开 ReadFlow 的 GitHub 项目页面',
+      onPress: openGithub,
+    },
   ];
 
   return (
@@ -169,18 +208,12 @@ export default function ProfileScreen() {
             我的
           </AppText>
 
-          <BookshelfGlass style={[styles.capsule, { borderRadius: theme.radius.pill }]}>
+          <BookshelfGlass style={{ borderRadius: theme.radius.pill }}>
             <SourceIconButton
-              symbol={isDark ? 'moon.fill' : 'sun.max.fill'}
+              symbol={THEME_ICONS[themeMode]}
               size={theme.typography.title3.fontSize}
-              label={isDark ? '切换到浅色外观' : '切换到深色外观'}
-              onPress={() => setThemeMode(isDark ? 'light' : 'dark')}
-            />
-            <SourceIconButton
-              symbol="gearshape.fill"
-              size={theme.typography.title3.fontSize}
-              label="设置"
-              onPress={() => router.push('/settings')}
+              label={`切换应用外观，当前${THEME_MODE_LABELS[themeMode]}`}
+              onPress={cycleThemeMode}
             />
           </BookshelfGlass>
         </View>
@@ -294,7 +327,6 @@ export default function ProfileScreen() {
       <Card padded={false} style={{ marginTop: theme.spacing.lg, paddingBottom: theme.spacing.sm }}>
         <CardTitle title="系统设置" />
         <FeatureGrid items={systemItems} />
-        <GithubGridItem onPress={openGithub} />
       </Card>
     </Screen>
   );
@@ -337,7 +369,11 @@ function FeatureGrid({ items }: FeatureGridProps) {
                 <Button
                   key={item.label}
                   onPress={item.onPress}
-                  modifiers={[buttonStyle('plain'), accessibilityLabel(item.label)]}
+                  modifiers={[
+                    buttonStyle('plain'),
+                    accessibilityLabel(item.label),
+                    ...(item.hint ? [accessibilityHint(item.hint)] : []),
+                  ]}
                 >
                   <VStack
                     spacing={theme.spacing.sm}
@@ -347,14 +383,22 @@ function FeatureGrid({ items }: FeatureGridProps) {
                       contentShape(shapes.rectangle()),
                     ]}
                   >
-                    <Image
-                      systemName={item.symbol}
-                      color={theme.colors.label}
-                      modifiers={[
-                        font({ size: GRID_ICON_SIZE, weight: 'medium' }),
-                        frame({ height: GRID_ICON_SIZE }),
-                      ]}
-                    />
+                    {item.symbol === 'github' ? (
+                      <RNHostView matchContents>
+                        <View collapsable={false} pointerEvents="none" accessibilityElementsHidden>
+                          <GithubMark color={theme.colors.label} size={GRID_ICON_SIZE} />
+                        </View>
+                      </RNHostView>
+                    ) : (
+                      <Image
+                        systemName={item.symbol}
+                        color={theme.colors.label}
+                        modifiers={[
+                          font({ size: GRID_ICON_SIZE, weight: 'medium' }),
+                          frame({ height: GRID_ICON_SIZE }),
+                        ]}
+                      />
+                    )}
                     <Text
                       modifiers={[
                         font({ textStyle: 'footnote' }),
@@ -373,38 +417,6 @@ function FeatureGrid({ items }: FeatureGridProps) {
         })}
       </Grid>
     </Host>
-  );
-}
-
-interface GithubGridItemProps {
-  onPress: () => void;
-}
-
-/** GitHub 使用 lucide 图标，保持与系统设置宫格相同的单元格尺寸。 */
-function GithubGridItem({ onPress }: GithubGridItemProps) {
-  const theme = useAppTheme();
-
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel="GitHub"
-      accessibilityHint="打开 ReadFlow 的 GitHub 项目页面"
-      style={({ pressed }) => [
-        styles.githubItem,
-        {
-          width: `${100 / GRID_COLUMNS}%`,
-          paddingVertical: theme.spacing.md,
-          gap: theme.spacing.sm,
-          opacity: pressed ? 0.55 : 1,
-        },
-      ]}
-    >
-      <GithubMark color={theme.colors.label} size={GRID_ICON_SIZE} />
-      <AppText variant="footnote" numberOfLines={1} style={{ color: theme.colors.label }}>
-        GitHub
-      </AppText>
-    </Pressable>
   );
 }
 
@@ -433,18 +445,11 @@ const styles = StyleSheet.create({
   title: {
     flexShrink: 1,
   },
-  capsule: {
-    flexDirection: 'row',
-  },
   greeting: {
     maxWidth: '66%',
     opacity: 0.75,
   },
   quoteSource: {
     textAlign: 'right',
-  },
-  githubItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

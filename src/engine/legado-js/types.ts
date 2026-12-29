@@ -108,7 +108,9 @@ export interface LegadoSessionState {
    * - 裸键：来源层（source.put / source.get 与无层级上下文的 java.put）
    * - `ruleData.<key>`：规则求值上下文的 ruleData 层（规则 @put 与规则脚本 java.put）
    * - `book.<bucket>.<key>`：书籍分桶变量
-   * - `cacheMemory.*` / `cacheEntry.*` / `loginHeader.*` / `source.put.*`（旧版兼容读取）
+   * - `cacheEntry.*` / `loginHeader.*` / `source.put.*`（旧版兼容读取）
+   *
+   * `cache.putMemory` / `cache.getFromMemory` 使用进程内 LRU，不写入 locals。
    */
   locals: Record<string, unknown>;
   /** 发现页筛选参数 InfoMap（脚本 infoMap / saveKeys 持久化） */
@@ -316,6 +318,8 @@ export interface LegadoLoginRequest {
 }
 
 export interface LegadoScriptOptions {
+  /** 由运行时提供，包含会话类型、来源 ID 和重置代次。临时脚本不共享缓存。 */
+  memoryCacheKey?: string;
   chapterTheme?: ChapterTheme;
   input: LegadoScriptInput;
   state: LegadoSessionState;

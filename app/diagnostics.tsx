@@ -1,13 +1,9 @@
-import { useFocusEffect, useRouter } from 'expo-router';
-import { ChevronLeft, Share, Trash2 } from 'lucide-react-native';
+import { Button, Host, List, ProgressView, Section, Text } from '@expo/ui/swift-ui';
+import { disabled, font, listStyle, textSelection } from '@expo/ui/swift-ui/modifiers';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
+import { Alert } from 'react-native';
 
-import { AppButton } from '@/components/ui/AppButton';
-import { AppText } from '@/components/ui/AppText';
-import { Card } from '@/components/ui/Card';
-import { IconButton } from '@/components/ui/IconButton';
-import { Screen } from '@/components/ui/Screen';
 import { exportDiagnosticReport } from '@/services/diagnostics';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
@@ -29,12 +25,12 @@ const DISPLAY_LINE_LIMIT = 200;
  */
 export default function DiagnosticsScreen() {
   const theme = useAppTheme();
-  const router = useRouter();
 
   const [lines, setLines] = useState<string[]>([]);
   const [bytes, setBytes] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [clearing, setClearing] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   const load = useCallback(async () => {
@@ -56,17 +52,8 @@ export default function DiagnosticsScreen() {
     }, [load]),
   );
 
-  const goBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-
-    router.replace('/settings');
-  };
-
   const handleExport = async () => {
-    if (exporting) {
+    if (exporting || clearing) {
       return;
     }
 
@@ -85,131 +72,96 @@ export default function DiagnosticsScreen() {
     }
   };
 
-  const handleClear = () => {
-    if (exporting || lines.length === 0) {
-      return;
+  const clear = async () => {
+    setClearing(true);
+    try {
+      await clearRuntimeLogs();
+      setLines([]);
+      setBytes(0);
+    } catch (error) {
+      Alert.alert('清空失败', getErrorMessage(error));
+    } finally {
+      setClearing(false);
     }
+  };
 
+  const handleClear = () => {
+    if (clearing || exporting || lines.length === 0) return;
     Alert.alert('清空运行日志', '将删除全部运行日志，已导出的文件不受影响，操作无法撤销。', [
       { text: '取消', style: 'cancel' },
-      {
-        text: '清空',
-        style: 'destructive',
-        onPress: () => {
-          setLines([]);
-          setBytes(0);
-          void clearRuntimeLogs().catch((error) => {
-            Alert.alert('清空失败', getErrorMessage(error));
-          });
-        },
-      },
+      { text: '清空', style: 'destructive', onPress: () => void clear() },
     ]);
   };
 
   const displayedLines = lines.slice(-DISPLAY_LINE_LIMIT);
 
   return (
-    <Screen scroll>
-      <View style={[styles.header, { paddingTop: theme.spacing.sm }]}>
-        <View style={styles.headerSide}>
-          <IconButton icon={ChevronLeft} label="返回" onPress={goBack} />
-        </View>
-
-        <AppText variant="headline">运行日志</AppText>
-
-        <View style={[styles.headerSide, styles.headerActions]}>
-          <IconButton
-            icon={Share}
-            label="导出诊断"
-            onPress={() => {
-              void handleExport();
-            }}
-          />
-        </View>
-      </View>
-
-      <AppText variant="caption1" color="tertiaryLabel" style={{ marginTop: theme.spacing.md }}>
-        记录应用运行中的信息、警告、错误与未捕获异常，最多保留约 {RUNTIME_LOG_MAX_LINES} 条、{' '}
-        {formatFileSize(RUNTIME_LOG_MAX_BYTES)}，写入文档目录
-        logs/readflow.log。导出的诊断报告包含最近日志、应用与系统信息、存储概览与设置摘要，不包含
-        Cookie、密码与书源规则正文；书源请求明细请在对应书源日志中查看。
-      </AppText>
-
-      {loading ? (
-        <Card style={{ marginTop: theme.spacing.md, alignItems: 'center' }}>
-          <AppText variant="footnote" color="secondaryLabel">
-            正在读取日志
-          </AppText>
-        </Card>
-      ) : loadError ? (
-        <Card style={{ marginTop: theme.spacing.md, gap: theme.spacing.sm }}>
-          <AppText variant="subheadline">日志读取失败</AppText>
-          <AppText variant="footnote" color="secondaryLabel">
-            {loadError}
-          </AppText>
-          <AppButton label="重试" variant="secondary" onPress={() => void load()} />
-        </Card>
-      ) : lines.length === 0 ? (
-        <Card style={{ marginTop: theme.spacing.md, alignItems: 'center', gap: theme.spacing.xs }}>
-          <AppText variant="subheadline" color="secondaryLabel">
-            暂无运行日志
-          </AppText>
-          <AppText variant="footnote" color="tertiaryLabel" style={{ textAlign: 'center' }}>
-            应用启动与运行中的信息、警告、错误和未捕获异常会记录在这里。
-          </AppText>
-        </Card>
-      ) : (
-        <Card style={{ marginTop: theme.spacing.md }}>
-          <AppText
-            variant="footnote"
-            color="secondaryLabel"
-            style={{ marginBottom: theme.spacing.sm }}
-          >
-            共 {lines.length} 条 · {formatFileSize(bytes)}
-            {lines.length > DISPLAY_LINE_LIMIT
-              ? ` · 页面显示最近 ${DISPLAY_LINE_LIMIT} 条，导出包含完整日志`
-              : ''}
-          </AppText>
-
-          <AppText selectable style={[styles.logText, { color: theme.colors.secondaryLabel }]}>
-            {displayedLines.join('\n')}
-          </AppText>
-        </Card>
-      )}
-
-      {lines.length > 0 ? (
-        <View style={{ marginTop: theme.layout.sectionGap }}>
-          <AppButton
-            label="清空运行日志"
-            icon={Trash2}
-            variant="secondary"
-            fullWidth
-            disabled={exporting}
-            onPress={handleClear}
-          />
-        </View>
-      ) : null}
-    </Screen>
+    <Host style={{ flex: 1 }} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+      <List modifiers={[listStyle('insetGrouped')]}>
+        <Section
+          footer={
+            <Text>
+              导出的诊断报告包含最近日志、应用与系统信息、存储概览和设置摘要，不含
+              Cookie、密码或书源规则正文。书源请求明细可在对应的书源日志中查看。
+            </Text>
+          }
+        >
+          {exporting ? (
+            <ProgressView>
+              <Text>正在导出诊断报告</Text>
+            </ProgressView>
+          ) : (
+            <Button
+              label="导出诊断报告"
+              systemImage="square.and.arrow.up"
+              onPress={() => void handleExport()}
+              modifiers={[disabled(clearing)]}
+            />
+          )}
+          {lines.length > 0 && !loadError ? (
+            <Button
+              label={clearing ? '正在清空日志' : '清空运行日志'}
+              systemImage="trash"
+              role="destructive"
+              onPress={handleClear}
+              modifiers={[disabled(exporting || clearing)]}
+            />
+          ) : null}
+        </Section>
+        <Section
+          title="运行记录"
+          footer={
+            <Text>{`日志保存在文档目录 logs/readflow.log，最多保留约 ${RUNTIME_LOG_MAX_LINES} 条、${formatFileSize(RUNTIME_LOG_MAX_BYTES)}。`}</Text>
+          }
+        >
+          {loading ? (
+            <ProgressView>
+              <Text>正在读取日志</Text>
+            </ProgressView>
+          ) : loadError ? (
+            <>
+              <Text>{`日志读取失败\n${loadError}`}</Text>
+              <Button label="重试" systemImage="arrow.clockwise" onPress={() => void load()} />
+            </>
+          ) : lines.length === 0 ? (
+            <Text>暂无运行日志</Text>
+          ) : (
+            <>
+              <Text>
+                {`共 ${lines.length} 条 · ${formatFileSize(bytes)}${lines.length > DISPLAY_LINE_LIMIT ? `，仅显示最近 ${DISPLAY_LINE_LIMIT} 条，导出包含完整日志` : ''}`}
+              </Text>
+              <Text
+                modifiers={[
+                  font({ textStyle: 'caption2', design: 'monospaced' }),
+                  textSelection(true),
+                ]}
+              >
+                {displayedLines.join('\n')}
+              </Text>
+            </>
+          )}
+        </Section>
+      </List>
+    </Host>
   );
 }
-
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  headerSide: {
-    width: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  headerActions: {
-    justifyContent: 'flex-end',
-  },
-  logText: {
-    fontFamily: 'Menlo',
-    fontSize: 11,
-    lineHeight: 16,
-  },
-});

@@ -6,6 +6,7 @@ import { loadNetworkSettings, resolveUserAgent } from '@/services/networkSetting
 import { AppError, getErrorMessage } from '@/utils/errors';
 
 import { requestNativeSource } from './nativeSourceNetwork';
+import { beginRequestWait } from './requestIdle';
 
 /**
  * 书源网络请求。
@@ -198,6 +199,18 @@ function normalizeUserAgentHeader(headers: Record<string, string>): void {
 async function requestSource(
   url: string,
   options: SourceRequestOptions = {},
+): Promise<SourceRawResponse> {
+  const finish = beginRequestWait(options.signal, options.callTimeoutMs ?? options.timeoutMs ?? 0);
+  try {
+    return await sendSourceRequest(url, options);
+  } finally {
+    finish?.();
+  }
+}
+
+async function sendSourceRequest(
+  url: string,
+  options: SourceRequestOptions,
 ): Promise<SourceRawResponse> {
   const settings = await loadNetworkSettings();
   const method = options.method === 'POST' ? 'POST' : options.method === 'HEAD' ? 'HEAD' : 'GET';

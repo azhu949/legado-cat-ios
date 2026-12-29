@@ -33,6 +33,8 @@ export interface BookQuery {
   status?: BookStatusFilter;
   /** 只看收藏书籍 */
   favoriteOnly?: boolean;
+  /** 仅包含已有章节记录的书籍。 */
+  onlyWithCatalog?: boolean;
   /** 排序方式，只允许白名单内的值 */
   sortKey?: BookSortKey;
   limit?: number;

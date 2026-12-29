@@ -19,6 +19,7 @@ import { AppError, getErrorMessage } from '@/utils/errors';
 import { loadJsSourceMeta } from './jsSource';
 import { loadSourceRuntime, runSourceScript, type SourceRuntime } from './sourceScript';
 import {
+  clearSessionMemory,
   resetSourceSession,
   updateSourceSession,
   saveSourceSession,
@@ -1038,6 +1039,7 @@ export async function logoutSource(sourceId: SourceSessionKey): Promise<void> {
         loginInfo: {},
         infoMap: {},
       }));
+      clearSessionMemory(sourceId);
     }
     return;
   }
@@ -1046,6 +1048,7 @@ export async function logoutSource(sourceId: SourceSessionKey): Promise<void> {
     onToast: (message) => messages.push(message),
     persist: true,
   });
+  clearSessionMemory(sourceId);
 }
 
 export interface SourceActionOptions {

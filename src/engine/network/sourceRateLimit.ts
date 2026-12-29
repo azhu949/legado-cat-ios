@@ -1,5 +1,7 @@
 import { AppError } from '@/utils/errors';
 
+import { beginRequestWait } from './requestIdle';
+
 /**
  * 书源级并发限速（concurrentRate）。
  *
@@ -175,6 +177,7 @@ export async function waitForSourceRateLimit(
   key: string | null | undefined,
   rate: string | number | null | undefined,
   signal?: AbortSignal,
+  queue?: RequestQueue,
 ): Promise<void> {
   const sourceKey = String(key ?? '').trim();
   const parsed = parseConcurrentRate(rate);
@@ -194,7 +197,15 @@ export async function waitForSourceRateLimit(
       return;
     }
 
-    await waitForNextSlot(waitMs, signal);
+    // 同一窗口可能有多个请求竞争额度，每次重新排队只延长本次等待的预算。
+    const endWait = beginRequestWait(signal, waitMs);
+    const endQueueWait = queue && shareRateWait(queue, waitMs);
+    try {
+      await waitForNextSlot(waitMs, signal);
+    } finally {
+      endWait?.();
+      endQueueWait?.();
+    }
   }
 }
 
@@ -211,14 +222,43 @@ export function resetSourceRateLimits(): void {
 interface PendingRequest {
   limit: number;
   start: () => void;
+  signal?: AbortSignal;
+  endWait?: () => void;
 }
 
 interface RequestQueue {
   running: number;
   pending: PendingRequest[];
+  rateWaits: Set<{ until: number }>;
 }
 
 const queues = new Map<string, RequestQueue>();
+
+// 占用并发名额的请求还在限速时，后面的请求也在等同一窗口。只计入已知的剩余等待时间，
+// 名额被实际传输占用时仍按正常空闲超时处理。
+function remainingRateWait(queue: RequestQueue) {
+  let until = 0;
+  for (const wait of queue.rateWaits) until = Math.max(until, wait.until);
+  return Math.max(0, until - Date.now());
+}
+
+function updatePendingWaits(queue: RequestQueue) {
+  const remaining = remainingRateWait(queue);
+  for (const item of queue.pending) {
+    item.endWait?.();
+    item.endWait = remaining > 0 ? beginRequestWait(item.signal, remaining) : undefined;
+  }
+}
+
+function shareRateWait(queue: RequestQueue, waitMs: number) {
+  const wait = { until: Date.now() + waitMs };
+  queue.rateWaits.add(wait);
+  updatePendingWaits(queue);
+  return () => {
+    queue.rateWaits.delete(wait);
+    updatePendingWaits(queue);
+  };
+}
 
 function drainQueue(key: string, queue: RequestQueue) {
   while (queue.pending.length && queue.running < queue.pending[0]!.limit) {
@@ -243,7 +283,11 @@ export async function runSourceRequest<T>(
   if (signal?.aborted) throw new AppError('CANCELLED', '已取消书源请求');
   let queue: RequestQueue | undefined;
   if (key && Number.isSafeInteger(concurrencyLimit) && concurrencyLimit > 0) {
-    const current = queues.get(key) ?? { running: 0, pending: [] };
+    const current: RequestQueue = queues.get(key) ?? {
+      running: 0,
+      pending: [],
+      rateWaits: new Set(),
+    };
     queues.set(key, current);
     queue = current;
     await new Promise<void>((resolve, reject) => {
@@ -251,12 +295,15 @@ export async function runSourceRequest<T>(
         const index = current.pending.indexOf(item);
         if (index < 0) return;
         current.pending.splice(index, 1);
+        item.endWait?.();
         reject(new AppError('CANCELLED', '已取消书源请求'));
         drainQueue(key, current);
       };
-      const item = {
+      const item: PendingRequest = {
         limit: concurrencyLimit,
+        signal,
         start: () => {
+          item.endWait?.();
           signal?.removeEventListener('abort', cancel);
           resolve();
         },
@@ -264,10 +311,13 @@ export async function runSourceRequest<T>(
       current.pending.push(item);
       signal?.addEventListener('abort', cancel, { once: true });
       drainQueue(key, current);
+      if (current.rateWaits.size && current.pending.at(-1) === item) {
+        item.endWait = beginRequestWait(signal, remainingRateWait(current));
+      }
     });
   }
   try {
-    if (concurrentRate) await waitForSourceRateLimit(key, concurrentRate, signal);
+    if (concurrentRate) await waitForSourceRateLimit(key, concurrentRate, signal, queue);
     if (signal?.aborted) throw new AppError('CANCELLED', '已取消书源请求');
     return await send();
   } finally {

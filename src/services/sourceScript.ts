@@ -6,6 +6,7 @@ import {
   loadSourceSession,
   mergeRuntimeSessionChanges,
   persistRuntimeSession,
+  sessionMemoryKey,
   type SourceSessionKey,
 } from '@/services/sourceSession';
 import { AppError, getErrorMessage, isScriptAbortError, toAppError } from '@/utils/errors';
@@ -95,6 +96,7 @@ export interface SourceRuntime {
   chapterTheme?: ChapterTheme;
   temporaryVariable?: string;
   sessionKey?: SourceSessionKey;
+  memoryCacheKey: string;
   source: BookSource;
   config: LegadoSourceConfig;
   state: LegadoSessionState;
@@ -126,9 +128,10 @@ export async function createSourceRuntime(source: BookSource): Promise<SourceRun
   if (source.url) {
     config.sourceUrl = source.url;
   }
+  const memoryCacheKey = sessionMemoryKey(source.id);
   const state = await loadSourceSession(source.id);
 
-  return { source, config, state, initialSession: cloneSessionState(state) };
+  return { source, config, memoryCacheKey, state, initialSession: cloneSessionState(state) };
 }
 
 /** 脚本内部一次 HTTP 请求/响应的原始调试记录，由调试页出口统一脱敏展示 */
@@ -365,7 +368,7 @@ function formatResponseForLog(text: string): string {
     const trimmed = text.trimStart();
 
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      return `（JSON 响应共 ${text.length} 字符，内容过大已省略）`;
+      return `（JSON 响应共 ${text.length} 字符，仅日志省略正文，解析使用完整响应）`;
     }
 
     return truncateLogText(
@@ -672,6 +675,7 @@ export async function runSourceScript(
   const stateSink: { current: LegadoSessionState | null } = { current: null };
 
   const scriptOptions: LegadoScriptOptions = {
+    memoryCacheKey: runtime.memoryCacheKey,
     chapterTheme: runtime.chapterTheme,
     input: {
       lib: runtime.config.jsLib,

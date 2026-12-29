@@ -14,6 +14,7 @@ import {
 } from '@/features/source/components/SourceDebugPanels';
 import { SourceActionButton } from '@/features/source/components/SourceActionButton';
 import { SourceNavButton } from '@/features/source/components/SourceNavButton';
+import { previewBookParams } from '@/features/source/previewBook';
 import {
   SOURCE_DEBUG_RESPONSE_LIMIT,
   debugSource,
@@ -149,7 +150,7 @@ export default function SourceTestScreen() {
 
       router.push({
         pathname: '/source/preview',
-        params: { sourceId, bookUrl: book.bookUrl, title: book.name, bookType: book.type },
+        params: previewBookParams(sourceId, book),
       });
     },
     [router, sourceId],

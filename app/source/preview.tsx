@@ -47,19 +47,16 @@ import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { BookstoreSearchField } from '@/features/bookstore/components/BookstoreSearchField';
 import { computeTocScrollRuler } from '@/features/reader/utils/tocScrollRuler';
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
-import { addOnlineBook, findShelfBookId } from '@/services/onlineBook';
-import { loadReaderSession } from '@/services/reader';
-import {
-  loadSourceCatalog,
-  loadSourceContent,
-  type SourceCatalogPreview,
-} from '@/services/sourcePreview';
+import { getPreviewBook } from '@/features/source/previewBook';
+import { useSourcePreview } from '@/features/source/useSourcePreview';
+import { addOnlineBook, ensureOnlineBookCatalog, findShelfBookId } from '@/services/onlineBook';
+import { loadBookDetail } from '@/services/reader';
+import { loadSourceContent } from '@/services/sourcePreview';
 import { loadBookOverview } from '@/services/bookshelf';
+import { useShelfBookId, useShelfBookUrl } from '@/stores/bookshelfUpdateStore';
 import { useAppTheme } from '@/theme';
-import type { AsyncStatus } from '@/types';
-import { getErrorMessage } from '@/utils/errors';
+import { AppError, getErrorMessage } from '@/utils/errors';
 
-const MAX_VISIBLE_CHAPTERS = 200;
 /** 玻璃胶囊里按钮的点击区域边长，即 iOS 要求的 44pt 最小触控尺寸 */
 const CONTROL_SIZE = 44;
 /** 图标字号，与系统导航栏按钮一致 */
@@ -76,14 +73,10 @@ const TOC_TAB_OPTIONS: readonly SegmentOption<TocTab>[] = [
 /**
  * 书源书籍详情。
  *
- * 从搜索结果进入，抓取详情页与目录，点击章节后按需请求正文，
+ * 从搜索结果进入，先展示详情，打开目录、点击章节时分别按需获取目录与正文，
  * 用于验证 ruleBookInfo / ruleToc / ruleContent 的配置。
  */
 export default function SourcePreviewScreen() {
-  const theme = useAppTheme();
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
   const params = useLocalSearchParams<{
     sourceId?: string;
     bookUrl?: string;
@@ -95,17 +88,45 @@ export default function SourcePreviewScreen() {
   const bookUrl = typeof params.bookUrl === 'string' ? params.bookUrl : '';
   const initialTitle = typeof params.title === 'string' ? params.title : '';
 
-  const missingParams = sourceId.length === 0 || bookUrl.length === 0;
+  return (
+    <SourcePreviewPage
+      key={JSON.stringify([sourceId, bookUrl, bookType])}
+      sourceId={sourceId}
+      bookUrl={bookUrl}
+      bookType={bookType}
+      initialTitle={initialTitle}
+    />
+  );
+}
 
-  const [status, setStatus] = useState<AsyncStatus>('loading');
-  const [preview, setPreview] = useState<{
-    sourceId: string;
-    bookUrl: string;
-    bookType: number | null;
-    data: SourceCatalogPreview;
-  } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadToken, setReloadToken] = useState(0);
+function SourcePreviewPage({
+  sourceId,
+  bookUrl,
+  bookType,
+  initialTitle,
+}: {
+  sourceId: string;
+  bookUrl: string;
+  bookType: number | null;
+  initialTitle: string;
+}) {
+  const theme = useAppTheme();
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const missingParams = !sourceId || !bookUrl;
+  const [initialBook] = useState(() => getPreviewBook(sourceId, bookUrl));
+  const {
+    summary: detail,
+    preview,
+    catalog: data,
+    catalogTask,
+    notice,
+    error,
+    loadCatalog,
+    retry,
+    stop,
+  } = useSourcePreview(sourceId, bookUrl, bookType);
 
   const [contentOpen, setContentOpen] = useState(false);
   const [tocOpen, setTocOpen] = useState(false);
@@ -117,7 +138,11 @@ export default function SourcePreviewScreen() {
   const [contentNotice, setContentNotice] = useState<string | null>(null);
   const [contentTitle, setContentTitle] = useState('');
   const [adding, setAdding] = useState(false);
-  const [shelfBookId, setShelfBookId] = useState<string | null>(null);
+  const addingRef = useRef(false);
+  const [selectedShelfId, setShelfBookId] = useState('');
+  const shelfBookId = useShelfBookId(selectedShelfId);
+  const shelfUrl = useShelfBookUrl(sourceId, bookUrl);
+  const resolvedBookUrl = data?.finalBookUrl?.trim() || shelfUrl;
   /** 已加入书架的书籍记录；编辑信息与展示同步以本地书籍为准 */
   const [shelfBook, setShelfBook] = useState<Book | null>(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -136,80 +161,58 @@ export default function SourcePreviewScreen() {
   /** 已复制的下载地址，用于给出一行轻量反馈 */
   const [copiedDownloadUrl, setCopiedDownloadUrl] = useState<string | null>(null);
 
+  const refreshShelfBook = useCallback(async (bookId: string) => {
+    try {
+      const overview = await loadBookOverview(bookId);
+      return overview.book;
+    } catch {
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
-    if (missingParams) {
+    if (!shelfBookId) return;
+    let active = true;
+    void refreshShelfBook(shelfBookId).then((book) => {
+      if (active) setShelfBook(book);
+    });
+    return () => {
+      active = false;
+    };
+  }, [refreshShelfBook, shelfBookId]);
+
+  useEffect(() => {
+    if (missingParams || shelfBookId) {
       return;
     }
 
     let active = true;
 
-    loadSourceCatalog(sourceId, bookUrl, { book: { type: bookType } })
-      .then((data) => {
-        if (!active) {
-          return;
-        }
-
-        setPreview({ sourceId, bookUrl, bookType, data });
-        setError(null);
-        setStatus('success');
-      })
-      .catch((loadError) => {
-        if (!active) {
-          return;
-        }
-
-        setError(getErrorMessage(loadError));
-        setStatus('error');
-      });
+    void findShelfBookId(sourceId, bookUrl, resolvedBookUrl).then((bookId) => {
+      if (!active || !bookId) return;
+      setShelfBookId(bookId);
+    });
 
     return () => {
       active = false;
     };
-  }, [bookType, bookUrl, missingParams, reloadToken, sourceId]);
+  }, [bookUrl, missingParams, resolvedBookUrl, shelfBookId, sourceId]);
 
   useEffect(() => {
-    if (missingParams) {
-      return;
-    }
-
+    if (!shelfBookId || !catalogTask) return;
     let active = true;
-
-    findShelfBookId(sourceId, bookUrl)
-      .then((bookId) => {
-        if (!active) {
-          return undefined;
+    // 已加架的书可直接复用预览请求。取消或失败时保留书籍，下次阅读可重试。
+    void ensureOnlineBookCatalog(shelfBookId, { sourceId, bookUrl, catalog: catalogTask }).catch(
+      (reason: unknown) => {
+        if (active && reason instanceof AppError && reason.code === 'VALIDATION_FAILED') {
+          Alert.alert('未合并书籍', reason.message);
         }
-
-        setShelfBookId(bookId);
-
-        if (!bookId) {
-          setShelfBook(null);
-          return undefined;
-        }
-
-        return loadBookOverview(bookId)
-          .then((overview) => {
-            if (active) {
-              setShelfBook(overview.book);
-            }
-          })
-          .catch(() => {
-            if (active) {
-              setShelfBook(null);
-            }
-          });
-      })
-      .catch(() => {
-        if (active) {
-          setShelfBookId(null);
-          setShelfBook(null);
-        }
-      });
-
+      },
+    );
     return () => {
       active = false;
     };
-  }, [bookUrl, missingParams, reloadToken, sourceId]);
+  }, [bookUrl, catalogTask, shelfBookId, sourceId]);
 
   /** 目录抽屉：打开时刷新书架缓存状态；滚动位置由 Animated 监听回写，供拖动使用 */
   useEffect(() => {
@@ -227,13 +230,13 @@ export default function SourcePreviewScreen() {
    * 章节地址一致的章节如果已有正文缓存，列表右侧显示下载图标。
    */
   useEffect(() => {
-    if (!tocOpen || !shelfBookId) {
+    if (!tocOpen || !data || !shelfBookId) {
       return;
     }
 
     let active = true;
 
-    loadReaderSession(shelfBookId)
+    loadBookDetail(shelfBookId)
       .then((session) => {
         if (!active) {
           return;
@@ -258,7 +261,7 @@ export default function SourcePreviewScreen() {
     return () => {
       active = false;
     };
-  }, [reloadToken, shelfBookId, tocOpen]);
+  }, [data, shelfBookId, tocOpen]);
 
   const goBack = () => {
     if (router.canGoBack()) {
@@ -269,18 +272,6 @@ export default function SourcePreviewScreen() {
     router.replace('/(tabs)/sources');
   };
 
-  const retry = () => {
-    setStatus('loading');
-    setError(null);
-    // 清空旧数据，让页面回到「正在读取详情与目录」，重抓时能看到明确反馈
-    setPreview(null);
-    setReloadToken((token) => token + 1);
-  };
-
-  const data =
-    preview?.sourceId === sourceId && preview.bookUrl === bookUrl && preview.bookType === bookType
-      ? preview.data
-      : null;
   const openChapter = useCallback(
     async (chapter: SourceChapter) => {
       setContentOpen(true);
@@ -292,8 +283,12 @@ export default function SourcePreviewScreen() {
 
       try {
         const result = await loadSourceContent(sourceId, chapter.url, {
-          book: { bookUrl, type: data?.detail.type ?? bookType, tocUrl: data?.detail.tocUrl },
-          chapter: { ...chapter, title: chapter.name, bookUrl },
+          book: {
+            bookUrl: resolvedBookUrl,
+            type: data?.detail.type ?? bookType,
+            tocUrl: data?.detail.tocUrl,
+          },
+          chapter: { ...chapter, title: chapter.name, bookUrl: resolvedBookUrl },
         });
         setContentText(result.text);
         setContentNotice(result.contentFallback ? '书源未配置正文规则，以下为章节地址' : null);
@@ -303,7 +298,7 @@ export default function SourcePreviewScreen() {
         setContentLoading(false);
       }
     },
-    [bookType, bookUrl, data, sourceId],
+    [bookType, resolvedBookUrl, data, sourceId],
   );
 
   /** 关闭目录抽屉 */
@@ -335,72 +330,83 @@ export default function SourcePreviewScreen() {
       .catch(() => undefined);
   }, []);
 
-  const detail = data?.detail ?? null;
   const relatedBook = useMemo(
     () =>
-      data &&
+      preview &&
       createLegadoBookContext({
-        ...data.detail,
-        bookUrl: data.finalBookUrl,
-        latestChapterTitle: data.detail.lastChapter,
-        totalChapterNum: data.chapters.length,
+        ...preview.detail,
+        bookUrl: resolvedBookUrl,
+        latestChapterTitle: preview.detail.lastChapter,
+        totalChapterNum: data?.chapters.length,
       }),
-    [data],
+    [resolvedBookUrl, data, preview],
   );
   const chapters = useMemo(() => data?.chapters ?? [], [data]);
-  const chapterCount = chapters.filter((chapter) => !chapter.isVolume).length;
+  const chapterCount = useMemo(
+    () => chapters.filter((chapter) => !chapter.isVolume).length,
+    [chapters],
+  );
   /** 文件书源只有下载链接、没有章节目录，加入书架必然失败，入口要禁用并说明原因 */
-  const isFileSource = data?.bookKind === 'file';
+  const isFileSource = preview?.bookKind === 'file';
   const boundShelfBook =
-    shelfBook && shelfBook.sourceId === sourceId && shelfBook.originUrl === bookUrl
+    shelfBook?.id === shelfBookId &&
+    shelfBook.sourceId === sourceId &&
+    (shelfBook.originUrl === bookUrl || shelfBook.originUrl === resolvedBookUrl)
       ? shelfBook
       : null;
-  const displayTitle = boundShelfBook ? boundShelfBook.title : (detail?.name ?? initialTitle);
-  const displayAuthor = boundShelfBook ? boundShelfBook.author : (detail?.author ?? null);
-  const coverUrl = boundShelfBook ? boundShelfBook.coverUrl : (detail?.coverUrl ?? null);
-  const displayIntro = boundShelfBook ? boundShelfBook.intro : (detail?.intro ?? null);
+  const displayTitle = boundShelfBook
+    ? boundShelfBook.title
+    : detail?.name || initialTitle || '未命名书籍';
+  const displayAuthor = boundShelfBook
+    ? boundShelfBook.author
+    : (detail?.author ?? initialBook?.author ?? null);
+  const coverUrl = boundShelfBook
+    ? boundShelfBook.coverUrl
+    : (detail?.coverUrl ?? initialBook?.coverUrl ?? null);
+  const displayIntro = boundShelfBook
+    ? boundShelfBook.intro
+    : (detail?.intro ?? initialBook?.intro ?? null);
   /** 文件书源的下载地址：解析阶段已去重并绝对化，直接原样展示 */
-  const downloadUrls = isFileSource ? (detail?.downloadUrls ?? []) : [];
+  const downloadUrls = isFileSource ? preview.detail.downloadUrls : [];
 
-  const refreshShelfBook = useCallback(async (bookId: string) => {
-    try {
-      const overview = await loadBookOverview(bookId);
-      setShelfBook(overview.book);
-    } catch {
-      setShelfBook(null);
-    }
-  }, []);
-
-  const handleAddToShelf = useCallback(async () => {
-    if (adding || !detail) {
+  const handleAddToShelf = async () => {
+    if (addingRef.current || shelfBookId || !preview || isFileSource) {
       return;
     }
 
+    addingRef.current = true;
     setAdding(true);
 
     try {
+      const shelfDetail = {
+        ...(data ?? preview).detail,
+        author: displayAuthor,
+        coverUrl,
+        intro: displayIntro,
+      };
       const result = await addOnlineBook({
         sourceId,
         bookUrl,
-        title: detail.name ?? initialTitle,
-        // 复用预览已解析的详情、目录与封面解密结果，避免加入书架时再全量抓取一次
-        catalog: data ?? undefined,
+        title: displayTitle,
+        ...(data ? { catalog: { ...data, detail: shelfDetail } } : { summary: shelfDetail }),
       });
 
       setShelfBookId(result.bookId);
-      void refreshShelfBook(result.bookId);
 
       Alert.alert(
         result.existed ? '已在书架' : '已加入书架',
         result.existed
           ? '这本书已经在书架中。'
-          : `已保存 ${result.chapterCount} 章目录，打开后按需加载正文。`,
+          : result.chapterCount > 0
+            ? `已保存 ${result.chapterCount} 章目录，打开后按需加载正文。`
+            : '已保存书籍信息，查看目录或首次阅读时会加载章节列表。',
         [
           { text: '留在本页', style: 'cancel' },
           {
             text: '开始阅读',
             onPress: () => {
-              router.replace({ pathname: '/reader/[id]', params: { id: result.bookId } });
+              setTocOpen(false);
+              router.push({ pathname: '/reader/[id]', params: { id: result.bookId } });
             },
           },
         ],
@@ -408,9 +414,10 @@ export default function SourcePreviewScreen() {
     } catch (addError) {
       Alert.alert('加入书架失败', getErrorMessage(addError));
     } finally {
+      addingRef.current = false;
       setAdding(false);
     }
-  }, [adding, bookUrl, data, detail, initialTitle, refreshShelfBook, router, sourceId]);
+  };
 
   const handleSwitchSource = () => {
     if (shelfBookId) {
@@ -465,7 +472,6 @@ export default function SourcePreviewScreen() {
         : chapters,
     [chapters, chapterKeyword],
   );
-  const tocListData = tocChapters.slice(0, MAX_VISIBLE_CHAPTERS);
 
   /** 章节序号：分卷条目不占序号，与阅读器目录的「第 N 章」保持一致 */
   const chapterOrdinals = useMemo(() => {
@@ -510,165 +516,164 @@ export default function SourcePreviewScreen() {
     tocListRef.current?.scrollToOffset({ offset: nextOffset, animated: false });
   };
 
+  const openToc = () => {
+    if (notice || isFileSource) return;
+    setTocKeyword('');
+    setTocTab('catalog');
+    setTocOpen(true);
+    if (!data) loadCatalog();
+  };
+
   return (
-    <Screen scroll>
-      <BookDetailHeader
-        onBack={goBack}
-        right={
-          data ? (
-            <PreviewHeaderActions
-              onOpenToc={() => {
-                setTocKeyword('');
-                setTocTab('catalog');
-                setTocOpen(true);
-              }}
-              onSwitchSource={handleSwitchSource}
-              onEditInfo={handleEditInfo}
+    <>
+      <Screen scroll>
+        <BookDetailHeader
+          onBack={goBack}
+          right={
+            !missingParams ? (
+              <PreviewHeaderActions
+                onOpenToc={detail && !notice && !isFileSource ? openToc : undefined}
+                onSwitchSource={handleSwitchSource}
+                onEditInfo={shelfBookId || (preview && !isFileSource) ? handleEditInfo : undefined}
+              />
+            ) : null
+          }
+        />
+
+        {missingParams ? (
+          <SourceEmptyState
+            symbol="exclamationmark.triangle"
+            title="缺少参数"
+            description="请从书源测试的搜索结果进入预览"
+          />
+        ) : (
+          <>
+            <BookDetailHero
+              title={displayTitle}
+              author={displayAuthor}
+              coverUrl={coverUrl}
+              toneKey={bookUrl}
+              kind={detail?.kind ?? initialBook?.kind}
+              chapterCount={data ? chapterCount : boundShelfBook?.totalChapters || null}
+              wordCount={detail?.wordCount ?? initialBook?.wordCount}
+              latestChapter={detail?.lastChapter ?? initialBook?.latestChapter}
+              updateTime={detail?.updateTime ?? initialBook?.updateTime}
+              notice={error ? null : notice}
             />
-          ) : null
-        }
-      />
 
-      {missingParams ? (
-        <SourceEmptyState
-          symbol="exclamationmark.triangle"
-          title="缺少参数"
-          description="请从书源测试的搜索结果进入预览"
-        />
-      ) : status === 'error' ? (
-        <SourceEmptyState
-          symbol="exclamationmark.triangle"
-          title="详情加载失败"
-          description={error ?? '请稍后重试'}
-          actionLabel="重试"
-          onAction={retry}
-        />
-      ) : !data ? (
-        <View style={[styles.loading, { paddingVertical: theme.spacing.huge }]}>
-          <ActivityIndicator color={theme.colors.secondaryLabel} />
-          <AppText variant="footnote" color="secondaryLabel">
-            正在读取详情与目录
-          </AppText>
-        </View>
-      ) : (
-        <>
-          <BookDetailHero
-            title={displayTitle}
-            author={displayAuthor}
-            coverUrl={coverUrl}
-            toneKey={bookUrl}
-            kind={detail?.kind}
-            chapterCount={chapterCount}
-            wordCount={detail?.wordCount}
-            latestChapter={detail?.lastChapter}
-            updateTime={detail?.updateTime}
-          />
-
-          <BookDetailActionBar
-            primaryLabel={
-              shelfBookId
-                ? '继续阅读'
-                : isFileSource
-                  ? '暂不支持加入书架'
-                  : adding
-                    ? '正在加入书架'
-                    : '加入书架'
-            }
-            primarySymbol={shelfBookId ? 'book.fill' : 'plus'}
-            primaryBusy={adding && !shelfBookId}
-            primaryDisabled={(adding && !shelfBookId) || (!shelfBookId && isFileSource)}
-            onPrimary={() => {
-              if (shelfBookId) {
-                router.push({ pathname: '/reader/[id]', params: { id: shelfBookId } });
-                return;
+            <BookDetailActionBar
+              primaryLabel={
+                shelfBookId
+                  ? '继续阅读'
+                  : isFileSource
+                    ? '暂不支持加入书架'
+                    : adding
+                      ? '正在加入书架'
+                      : '加入书架'
               }
+              primarySymbol={shelfBookId ? 'book.fill' : 'plus'}
+              primaryBusy={adding && !shelfBookId}
+              primaryDisabled={!shelfBookId && (adding || isFileSource || !preview)}
+              onPrimary={() => {
+                if (shelfBookId) {
+                  setTocOpen(false);
+                  router.push({ pathname: '/reader/[id]', params: { id: shelfBookId } });
+                  return;
+                }
 
-              if (!isFileSource) {
-                void handleAddToShelf();
-              }
-            }}
-            secondaryLabel="目录"
-            secondarySymbol="list.bullet"
-            onSecondary={() => {
-              setTocKeyword('');
-              setTocTab('catalog');
-              setTocOpen(true);
-            }}
-          />
+                if (!isFileSource) {
+                  void handleAddToShelf();
+                }
+              }}
+              secondaryLabel={error ? '重新加载' : notice ? '停止加载' : '目录'}
+              secondarySymbol={error ? 'arrow.clockwise' : notice ? 'stop' : 'list.bullet'}
+              onSecondary={isFileSource ? undefined : error ? retry : notice ? stop : openToc}
+            />
 
-          {isFileSource && !shelfBookId ? (
-            <View style={{ marginTop: theme.spacing.sm }}>
+            {error ? (
               <AppText
                 variant="footnote"
                 color="secondaryLabel"
-                style={{ marginLeft: theme.spacing.xs }}
+                style={{ marginTop: theme.spacing.md }}
               >
-                文件书源只提供下载链接，当前版本尚未支持下载到书架
+                {error}
               </AppText>
+            ) : null}
 
-              {downloadUrls.length > 0 ? (
-                <Card padded={false} style={{ marginTop: theme.spacing.md }}>
-                  <View
-                    style={[
-                      styles.downloadHeader,
-                      {
-                        paddingHorizontal: theme.layout.cardPadding,
-                        paddingTop: theme.spacing.md,
-                      },
-                    ]}
-                  >
-                    <AppText variant="headline">下载地址</AppText>
-                    <AppText variant="footnote" color="tertiaryLabel">
-                      长按地址可复制
-                    </AppText>
-                  </View>
+            {isFileSource && !shelfBookId ? (
+              <View style={{ marginTop: theme.spacing.sm }}>
+                <AppText
+                  variant="footnote"
+                  color="secondaryLabel"
+                  style={{ marginLeft: theme.spacing.xs }}
+                >
+                  文件书源只提供下载链接，当前版本尚未支持下载到书架
+                </AppText>
 
-                  {downloadUrls.map((url, index) => (
+                {downloadUrls.length > 0 ? (
+                  <Card padded={false} style={{ marginTop: theme.spacing.md }}>
                     <View
-                      key={`${index}-${url}`}
                       style={[
-                        styles.downloadRow,
+                        styles.downloadHeader,
                         {
                           paddingHorizontal: theme.layout.cardPadding,
-                          borderTopColor: theme.colors.separator,
-                          borderTopWidth: index === 0 ? 0 : StyleSheet.hairlineWidth,
+                          paddingTop: theme.spacing.md,
                         },
                       ]}
                     >
-                      <AppText
-                        variant="footnote"
-                        color="secondaryLabel"
-                        numberOfLines={1}
-                        ellipsizeMode="middle"
-                        style={styles.downloadUrl}
-                        selectable
-                        onLongPress={() => handleCopyDownloadUrl(url)}
-                      >
-                        {url}
+                      <AppText variant="headline">下载地址</AppText>
+                      <AppText variant="footnote" color="tertiaryLabel">
+                        长按地址可复制
                       </AppText>
-
-                      <SourceIconButton
-                        symbol={copiedDownloadUrl === url ? 'checkmark' : 'doc.on.doc'}
-                        label={copiedDownloadUrl === url ? '已复制下载地址' : '复制下载地址'}
-                        size={15}
-                        tintColor={theme.colors.accent}
-                        boxSize={36}
-                        onPress={() => handleCopyDownloadUrl(url)}
-                      />
                     </View>
-                  ))}
-                </Card>
-              ) : null}
-            </View>
-          ) : null}
 
-          {displayIntro ? <BookIntroduction sourceId={sourceId} intro={displayIntro} /> : null}
-          {relatedBook ? <RelatedBooks sourceId={sourceId} book={relatedBook} /> : null}
-        </>
-      )}
+                    {downloadUrls.map((url, index) => (
+                      <View
+                        key={`${index}-${url}`}
+                        style={[
+                          styles.downloadRow,
+                          {
+                            paddingHorizontal: theme.layout.cardPadding,
+                            borderTopColor: theme.colors.separator,
+                            borderTopWidth: index === 0 ? 0 : StyleSheet.hairlineWidth,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="footnote"
+                          color="secondaryLabel"
+                          numberOfLines={1}
+                          ellipsizeMode="middle"
+                          style={styles.downloadUrl}
+                          selectable
+                          onLongPress={() => handleCopyDownloadUrl(url)}
+                        >
+                          {url}
+                        </AppText>
+
+                        <SourceIconButton
+                          symbol={copiedDownloadUrl === url ? 'checkmark' : 'doc.on.doc'}
+                          label={copiedDownloadUrl === url ? '已复制下载地址' : '复制下载地址'}
+                          size={15}
+                          tintColor={theme.colors.accent}
+                          boxSize={36}
+                          onPress={() => handleCopyDownloadUrl(url)}
+                        />
+                      </View>
+                    ))}
+                  </Card>
+                ) : null}
+              </View>
+            ) : null}
+
+            {displayIntro ? <BookIntroduction sourceId={sourceId} intro={displayIntro} /> : null}
+            {relatedBook ? <RelatedBooks sourceId={sourceId} book={relatedBook} /> : null}
+          </>
+        )}
+      </Screen>
 
       <BottomSheet
-        isPresented={tocOpen}
+        isPresented={tocOpen && !!data}
         onDismiss={closeToc}
         containerColor={theme.colors.surface}
         contentPadding={{ top: 16, bottom: 0 }}
@@ -830,7 +835,7 @@ export default function SourcePreviewScreen() {
                   </AppText>
                 </View>
 
-                {tocListData.length === 0 ? (
+                {tocChapters.length === 0 ? (
                   <SourceEmptyState
                     symbol="list.bullet"
                     title={chapterKeyword ? '没有匹配的章节' : '没有解析到章节'}
@@ -842,7 +847,7 @@ export default function SourcePreviewScreen() {
                   <View style={styles.tocListWrap}>
                     <FlatList
                       ref={tocListRef}
-                      data={tocListData}
+                      data={tocChapters}
                       keyboardShouldPersistTaps="handled"
                       keyExtractor={(chapter, index) => `${chapter.url}-${index}`}
                       style={{ flex: 1 }}
@@ -869,19 +874,8 @@ export default function SourcePreviewScreen() {
                         marginBottom: theme.spacing.md,
                       }}
                       showsVerticalScrollIndicator={false}
-                      ListFooterComponent={
-                        tocChapters.length > MAX_VISIBLE_CHAPTERS ? (
-                          <AppText
-                            variant="caption1"
-                            color="tertiaryLabel"
-                            style={{ paddingVertical: theme.spacing.sm, textAlign: 'center' }}
-                          >
-                            仅展示前 {MAX_VISIBLE_CHAPTERS} 条目录
-                          </AppText>
-                        ) : undefined
-                      }
                       renderItem={({ item: chapter, index }) => {
-                        const last = index === tocListData.length - 1;
+                        const last = index === tocChapters.length - 1;
 
                         if (chapter.isVolume) {
                           return (
@@ -1074,17 +1068,17 @@ export default function SourcePreviewScreen() {
           bookId={shelfBookId}
           book={boundShelfBook}
           onClose={() => setEditOpen(false)}
-          onSaved={() => refreshShelfBook(shelfBookId)}
+          onSaved={async () => setShelfBook(await refreshShelfBook(shelfBookId))}
         />
       ) : null}
-    </Screen>
+    </>
   );
 }
 
 interface PreviewHeaderActionsProps {
-  onOpenToc: () => void;
+  onOpenToc?: () => void;
   onSwitchSource: () => void;
-  onEditInfo: () => void;
+  onEditInfo?: () => void;
 }
 
 /** 书籍详情右上角的玻璃菜单：目录、换源、编辑信息 */
@@ -1112,9 +1106,11 @@ function PreviewHeaderActions({
           }
           modifiers={[accessibilityLabel('更多操作')]}
         >
-          <Button label="目录" systemImage="list.bullet" onPress={onOpenToc} />
+          {onOpenToc ? <Button label="目录" systemImage="list.bullet" onPress={onOpenToc} /> : null}
           <Button label="换源" systemImage="arrow.triangle.2.circlepath" onPress={onSwitchSource} />
-          <Button label="编辑信息" systemImage="pencil" onPress={onEditInfo} />
+          {onEditInfo ? (
+            <Button label="编辑信息" systemImage="pencil" onPress={onEditInfo} />
+          ) : null}
         </Menu>
       </Host>
     </BookshelfGlass>

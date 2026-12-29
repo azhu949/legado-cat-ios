@@ -31,6 +31,7 @@ import {
   loadReaderSettings,
 } from '@/services/preferences';
 import { clearRssArticleVariablesCache } from '@/services/rssSession';
+import { clearSessionMemory } from '@/services/sourceSession';
 import {
   clearCachedStartupSettings,
   loadStartupSettings,
@@ -157,6 +158,8 @@ async function refreshRuleStores(): Promise<void> {
   clearCachedChapterCacheLimit();
   clearCachedStartupSettings();
   clearRssArticleVariablesCache();
+  clearSessionMemory();
+  useBookshelfUpdateStore.setState({ mergedBooks: new Map(), relocatedUrls: new Map() });
   useReplaceRulesStore.setState({ loaded: false });
   useTxtTocRulesStore.setState({ loaded: false });
   useDictRulesStore.setState({ loaded: false });

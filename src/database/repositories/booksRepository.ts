@@ -63,6 +63,10 @@ function buildFilters(query: BookQuery): BookFilters {
     clauses.push('b.is_favorite = 1');
   }
 
+  if (query.onlyWithCatalog) {
+    clauses.push('EXISTS (SELECT 1 FROM chapters c WHERE c.book_id = b.id)');
+  }
+
   return {
     where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
     params,

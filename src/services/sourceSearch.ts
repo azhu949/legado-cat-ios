@@ -133,7 +133,7 @@ export async function searchAcrossSources(
           // 纯 JS 单文件书源：执行 mainJs 的 search(key, page)
           books = await runJsSourceSearch(activeRuntime, trimmed, 1, { signal: options.signal });
         } else {
-          const runner = createRuleRunner(activeRuntime);
+          const runner = createRuleRunner(activeRuntime, { signal: options.signal });
           const config = readLegadoSearchConfig(source.rawConfig);
           const request = await buildSearchRequest(source.url, config, trimmed, runner);
 

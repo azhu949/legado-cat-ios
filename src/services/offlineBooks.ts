@@ -6,7 +6,7 @@ import { clearChapterCache, invalidateStorageOverview } from '@/services/storage
 import { AppError, toAppError } from '@/utils/errors';
 
 /**
- * 整书离线：按书统计在线书的缓存进度与占用，并提供单本/全部清理。
+ * 按书统计在线书的缓存进度与占用，并提供单本/全部清理。
  *
  * 统计直接读 chapters 与 chapter_contents（byte_size），不新增表；
  * 缓存任务由 offlineBooksStore 复用 onlineBook 的串行缓存队列执行。
@@ -49,6 +49,8 @@ export interface OnlineBookOfflineStats {
   cachedChapters: number;
   outdatedChapters: number;
   pendingChapters: number;
+  /** 仅限量离线时返回，按目录顺序选取本次要下载的章节。 */
+  chapterIds?: readonly string[];
   cachedBytes: number;
   editedChapters: number;
 }
@@ -70,13 +72,15 @@ interface OfflineStatsRow {
   edited_chapters: number;
 }
 
+const HAS_CHAPTER_URL = "c.url IS NOT NULL AND TRIM(c.url) <> ''";
+const OUTDATED_CONTENT = 'cc.edited_by_user = 0 AND cc.theme_fingerprint IS NOT ?';
+
 const OFFLINE_STATS_SELECT = `
   CASE WHEN instr(s.raw_config, 'themeAware') > 0 THEN s.raw_config END AS theme_config,
-  COALESCE(SUM(CASE WHEN cc.edited_by_user = 0 AND cc.theme_fingerprint IS NOT ?
-                    AND c.url IS NOT NULL AND TRIM(c.url) <> '' THEN 1 ELSE 0 END), 0) AS outdated_chapters,
+  COALESCE(SUM(CASE WHEN ${OUTDATED_CONTENT} AND ${HAS_CHAPTER_URL} THEN 1 ELSE 0 END), 0) AS outdated_chapters,
   COUNT(c.id) AS total_chapters,
   COALESCE(SUM(CASE WHEN cc.chapter_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS cached_chapters,
-  COALESCE(SUM(CASE WHEN cc.chapter_id IS NULL AND c.url IS NOT NULL AND TRIM(c.url) <> ''
+  COALESCE(SUM(CASE WHEN cc.chapter_id IS NULL AND ${HAS_CHAPTER_URL}
                     THEN 1 ELSE 0 END), 0) AS pending_chapters,
   COALESCE(SUM(CASE WHEN cc.chapter_id IS NOT NULL THEN COALESCE(cc.byte_size, 0) ELSE 0 END), 0)
     AS cached_bytes,
@@ -156,10 +160,14 @@ export async function loadOfflineBooks(): Promise<OfflineBooksData> {
   }
 }
 
-/** 单本在线书的离线进度与占用 */
-export async function loadOnlineBookOfflineStats(bookId: string): Promise<OnlineBookOfflineStats> {
+/** 单本在线书的离线进度与占用。仅限量下载时查询目标 ID，整书任务不加载完整目录。 */
+export async function loadOnlineBookOfflineStats(
+  bookId: string,
+  chapterLimit?: number,
+): Promise<OnlineBookOfflineStats> {
   try {
     const db = await getDatabase();
+    const { fingerprint } = captureChapterTheme();
     const row = await db.getFirstAsync<OfflineStatsRow>(
       `SELECT ${OFFLINE_STATS_SELECT}
          FROM books b
@@ -171,14 +179,34 @@ export async function loadOnlineBookOfflineStats(bookId: string): Promise<Online
           AND b.source_id IS NOT NULL
           AND TRIM(b.source_id) <> ''
         GROUP BY b.id`,
-      [captureChapterTheme().fingerprint, bookId],
+      [fingerprint, bookId],
     );
 
     if (!row) {
       throw new AppError('NOT_FOUND', '书籍不存在或不是在线书籍');
     }
 
-    return mapOfflineStats(row);
+    const stats = mapOfflineStats(row);
+    if (chapterLimit === undefined || stats.pendingChapters === 0) {
+      return stats;
+    }
+
+    if (!Number.isSafeInteger(chapterLimit) || chapterLimit < 1) {
+      throw new AppError('VALIDATION_FAILED', '离线章数必须为正整数');
+    }
+
+    const targets = await db.getAllAsync<{ id: string }>(
+      `SELECT c.id
+         FROM chapters c
+         LEFT JOIN chapter_contents cc ON cc.chapter_id = c.id
+        WHERE c.book_id = ? AND ${HAS_CHAPTER_URL}
+          AND (cc.chapter_id IS NULL OR (? = 1 AND ${OUTDATED_CONTENT}))
+        ORDER BY c.chapter_index ASC
+        LIMIT ?`,
+      [bookId, stats.outdatedChapters > 0 ? 1 : 0, fingerprint, chapterLimit],
+    );
+
+    return { ...stats, chapterIds: targets.map(({ id }) => id) };
   } catch (error) {
     if (error instanceof AppError) {
       throw error;

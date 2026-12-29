@@ -43,6 +43,7 @@ import {
 } from '@/features/storage/useStorageScreen';
 import { CHAPTER_CACHE_LIMIT_OPTIONS } from '@/services/chapterCacheLimit';
 import type { StorageTableStat } from '@/services/storage';
+import { useAppStore } from '@/stores/appStore';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
 import { formatFileSize } from '@/utils/format';
@@ -149,6 +150,16 @@ function StorageTables({
 
 export default function StorageScreen() {
   const theme = useAppTheme();
+  const status = useAppStore((state) => state.bootstrapStatus);
+  const database = useAppStore((state) => state.databaseInfo);
+  const databaseSummary =
+    status === 'ready'
+      ? database
+        ? `已就绪 · ${database.tableCount} 张表`
+        : '当前平台未启用'
+      : status === 'error'
+        ? '初始化失败'
+        : '初始化中';
   const {
     overview,
     loadError,
@@ -238,6 +249,9 @@ export default function StorageScreen() {
           />
         </Section>
         <Section title="数据库" footer={<Text>整理数据库会回收删除数据后留下的空闲页。</Text>}>
+          <LabeledContent label={<Label title="本地数据库" systemImage="cylinder" />}>
+            <Text>{databaseSummary}</Text>
+          </LabeledContent>
           <Button onPress={() => setTablesOpen(true)} modifiers={[disabled(!overview || !!busy)]}>
             <LabeledContent label={<Label title="数据表行数" systemImage="tablecells" />}>
               <Text>{overview ? `${overview.database.tables.length} 项` : '—'}</Text>

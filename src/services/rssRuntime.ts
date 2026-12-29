@@ -14,6 +14,7 @@ import { resolveSourceHeaders, withSessionCookies } from '@/engine/source/legado
 import { AppError } from '@/utils/errors';
 
 import { loadRssSession } from './rssSession';
+import { sessionMemoryKey } from './sourceSession';
 import type { RssSource } from './rssSources';
 import {
   createRuleRunner,
@@ -43,6 +44,8 @@ export async function createRssRuntime(rss: RssSource): Promise<SourceRuntime> {
     concurrentRate: rss.concurrentRate,
     coverDecodeJs: rss.coverDecodeJs,
   });
+  const sessionKey = { rssId: rss.id };
+  const memoryCacheKey = sessionMemoryKey(sessionKey);
   const state = await loadRssSession(rss.id);
   return {
     source: {
@@ -61,7 +64,8 @@ export async function createRssRuntime(rss: RssSource): Promise<SourceRuntime> {
       updatedAt: rss.lastUpdateTime,
     },
     config: readLegadoSourceConfig(rawConfig),
-    sessionKey: { rssId: rss.id },
+    sessionKey,
+    memoryCacheKey,
     state,
     initialSession: cloneSessionState(state),
   };

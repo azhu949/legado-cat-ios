@@ -10,7 +10,7 @@ import { useBookshelfUpdateStore } from '@/stores/bookshelfUpdateStore';
  * 书架启动自动更新设置与执行。
  *
  * 设置存 app_settings 的 preferences.bookshelfUpdate，随备份导出。
- * 应用每次冷启动、数据库就绪后在后台静默检查全部在线书的目录更新；
+ * 应用冷启动、数据库就绪后在后台检查已有目录的在线书。
  * 发现新章后可按设置自动缓存正文，每本最多下载设定章数。
  */
 
@@ -146,6 +146,7 @@ async function runStartupBookshelfUpdateInternal(
     // 先完成目录检查并立即刷新书架，正文下载放到第二阶段
     const summary = await checkBookshelfUpdates({
       shouldCancel: options.shouldCancel,
+      onlyWithCatalog: true,
       onlyReadToLatest: settings.onlyUpdateRead,
       onBookUpdated: ({ bookId, addedChapterIds }) => {
         if (!settings.autoDownloadNewChapters || addedChapterIds.length === 0) {

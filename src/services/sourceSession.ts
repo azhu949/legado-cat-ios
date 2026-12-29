@@ -1,7 +1,12 @@
 import { createRepositories, getDatabase } from '@/database';
 import { AppError, toAppError } from '@/utils/errors';
 
-import { cloneSessionState, createEmptySessionState } from '@/engine/legado-js/interpreter';
+import {
+  clearScriptMemoryCache,
+  cloneSessionState,
+  createEmptySessionState,
+  migrateScriptCache,
+} from '@/engine/legado-js/interpreter';
 import type { LegadoSessionState } from '@/engine/legado-js/types';
 
 import { enqueueBookSourceWrite } from './bookSourceWriteQueue';
@@ -20,6 +25,27 @@ function settingKey(sourceId: SourceSessionKey): string {
   return typeof sourceId === 'string'
     ? `source.session.${sourceId}`
     : `rss.session.${sourceId.rssId}`;
+}
+
+// 运行时在读取会话前固定代次，退出登录前挂起的脚本即便重放也不会把缓存写入新会话。
+const memoryGenerations = new Map<string, number>();
+let restoreGeneration = 0;
+
+export function sessionMemoryKey(sourceId: SourceSessionKey): string {
+  const key = settingKey(sourceId);
+  return `${restoreGeneration}:${memoryGenerations.get(key) ?? 0}:${key}`;
+}
+
+export function clearSessionMemory(sourceId?: SourceSessionKey): void {
+  if (sourceId === undefined) {
+    restoreGeneration++;
+    memoryGenerations.clear();
+    clearScriptMemoryCache();
+    return;
+  }
+  const key = settingKey(sourceId);
+  clearScriptMemoryCache(sessionMemoryKey(sourceId));
+  memoryGenerations.set(key, (memoryGenerations.get(key) ?? 0) + 1);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -46,7 +72,8 @@ function toStringMap(value: unknown): Record<string, string> {
 
 /**
  * 旧版本把 java.cacheFile 的缓存索引写进会话 locals（现由 legado-js/fileCacheIndex
- * 独立持久化），也把章节变量逐章写进会话，读取时按前缀剔除以缩小会话体积。
+ * 独立持久化），也把章节变量和 CacheManager 的进程内缓存写进会话。读写时统一剔除
+ * 临时数据并迁移旧的持久化缓存，避免旧快照重新占用会话容量。
  */
 function dropStaleLocals(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) {
@@ -65,7 +92,11 @@ function dropStaleLocals(value: unknown): Record<string, unknown> {
     }
   });
 
-  return result;
+  return migrateScriptCache(result);
+}
+
+function clonePersistedSession(state: LegadoSessionState): LegadoSessionState {
+  return cloneSessionState({ ...state, locals: dropStaleLocals(state.locals) });
 }
 
 export function parseSessionState(text: string | null): LegadoSessionState {
@@ -120,7 +151,7 @@ export async function saveSourceSession(
 
       await repositories.settings.set(
         settingKey(sourceId),
-        JSON.stringify(cloneSessionState(state)),
+        JSON.stringify(clonePersistedSession(state)),
       );
     } catch (error) {
       throw toAppError(error, 'DATABASE_QUERY_FAILED', '保存书源登录状态失败');
@@ -145,7 +176,7 @@ export async function updateSourceSession(
         const repositories = createRepositories(tx);
         const value = await repositories.settings.get(settingKey(sourceId));
         const current = parseSessionState(value);
-        next = cloneSessionState(update(current));
+        next = clonePersistedSession(update(current));
         await repositories.settings.set(settingKey(sourceId), JSON.stringify(next));
       });
 
@@ -164,6 +195,7 @@ export async function resetSourceSession(sourceId: SourceSessionKey): Promise<Le
       const state = createEmptySessionState();
 
       await repositories.settings.set(settingKey(sourceId), JSON.stringify(state));
+      clearSessionMemory(sourceId);
 
       return state;
     } catch (error) {
