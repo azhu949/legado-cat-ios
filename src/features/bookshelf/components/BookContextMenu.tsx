@@ -1,24 +1,45 @@
-import { Link } from 'expo-router';
-import type { ReactElement } from 'react';
+import { Link, router } from 'expo-router';
+import { useContext, useLayoutEffect, useRef, type ReactElement, type RefObject } from 'react';
 
 import type { BookGroup, BookWithProgress } from '@/domain';
+import { BookOpeningContext } from './BookOpening';
+
+export type BookMenuContent = (props: {
+  book: BookWithProgress;
+  zoomOnOpen: boolean;
+  onPress?: () => void;
+}) => ReactElement;
 
 interface BookContextMenuProps {
   book: BookWithProgress;
   /** 可移入的自定义分组；没有分组时不显示「移动到分组」 */
   groups: readonly BookGroup[];
-  onRead: (book: BookWithProgress) => void;
   onOpenDetail: (book: BookWithProgress) => void;
   onToggleFavorite: (book: BookWithProgress) => void;
   /** groupId 为 null 表示移出分组，回到「未分组」 */
   onMoveToGroup: (book: BookWithProgress, groupId: string | null) => void;
   onRemove: (book: BookWithProgress) => void;
-  /**
-   * 书封、书籍行或继续阅读卡片。
-   * 点按由链接注入 onPress 直接打开阅读页，子组件不要再传 onPress；
-   * 也不要给子组件传数组形式的 style，链接内部的 Slot 在开发模式下会直接报错。
-   */
-  children: ReactElement;
+  children: BookMenuContent;
+}
+
+// 菜单和点按共用 Link 注入的跳转，才能从同一个封面展开阅读页。
+function BookReadTrigger({
+  readRef,
+  onPress,
+  render,
+}: {
+  readRef: RefObject<(() => void) | null>;
+  onPress?: () => void;
+  render: (onPress?: () => void) => ReactElement;
+}) {
+  useLayoutEffect(() => {
+    readRef.current = onPress ?? null;
+    return () => {
+      readRef.current = null;
+    };
+  }, [onPress, readRef]);
+
+  return render(onPress);
 }
 
 /**
@@ -30,7 +51,6 @@ interface BookContextMenuProps {
 export function BookContextMenu({
   book,
   groups,
-  onRead,
   onOpenDetail,
   onToggleFavorite,
   onMoveToGroup,
@@ -38,13 +58,39 @@ export function BookContextMenu({
   children,
 }: BookContextMenuProps) {
   const currentGroupId = book.groupId ?? null;
+  const openCover = useContext(BookOpeningContext);
+  const zoomOnOpen = openCover !== null;
+  const readRef = useRef<(() => void) | null>(null);
+  const href = { pathname: '/reader/[id]', params: { id: book.id } } as const;
 
   return (
-    <Link href={{ pathname: '/reader/[id]', params: { id: book.id } }} push asChild>
-      <Link.Trigger>{children}</Link.Trigger>
+    <Link
+      href={href}
+      push
+      asChild
+      onPress={(event) => {
+        if (!event?.defaultPrevented) openCover?.(book);
+      }}
+    >
+      <Link.Trigger>
+        <BookReadTrigger
+          readRef={readRef}
+          render={(onPress) => children({ book, zoomOnOpen, onPress })}
+        />
+      </Link.Trigger>
 
       <Link.Menu>
-        <Link.MenuAction icon="book" onPress={() => onRead(book)}>
+        <Link.MenuAction
+          icon="book"
+          onPress={() => {
+            if (readRef.current) {
+              readRef.current();
+            } else {
+              openCover?.(book);
+              router.push(href);
+            }
+          }}
+        >
           {book.lastReadAt === null ? '开始阅读' : '继续阅读'}
         </Link.MenuAction>
 

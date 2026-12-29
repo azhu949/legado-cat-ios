@@ -1,5 +1,5 @@
 import Constants from 'expo-constants';
-import { File, Paths } from 'expo-file-system';
+import { File, Paths, type DownloadProgress } from 'expo-file-system';
 
 import { createRepositories, getDatabase } from '@/database';
 import { AppError, toAppError } from '@/utils/errors';
@@ -36,7 +36,7 @@ export interface AppUpdateVersion {
 
 export async function loadUpdateReminder(): Promise<boolean> {
   const { settings } = createRepositories(await getDatabase());
-  return (await settings.get(REMINDERS_KEY)) === 'true';
+  return (await settings.get(REMINDERS_KEY)) !== 'false';
 }
 
 export async function saveUpdateReminder(enabled: boolean): Promise<void> {
@@ -49,28 +49,54 @@ export async function markUpdateNotified(version: string): Promise<void> {
   await settings.set(LAST_NOTIFIED_KEY, version);
 }
 
-export async function downloadAppUpdate(version: string): Promise<File> {
+export type AppUpdateProgress =
+  ({ stage: 'direct' | 'fallback' } & DownloadProgress) | { stage: 'checksum' | 'verifying' };
+
+export async function downloadAppUpdate(
+  version: string,
+  onProgress?: (progress: AppUpdateProgress) => void,
+  signal?: AbortSignal,
+): Promise<File> {
   versionParts(version);
 
   const tag = `v${version}`;
   const filename = `ReadFlow-${version}-unsigned.ipa`;
   const destination = new File(Paths.cache, filename);
   const url = `${DOWNLOAD_PREFIX}${tag}/${filename}`;
+  const checkCanceled = () => {
+    if (signal?.aborted) throw new AppError('CANCELLED', '已取消下载');
+  };
 
+  checkCanceled();
+  onProgress?.({ stage: 'direct', bytesWritten: 0, totalBytes: -1 });
   try {
-    return await File.downloadFileAsync(url, destination, { idempotent: true });
+    return await File.downloadFileAsync(url, destination, {
+      idempotent: true,
+      signal,
+      onProgress: (progress) => onProgress?.({ stage: 'direct', ...progress }),
+    });
   } catch {
     // 直连失败时，只有从 GitHub 独立取得校验值才允许使用代理。
+    checkCanceled();
   }
 
   // 并发下载时，未校验的文件不能覆盖正在分享的 IPA。
   const temporary = new File(Paths.cache, `${filename}.${createId()}.part`);
   try {
-    const expected = await fetchReleaseSha256(tag, filename);
-    await File.downloadFileAsync(toFallbackUrl(url), temporary);
+    onProgress?.({ stage: 'checksum' });
+    const expected = await fetchReleaseSha256(tag, filename, signal);
+    checkCanceled();
+    onProgress?.({ stage: 'fallback', bytesWritten: 0, totalBytes: -1 });
+    await File.downloadFileAsync(toFallbackUrl(url), temporary, {
+      signal,
+      onProgress: (progress) => onProgress?.({ stage: 'fallback', ...progress }),
+    });
+    checkCanceled();
+    onProgress?.({ stage: 'verifying' });
     const actual = await temporary.digest('SHA-256').catch((error) => {
       throw new AppError('VALIDATION_FAILED', '无法校验 IPA，请前往发布页手动下载。', error);
     });
+    checkCanceled();
     if (actual !== expected) {
       throw new AppError('VALIDATION_FAILED', 'IPA 完整性校验失败，请前往发布页手动下载。');
     }
@@ -82,13 +108,19 @@ export async function downloadAppUpdate(version: string): Promise<File> {
     } catch {
       // 清理失败也不能返回临时文件，保留原始下载或校验错误。
     }
+    checkCanceled();
     throw toAppError(error, 'NETWORK_ERROR', '无法下载 IPA，请稍后重试或前往发布页手动下载。');
   }
 }
 
-async function fetchReleaseSha256(tag: string, filename: string): Promise<string> {
+async function fetchReleaseSha256(
+  tag: string,
+  filename: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const url = `${RELEASE_API_PREFIX}${tag}`;
   const response = await fetchWithTimeout(url, {
+    signal,
     credentials: 'omit',
     headers: { Accept: 'application/vnd.github+json', 'Cache-Control': 'no-cache' },
   });
@@ -234,11 +266,15 @@ async function fetchWithTimeout(
   timeout = 10000,
 ): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
+  const abort = () => controller.abort();
+  if (init.signal?.aborted) abort();
+  init.signal?.addEventListener('abort', abort);
+  const timer = setTimeout(abort, timeout);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+    init.signal?.removeEventListener('abort', abort);
   }
 }
 

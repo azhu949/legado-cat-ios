@@ -17,7 +17,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -33,6 +33,7 @@ import {
   ReaderSettingsSheet,
   useReaderSettingsPages,
 } from '@/features/reader/components/ReaderSettingsSheet';
+import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { useAppTheme } from '@/theme';
 
 const PANEL_DURATION = 0.3;
@@ -58,7 +59,7 @@ interface ReaderToolbarsProps {
 
 export function useReaderToolbarMotion(mode: ReaderBottomBarMode | null, searchVisible: boolean) {
   const [searchOpacity] = useState(() => new Animated.Value(0));
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const reduceMotion = useReduceMotion();
   const [mountedMode, setMountedMode] = useState(mode);
   if (mode !== mountedMode && (mode || reduceMotion)) setMountedMode(mode);
 
@@ -68,23 +69,6 @@ export function useReaderToolbarMotion(mode: ReaderBottomBarMode | null, searchV
     const timer = setTimeout(() => setMountedMode(null), PANEL_DURATION * 1000);
     return () => clearTimeout(timer);
   }, [mode, mountedMode]);
-
-  useEffect(() => {
-    let pending = true;
-    void AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (pending) setReduceMotion(enabled);
-      })
-      .catch(() => undefined);
-    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
-      pending = false;
-      setReduceMotion(enabled);
-    });
-    return () => {
-      pending = false;
-      subscription.remove();
-    };
-  }, []);
 
   // 搜索入口在底栏外，淡入淡出不参与面板的高度切换。
   useLayoutEffect(() => {

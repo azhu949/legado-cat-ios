@@ -1,7 +1,14 @@
 import { isRunningInExpoGo } from 'expo';
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
-import { Stack, useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  Stack,
+  useFocusEffect,
+  useIsFocused,
+  useLocalSearchParams,
+  usePreventZoomTransitionDismissal,
+  useRouter,
+} from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SymbolView } from 'expo-symbols';
 import {
@@ -54,6 +61,7 @@ import { chapterThemeFingerprint, isCurrentChapterTheme } from '@/engine/legado-
 import { isMediaManifestText } from '@/engine/source/legadoMediaSource';
 import { BookmarkEditPanel } from '@/features/bookmarks/BookmarkEditPanel';
 import { getBookmarkStyleColor } from '@/features/bookmarks/bookmarkStyles';
+import { BookOpening } from '@/features/bookshelf/components/BookOpening';
 import {
   HighlightEditPanel,
   type HighlightEditInput,
@@ -226,6 +234,7 @@ import {
   withReaderColorAlpha,
 } from '@/theme';
 import { READER_CLICK_ZONE_COUNT, type ReaderClickAction } from '@/theme/readerClickActions';
+import { READER_BACK_GESTURE_WIDTH } from '@/theme/readerGestureThresholds';
 import type { AsyncStatus } from '@/types';
 import { getErrorMessage, InvalidRequestHeaderError } from '@/utils/errors';
 import { formatPercent, formatRelativeTime } from '@/utils/format';
@@ -404,6 +413,22 @@ function resolveReaderMode(
 }
 
 export default function ReaderScreen() {
+  const params = useLocalSearchParams<{ id: string; chapter?: string }>();
+  const bookId = typeof params.id === 'string' ? params.id : '';
+  const requestedChapter = Number.parseInt(
+    typeof params.chapter === 'string' ? params.chapter : '',
+    10,
+  );
+
+  return (
+    <>
+      <ReaderContent bookId={bookId} requestedChapter={requestedChapter} />
+      <BookOpening bookId={bookId} />
+    </>
+  );
+}
+
+function ReaderContent({ bookId, requestedChapter }: { bookId: string; requestedChapter: number }) {
   const theme = useAppTheme();
   const router = useRouter();
   const isFocused = useIsFocused();
@@ -412,12 +437,6 @@ export default function ReaderScreen() {
   const systemScheme = useColorScheme();
   // 阅读期间保持屏幕常亮，离开页面自动释放
   useKeepAwake('reader');
-  const params = useLocalSearchParams<{ id: string; chapter?: string }>();
-  const bookId = typeof params.id === 'string' ? params.id : '';
-  const requestedChapter = Number.parseInt(
-    typeof params.chapter === 'string' ? params.chapter : '',
-    10,
-  );
 
   const manualMode = useReaderSettingsStore((state) => state.mode);
   const fontSize = useReaderSettingsStore((state) => state.fontSize);
@@ -2072,6 +2091,12 @@ export default function ReaderScreen() {
   } = tts;
 
   const playerVisible = ttsFullscreenOpen && (tts.active || ttsSwitching);
+  // 封面缩放使用独立的返回手势。全屏听书时交给下方的 gestureEnabled 完全禁用。
+  usePreventZoomTransitionDismissal(
+    playerVisible
+      ? undefined
+      : { unstable_dismissalBoundsRect: { maxX: READER_BACK_GESTURE_WIDTH } },
+  );
   const screenOptions = useMemo(
     () => ({
       autoHideHomeIndicator: homeIndicatorHidden,

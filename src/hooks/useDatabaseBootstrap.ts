@@ -1,3 +1,4 @@
+import { useNavigationContainerRef } from 'expo-router';
 import { useCallback, useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
@@ -17,6 +18,7 @@ import { getErrorMessage } from '@/utils/errors';
  * 驱动数据库初始化，并把状态写入 appStore 供全局读取。
  */
 export function useDatabaseBootstrap() {
+  const navigation = useNavigationContainerRef();
   const status = useAppStore((state) => state.bootstrapStatus);
   const error = useAppStore((state) => state.bootstrapError);
   const setStatus = useAppStore((state) => state.setBootstrapStatus);
@@ -62,12 +64,12 @@ export function useDatabaseBootstrap() {
       startupUpdateCanceledRef.current = false;
       const shouldCancel = () => startupUpdateCanceledRef.current;
       void runStartupBookshelfUpdate({ shouldCancel });
-      void checkAndNotifyAppUpdate('startup', shouldCancel);
+      void checkAndNotifyAppUpdate('startup', shouldCancel, navigation);
     } catch (unknownError) {
       setError(getErrorMessage(unknownError));
       setStatus('error');
     }
-  }, [setDatabaseInfo, setError, setStatus]);
+  }, [navigation, setDatabaseInfo, setError, setStatus]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {

@@ -7,6 +7,9 @@
  * 两项都只影响分页模式的横向滑动翻页判定。
  */
 
+/** 普通推入和封面缩放转场共用的左侧返回手势宽度，单位为 pt。 */
+export const READER_BACK_GESTURE_WIDTH = 40;
+
 export const SWIPE_DISTANCE_RATIO_DEFAULT = 0.18;
 export const SWIPE_DISTANCE_RATIO_RANGE = { min: 0.05, max: 0.5, step: 0.01 } as const;
 

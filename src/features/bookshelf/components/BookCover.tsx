@@ -15,6 +15,8 @@ interface BookCoverProps {
   height: number;
   /** 圆角，默认使用卡片圆角的一半 */
   borderRadius?: number;
+  /** 开书时复用书架封面的图片缓存，全屏封面不再叠加淡入。 */
+  transitionRole?: 'source' | 'opening';
 }
 
 /**
@@ -29,24 +31,31 @@ export function BookCover({
   width,
   height,
   borderRadius,
+  transitionRole,
 }: BookCoverProps) {
   const theme = useAppTheme();
   const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
   const background = theme.coverTones[toneIndex % theme.coverTones.length];
   const remoteCoverUrl = coverUrl && coverUrl !== failedCoverUrl ? coverUrl : null;
   const radius = borderRadius ?? theme.radius.sm;
+  const opening = transitionRole === 'opening';
 
-  if (remoteCoverUrl) {
-    return (
-      <Image
-        source={{ uri: remoteCoverUrl }}
-        style={{ width, height, borderRadius: radius, backgroundColor: background }}
-        contentFit="cover"
-        transition={150}
-        onError={() => setFailedCoverUrl(remoteCoverUrl)}
-      />
-    );
-  }
+  const image = remoteCoverUrl ? (
+    <Image
+      source={{ uri: remoteCoverUrl }}
+      style={
+        opening
+          ? StyleSheet.absoluteFill
+          : { width, height, borderRadius: radius, backgroundColor: background }
+      }
+      cachePolicy={transitionRole ? 'memory-disk' : undefined}
+      contentFit="cover"
+      transition={opening ? 0 : 150}
+      onError={() => setFailedCoverUrl(remoteCoverUrl)}
+    />
+  ) : null;
+
+  if (image && !opening) return image;
 
   return (
     <View
@@ -57,22 +66,35 @@ export function BookCover({
           height,
           borderRadius: radius,
           backgroundColor: background,
-          padding: Math.max(6, Math.round(width * 0.1)),
+          padding: opening ? theme.spacing.xxl : Math.max(6, Math.round(width * 0.1)),
         },
+        opening && { justifyContent: 'center', gap: theme.spacing.lg },
       ]}
     >
       <AppText
         numberOfLines={3}
-        style={[styles.title, { fontSize: Math.max(11, Math.round(width * 0.15)) }]}
+        variant={opening ? 'largeTitle' : 'body'}
+        style={[
+          styles.title,
+          opening ? styles.centered : { fontSize: Math.max(11, Math.round(width * 0.15)) },
+        ]}
       >
         {title}
       </AppText>
 
       {author ? (
-        <AppText numberOfLines={1} style={[styles.author, { fontSize: Math.max(9, width * 0.1) }]}>
+        <AppText
+          numberOfLines={1}
+          style={[
+            styles.author,
+            opening ? styles.centered : { fontSize: Math.max(9, width * 0.1) },
+          ]}
+        >
           {author}
         </AppText>
       ) : null}
+      {/* 图片还没就绪时先显示扉页，避免翻开一块空白色块。 */}
+      {image}
     </View>
   );
 }
@@ -80,6 +102,9 @@ export function BookCover({
 const styles = StyleSheet.create({
   cover: {
     justifyContent: 'space-between',
+  },
+  centered: {
+    textAlign: 'center',
   },
   title: {
     color: '#FFFFFF',

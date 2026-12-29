@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
@@ -6,8 +5,7 @@ import { ProgressBar } from '@/components/ui/ProgressBar';
 import type { BookWithProgress } from '@/domain';
 import { useAppTheme } from '@/theme';
 import { formatPercent } from '@/utils/format';
-import { coverToneIndex } from '../utils/coverTone';
-import { BookCover } from './BookCover';
+import { BookshelfCover } from './BookshelfCover';
 
 /** 封面比三列网格里的书封略大，突出最近在读的一本 */
 const COVER_WIDTH = 104;
@@ -16,6 +14,7 @@ const BUTTON_HEIGHT = 32;
 
 interface ContinueReadingCardProps {
   book: BookWithProgress;
+  zoomOnOpen?: boolean;
   /**
    * 点按打开阅读页。
    * 外层包了长按菜单时由菜单的链接注入，不必再传。
@@ -27,10 +26,8 @@ interface ContinueReadingCardProps {
  * 书架顶部的「继续阅读」卡片：大封面配书名、作者与阅读进度。
  * 整张卡片都可以点，「继续阅读」按钮只是视觉上的入口。
  */
-export function ContinueReadingCard({ book, onPress }: ContinueReadingCardProps) {
+export function ContinueReadingCard({ book, zoomOnOpen, onPress }: ContinueReadingCardProps) {
   const theme = useAppTheme();
-  const [pressed, setPressed] = useState(false);
-  const toneIndex = coverToneIndex(book.id, theme.coverTones.length);
   const percentText = formatPercent(book.percent);
   // 目录还没拉下来时章节总数为 0，只显示百分比
   const chapterText =
@@ -40,14 +37,11 @@ export function ContinueReadingCard({ book, onPress }: ContinueReadingCardProps)
 
   return (
     <Pressable
-      onPressIn={() => setPressed(true)}
-      onPressOut={() => setPressed(false)}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={`继续阅读《${book.title}》，已读 ${percentText}`}
       accessibilityHint="长按显示更多操作"
-      // 不能写成函数式 style：外层长按菜单的链接用 Slot 合并 props 时会把函数展开成空对象，卡片布局与底色会丢
-      style={StyleSheet.flatten([
+      style={({ pressed }) => [
         styles.card,
         {
           padding: theme.layout.cardPadding,
@@ -55,7 +49,7 @@ export function ContinueReadingCard({ book, onPress }: ContinueReadingCardProps)
           backgroundColor: theme.colors.surface,
           opacity: pressed ? 0.85 : 1,
         },
-      ])}
+      ]}
     >
       {/* 外层垫同尺寸底色只为投影，封面本身仍由 BookCover 负责圆角与兜底色块 */}
       <View
@@ -68,14 +62,12 @@ export function ContinueReadingCard({ book, onPress }: ContinueReadingCardProps)
           },
         ]}
       >
-        <BookCover
-          title={book.title}
-          author={book.author ?? undefined}
-          coverUrl={book.coverUrl}
-          toneIndex={toneIndex}
+        <BookshelfCover
+          book={book}
           width={COVER_WIDTH}
           height={COVER_HEIGHT}
-          borderRadius={theme.radius.xs}
+          showAuthor
+          zoomOnOpen={zoomOnOpen}
         />
       </View>
 

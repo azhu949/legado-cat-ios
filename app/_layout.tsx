@@ -18,11 +18,14 @@ import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { SourceBrowserHost } from '@/components/ui/SourceBrowserHost';
 import { SourceWebViewHost } from '@/components/ui/SourceWebViewHost';
+import { BookOpeningProvider } from '@/features/bookshelf/components/BookOpening';
+import { AppUpdateDownload } from '@/features/profile/components/AppUpdateDownload';
 import { SourceEditButton } from '@/features/source/components/SourceEditButton';
 import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { useDatabaseBootstrap } from '@/hooks/useDatabaseBootstrap';
 import { lockPortraitOrientation } from '@/services/screenOrientation';
 import { AppThemeProvider, useAppTheme } from '@/theme';
+import { READER_BACK_GESTURE_WIDTH } from '@/theme/readerGestureThresholds';
 import { installGlobalErrorLogging } from '@/utils/logger';
 
 // Expo Go 的原生状态栏行为由宿主应用的 Info.plist 决定。
@@ -52,7 +55,9 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <AppThemeProvider>
-          <RootNavigator />
+          <BookOpeningProvider>
+            <RootNavigator />
+          </BookOpeningProvider>
         </AppThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
@@ -171,7 +176,7 @@ function RootNavigator() {
         */}
         <Stack.Screen
           name="reader/[id]"
-          options={{ gestureResponseDistance: { start: 0, end: 40 } }}
+          options={{ gestureResponseDistance: { start: 0, end: READER_BACK_GESTURE_WIDTH } }}
         />
         <Stack.Screen
           name="source/[id]"
@@ -241,6 +246,7 @@ function RootNavigator() {
       {/* 全局书源网页弹层与后台 WebView，任意入口的 startBrowser / java.webView 共用 */}
       <SourceBrowserHost />
       <SourceWebViewHost />
+      <AppUpdateDownload />
     </NavigationThemeProvider>
   );
 }

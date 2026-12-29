@@ -1,12 +1,10 @@
-import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import type { BookWithProgress } from '@/domain';
 import { useAppTheme } from '@/theme';
 import { formatPercent, formatRelativeTime } from '@/utils/format';
-import { coverToneIndex } from '../utils/coverTone';
-import { BookCover } from './BookCover';
+import { BookshelfCover } from './BookshelfCover';
 import { BOOK_SELECTION_MARK_SIZE, BookSelectionMark } from './BookSelectionMark';
 
 // 列表封面稍微加宽，并减少行内上下留白，让封面在信息密集的列表里更醒目。
@@ -17,6 +15,7 @@ interface BookListItemProps {
   book: BookWithProgress;
   /** 行底分隔线，从书名起始处开始；分组里最后一行不显示 */
   showDivider?: boolean;
+  zoomOnOpen?: boolean;
   /**
    * 点按。普通模式下由外层长按菜单的链接注入（打开阅读页），不必再传；
    * 批量选择模式下传入，用于切换选中。
@@ -30,13 +29,12 @@ interface BookListItemProps {
 export function BookListItem({
   book,
   showDivider = false,
+  zoomOnOpen,
   onPress,
   selectionMode = false,
   selected = false,
 }: BookListItemProps) {
   const theme = useAppTheme();
-  const [pressed, setPressed] = useState(false);
-  const toneIndex = coverToneIndex(book.id, theme.coverTones.length);
   const isOnlineBook = book.format === 'online';
   // 打开过就算开始阅读，哪怕进度四舍五入后还是 0%
   const started = book.lastReadAt !== null || book.percent > 0;
@@ -57,15 +55,12 @@ export function BookListItem({
 
   return (
     <Pressable
-      onPressIn={() => setPressed(true)}
-      onPressOut={() => setPressed(false)}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={`${book.title}，${book.author ?? '未知作者'}，共 ${book.totalChapters} 章，${progressText}`}
       accessibilityHint={selectionMode ? '点击选择或取消选择' : '长按显示更多操作'}
       accessibilityState={selectionMode ? { selected } : undefined}
-      // 不能写成函数式 style：外层长按菜单的链接用 Slot 合并 props 时会把函数展开成空对象，行布局与底色会丢
-      style={StyleSheet.flatten([
+      style={({ pressed }) => [
         styles.container,
         {
           paddingHorizontal: theme.layout.cardPadding,
@@ -73,7 +68,7 @@ export function BookListItem({
           // 与所在卡片同色，按下时换成填充色；长按弹出菜单时被抬起的整行也带着这层底色
           backgroundColor: pressed ? theme.colors.fill : theme.colors.surface,
         },
-      ])}
+      ]}
     >
       {selectionMode ? (
         <View style={{ marginRight: theme.spacing.md }}>
@@ -81,13 +76,11 @@ export function BookListItem({
         </View>
       ) : null}
 
-      <BookCover
-        title={book.title}
-        coverUrl={book.coverUrl}
-        toneIndex={toneIndex}
+      <BookshelfCover
+        book={book}
         width={COVER_WIDTH}
         height={COVER_HEIGHT}
-        borderRadius={theme.radius.xs}
+        zoomOnOpen={zoomOnOpen}
       />
 
       <View

@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useNavigationContainerRef, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Switch, View } from 'react-native';
 
@@ -17,6 +17,7 @@ import { useAppTheme } from '@/theme';
 export default function AboutScreen() {
   const theme = useAppTheme();
   const router = useRouter();
+  const navigation = useNavigationContainerRef();
   const ready = useAppStore((state) => state.bootstrapStatus === 'ready');
   const [reminder, setReminder] = useState<boolean | 'loading' | 'failed'>('loading');
   const [saving, setSaving] = useState(false);
@@ -65,7 +66,7 @@ export default function AboutScreen() {
     canceled.current = false;
     setChecking(true);
     try {
-      await checkAndNotifyAppUpdate('manual', () => canceled.current);
+      await checkAndNotifyAppUpdate('manual', () => canceled.current, navigation);
     } finally {
       setChecking(false);
     }

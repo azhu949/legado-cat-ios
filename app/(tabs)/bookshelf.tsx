@@ -1,7 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
-import { useCallback, useMemo, useState, type ReactElement } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,7 +17,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import type { BookWithProgress } from '@/domain';
-import { BookContextMenu } from '@/features/bookshelf/components/BookContextMenu';
+import {
+  BookContextMenu,
+  type BookMenuContent,
+} from '@/features/bookshelf/components/BookContextMenu';
 import { BookGridItem } from '@/features/bookshelf/components/BookGridItem';
 import { BookListItem } from '@/features/bookshelf/components/BookListItem';
 import { BookshelfEmptyState } from '@/features/bookshelf/components/BookshelfEmptyState';
@@ -267,10 +270,6 @@ export default function BookshelfScreen() {
     Math.min(width, theme.layout.maxContentWidth) - theme.layout.screenPadding * 2;
   const gridGap = theme.spacing.md;
   const gridItemWidth = Math.floor((contentWidth - gridGap * 2) / 3);
-
-  const openReader = (bookId: string) => {
-    router.push({ pathname: '/reader/[id]', params: { id: bookId } });
-  };
 
   const openDetail = (bookId: string) => {
     router.push({ pathname: '/book/[id]', params: { id: bookId } });
@@ -535,12 +534,11 @@ export default function BookshelfScreen() {
   };
 
   /** 普通模式下给书籍包上长按菜单；点按由菜单的链接直接打开阅读页 */
-  const withBookMenu = (book: BookWithProgress, content: ReactElement) => (
+  const withBookMenu = (book: BookWithProgress, content: BookMenuContent) => (
     <BookContextMenu
       key={book.id}
       book={book}
       groups={groups}
-      onRead={(target) => openReader(target.id)}
       onOpenDetail={(target) => openDetail(target.id)}
       onToggleFavorite={(target) => void handleToggleFavorite(target)}
       onMoveToGroup={(target, groupId) => void handleMoveBook(target, groupId)}
@@ -695,7 +693,9 @@ export default function BookshelfScreen() {
 
           {showContinueCard && continueBook ? (
             <View style={{ marginTop: theme.spacing.lg }}>
-              {withBookMenu(continueBook, <ContinueReadingCard book={continueBook} />)}
+              {withBookMenu(continueBook, (props) => (
+                <ContinueReadingCard {...props} />
+              ))}
             </View>
           ) : null}
 
@@ -780,7 +780,9 @@ export default function BookshelfScreen() {
                           onPress={() => toggleSelect(book.id)}
                         />
                       ) : (
-                        withBookMenu(book, <BookGridItem book={book} width={gridItemWidth} />)
+                        withBookMenu(book, (props) => (
+                          <BookGridItem {...props} width={gridItemWidth} />
+                        ))
                       )}
                     </View>
                   ))}
@@ -800,7 +802,9 @@ export default function BookshelfScreen() {
                         onPress={() => toggleSelect(book.id)}
                       />
                     ) : (
-                      withBookMenu(book, <BookListItem book={book} showDivider={showDivider} />)
+                      withBookMenu(book, (props) => (
+                        <BookListItem {...props} showDivider={showDivider} />
+                      ))
                     );
                   })}
                 </Card>
