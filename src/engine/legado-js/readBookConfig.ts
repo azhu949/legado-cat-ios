@@ -8,7 +8,7 @@
 
 import { Appearance } from 'react-native';
 
-import { useReaderSettingsStore } from '@/stores/readerSettingsStore';
+import { getActiveReaderFont, useReaderSettingsStore } from '@/stores/readerSettingsStore';
 import { useThemeStore, THEME_MODE_LABELS } from '@/stores/themeStore';
 import { getColors } from '@/theme/colors';
 import {
@@ -110,6 +110,7 @@ function currentReaderPalette() {
     appScheme,
     settings.followSystemAppearance,
     systemScheme,
+    settings.themeOverride,
   );
   return resolveReaderPalette(theme, customColors);
 }
@@ -131,7 +132,7 @@ function readBookConfig(palette = currentReaderPalette()) {
   const settings = useReaderSettingsStore.getState();
   const bgStr = normalizeHexColor(palette.background, '#FBF8F1');
   const textColor = normalizeHexColor(palette.text, '#2A2723');
-  const font = settings.customFonts.find((item) => item.id === settings.fontFamily);
+  const font = getActiveReaderFont(settings);
   const fontSize = settings.fontSize;
   const paddingHorizontal = Math.round(settings.paddingHorizontal);
 

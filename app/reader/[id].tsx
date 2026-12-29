@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   AppState,
   FlatList,
   Linking,
@@ -62,7 +63,6 @@ import {
   getHighlightStyleLabel,
 } from '@/features/highlights/highlightStyles';
 import { AutoReadBar } from '@/features/reader/components/AutoReadBar';
-import { AutoReadPanel } from '@/features/reader/components/AutoReadPanel';
 import { AutoReadProgressBar } from '@/features/reader/components/AutoReadProgressBar';
 import {
   ReaderCatalogHeader,
@@ -95,7 +95,12 @@ import {
 } from '@/features/reader/components/ReaderGlass';
 import { PAGE_HEADER_GAP, PAGE_STATUS_HEIGHT } from '@/features/reader/components/ReaderPageStatus';
 import { ReaderImageViewer } from '@/features/reader/components/ReaderImageViewer';
-import { ReaderSettingsPanel } from '@/features/reader/components/ReaderSettingsPanel';
+import {
+  AutoReadSettingsBar,
+  ReaderToolbars,
+  useReaderToolbarMotion,
+  type ReaderBottomBarMode,
+} from '@/features/reader/components/ReaderBottomBar';
 import { ReplaceHitsPanel } from '@/features/reader/components/ReplaceHitsPanel';
 import { TtsBar } from '@/features/reader/components/TtsBar';
 import { TtsFullscreen } from '@/features/reader/components/TtsFullscreen';
@@ -186,7 +191,6 @@ import {
   removeHighlight,
   updateHighlight,
 } from '@/services/readerHighlights';
-import { readReaderFontDataUrl } from '@/services/readerFonts';
 import { readReaderBackgroundDataUrl } from '@/services/readerBackgroundImage';
 import { playPageTurnFeedback } from '@/services/readerPageFeedback';
 import { applyReplaceRulesToFormatted } from '@/services/replaceRules';
@@ -201,6 +205,7 @@ import {
   subscribeVolumeKeyPaging,
 } from '@/services/volumeKeyPaging';
 import {
+  getActiveReaderFont,
   useReaderSettingsStore,
   type ReaderMode,
   type ResolvedAutoReadMode,
@@ -209,7 +214,6 @@ import {
 import { useDictRulesStore } from '@/stores/dictRulesStore';
 import { useHighlightTagRulesStore } from '@/stores/highlightTagRulesStore';
 import { useReplaceRulesStore } from '@/stores/replaceRulesStore';
-import { useThemeStore } from '@/stores/themeStore';
 import {
   READER_CUSTOM_COLORS_DEFAULT,
   buildReaderToolbarVeil,
@@ -221,7 +225,7 @@ import {
   useAppTheme,
   withReaderColorAlpha,
 } from '@/theme';
-import type { ReaderClickAction } from '@/theme/readerClickActions';
+import { READER_CLICK_ZONE_COUNT, type ReaderClickAction } from '@/theme/readerClickActions';
 import type { AsyncStatus } from '@/types';
 import { getErrorMessage, InvalidRequestHeaderError } from '@/utils/errors';
 import { formatPercent, formatRelativeTime } from '@/utils/format';
@@ -240,6 +244,8 @@ const PAGE_FOOTER_INSET = 12;
 const PAGE_SPEECH_TURN_PAUSE_MS = 320;
 /** 顶栏按钮下方的渐隐过渡高度，标题与正文之间靠它自然衔接 */
 const TOP_BAR_FADE_HEIGHT = 20;
+/** 自动阅读期间每个正文单击区都只切换工具栏，不改写用户的九宫格配置。 */
+const AUTO_READ_CLICK_ACTIONS = Array<ReaderClickAction>(READER_CLICK_ZONE_COUNT).fill(0);
 /** 视频播放请求头的空表常量：不随渲染新建对象，避免播放器重复解析请求头 */
 const EMPTY_VIDEO_HEADERS: Record<string, string> = {};
 
@@ -401,7 +407,6 @@ export default function ReaderScreen() {
   const theme = useAppTheme();
   const router = useRouter();
   const isFocused = useIsFocused();
-  const setThemeMode = useThemeStore((state) => state.setMode);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const systemScheme = useColorScheme();
@@ -427,12 +432,13 @@ export default function ReaderScreen() {
   const titleScale = useReaderSettingsStore((state) => state.titleScale);
   const titleWeight = useReaderSettingsStore((state) => state.titleWeight);
   const readerTheme = useReaderSettingsStore((state) => state.theme);
+  const themeOverride = useReaderSettingsStore((state) => state.themeOverride);
+  const setThemeOverride = useReaderSettingsStore((state) => state.setThemeOverride);
   const followSystemAppearance = useReaderSettingsStore((state) => state.followSystemAppearance);
-  const fontFamily = useReaderSettingsStore((state) => state.fontFamily);
+  const activeFont = useReaderSettingsStore(getActiveReaderFont);
   const customThemes = useReaderSettingsStore((state) => state.customThemes);
   const activeCustomThemeId = useReaderSettingsStore((state) => state.activeCustomThemeId);
   const backgroundImageUri = useReaderSettingsStore((state) => state.backgroundImageUri);
-  const customFonts = useReaderSettingsStore((state) => state.customFonts);
   const speechRate = useReaderSettingsStore((state) => state.speechRate);
   const setSpeechRate = useReaderSettingsStore((state) => state.setSpeechRate);
   const readAloudByPage = useReaderSettingsStore((state) => state.readAloudByPage);
@@ -485,19 +491,25 @@ export default function ReaderScreen() {
   const dictRules = useDictRulesStore((state) => state.rules);
   const loadDictRules = useDictRulesStore((state) => state.load);
 
-  const activeFont = customFonts.find((font) => font.id === fontFamily) ?? null;
   const customFontUri = activeFont?.uri ?? '';
 
   const activeCustomTheme =
     customThemes.find((item) => item.id === activeCustomThemeId) ?? customThemes[0];
   const activeCustomBackground =
     activeCustomTheme?.background ?? READER_CUSTOM_COLORS_DEFAULT.background;
-  // 应用进入深色外观时统一使用夜间配色，切回浅色恢复所选阅读主题。
+  // 离开本书或跟随的外观变化时，恢复原有阅读主题和跟随规则。
+  const followedScheme = followSystemAppearance ? systemScheme : null;
+  useEffect(
+    () => () => setThemeOverride(null),
+    [bookId, followedScheme, setThemeOverride, theme.scheme],
+  );
+
   const effectiveReaderTheme = resolveEffectiveReaderTheme(
     readerTheme,
     theme.scheme,
     followSystemAppearance,
     systemScheme,
+    themeOverride,
   );
   const palette = useMemo(
     () => resolveReaderPalette(effectiveReaderTheme, { background: activeCustomBackground }),
@@ -510,6 +522,17 @@ export default function ReaderScreen() {
   );
   /** 工具栏玻璃按阅读背景明暗取深浅，与正文配色一致 */
   const toolbarDark = isDarkReaderBackground(palette.background);
+  const toggleReaderTheme = () => {
+    if (themeOverride) {
+      setThemeOverride(null);
+    } else if (toolbarDark) {
+      // 深色外观可能盖住了用户选的浅色主题，优先用回它。
+      const preferred = resolveReaderPalette(readerTheme, { background: activeCustomBackground });
+      setThemeOverride(isDarkReaderBackground(preferred.background) ? 'paper' : readerTheme);
+    } else {
+      setThemeOverride('night');
+    }
+  };
   const panelColors = useReaderPanelColors(palette);
   const fontFamilyStack = getReaderFontStack(Boolean(activeFont));
 
@@ -527,9 +550,6 @@ export default function ReaderScreen() {
   } | null>(null);
   const [sessionToken, setSessionToken] = useState(0);
   const [contentToken, setContentToken] = useState(0);
-  const [customFontState, setCustomFontState] = useState<{ uri: string; data: string } | null>(
-    null,
-  );
   const [backgroundImageState, setBackgroundImageState] = useState<{
     uri: string;
     data: string;
@@ -584,10 +604,6 @@ export default function ReaderScreen() {
   // 推入另一页时阅读器可能仍挂载，失焦也要撤回已经排队的图片弹层。
   useFocusEffect(useCallback(() => abortImageAction, [abortImageAction]));
 
-  // 字体数据与文件地址绑定，地址一变旧数据自动失效，无需在 effect 里同步清空
-  const customFontData =
-    customFontState && customFontState.uri === customFontUri ? customFontState.data : null;
-
   // 背景图数据与文件地址绑定，地址一变旧数据即作废并释放，避免清除或更换后继续持有旧 base64
   if (backgroundImageState && backgroundImageState.uri !== backgroundImageUri) {
     setBackgroundImageState(null);
@@ -597,27 +613,6 @@ export default function ReaderScreen() {
     backgroundImageState && backgroundImageState.uri === backgroundImageUri
       ? backgroundImageState.data
       : null;
-
-  // 导入字体读成 data URL，交给 WebView 注册 @font-face
-  useEffect(() => {
-    if (!customFontUri) {
-      return;
-    }
-
-    let active = true;
-
-    void readReaderFontDataUrl(customFontUri)
-      .then((data) => {
-        if (active) {
-          setCustomFontState({ uri: customFontUri, data });
-        }
-      })
-      .catch(() => undefined);
-
-    return () => {
-      active = false;
-    };
-  }, [customFontUri]);
 
   // 阅读背景图读成 data URL，交给 WebView 铺底
   useEffect(() => {
@@ -675,9 +670,13 @@ export default function ReaderScreen() {
   const [catalogKeyword, setCatalogKeyword] = useState('');
   /** 正在编辑备注与样式的书签 */
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [replacePanelOpen, setReplacePanelOpen] = useState(false);
-  const [chromeVisible, setChromeVisible] = useState(false);
+  const [chromeMode, setChromeMode] = useState<
+    'hidden' | 'autoRead' | 'autoReadSetup' | ReaderBottomBarMode
+  >('hidden');
+  const chromeVisible = chromeMode !== 'hidden';
+  const autoReadPageOpen = chromeMode === 'autoRead' || chromeMode === 'autoReadSetup';
+  const settingsOpen = chromeMode === 'settings' || autoReadPageOpen;
   /** 视频章节全屏：由 ChapterVideoPlayer 的 onFullscreenChange 驱动，页面据此铺满正文区并隐藏其它覆盖层 */
   const [videoFullscreen, setVideoFullscreen] = useState(false);
   /** 仅在沉浸阅读（工具栏隐藏）且对应开关开启时隐藏系统栏；视频全屏时始终隐藏 */
@@ -730,7 +729,7 @@ export default function ReaderScreen() {
   const [selection, setSelection] = useState<(ReaderSelectionInfo & { mode: ReaderMode }) | null>(
     null,
   );
-  /** 底栏高度包含安全区，搜索按钮随播放控件的展开上移。 */
+  /** 只记录进度栏和播放控件的高度，避免搜索按钮复用外观面板的高度。 */
   const [bottomBarHeight, setBottomBarHeight] = useState(0);
   /** 多词典时弹出的选择面板 */
   const [dictSheetOpen, setDictSheetOpen] = useState(false);
@@ -745,15 +744,17 @@ export default function ReaderScreen() {
     items: ChapterHighlight[];
   } | null>(null);
   const [autoReadState, setAutoReadState] = useState<'off' | 'running' | 'paused'>('off');
+  const [autoReadDeadline, setAutoReadDeadline] = useState<number | null>(null);
+  const [readyLayout, setReadyLayout] = useState<string | null>(null);
+  const [switchingSource, setSwitchingSource] = useState(false);
   const autoReadActive = autoReadState !== 'off';
   const autoReadMode = autoReadPreference === 'follow' ? manualMode : autoReadPreference;
   // 长按会停止自动滚动，等选区关闭后再恢复手动排版，避免重建正文丢失选区。
   const mode =
     selection?.mode ?? resolveReaderMode(manualMode, autoReadActive ? autoReadMode : null);
   const isPaged = mode !== 'scroll';
-  // 目录和内嵌编辑器只临时挂起自动阅读，手动暂停或定时停止的状态保持不变。
-  const autoReading = autoReadState === 'running' && !catalogOpen;
-  const [autoReadOpen, setAutoReadOpen] = useState(false);
+  // 暂时离开正文时只挂起驱动，返回时仍以手动暂停和睡眠定时的最新状态为准。
+  const autoReading = autoReadState === 'running' && isFocused && !switchingSource && !catalogOpen;
   const [ttsOpen, setTtsOpen] = useState(false);
   const [ttsPage, setTtsPage] = useState<TtsPage>('main');
   const [ttsSwitching, setTtsSwitching] = useState(false);
@@ -762,6 +763,11 @@ export default function ReaderScreen() {
   const [sleepUntil, setSleepUntil] = useState<number | null>(null);
   const [appActive, setAppActive] = useState(AppState.currentState === 'active');
   useReaderBrightness();
+
+  // 到达书末或睡眠定时结束时收起运行中的面板，保留启动前的设置页。
+  if (chromeMode === 'autoRead' && !autoReadActive) {
+    setChromeMode('hidden');
+  }
 
   const webReaderRef = useRef<WebReaderHandle>(null);
   /** 视频播放器句柄：打开歌词与弹幕面板时读取真实进度（暂停时没有 timeUpdate 事件） */
@@ -798,14 +804,19 @@ export default function ReaderScreen() {
   const readAloudByPageRef = useRef(readAloudByPage);
   const isPagedRef = useRef(isPaged);
   const scrollPercentRef = useRef(0);
-  const chapterLoadingRef = useRef(false);
+  const chapterLoadingRef = useRef<symbol | 'refresh' | null>(null);
   // 主题源只记预读标记（undefined），不在内存长期保留内联图片或离线回落的旧正文。
   // has() 用于防止重复预读，get() 返回 undefined 时，切章由仓储重新核对配色。
   const chapterCacheRef = useRef(new Map<string, string | null | undefined>());
-  /** 从换源页返回后，等新会话加载完成再恢复正文 */
-  const pendingSourceSwitchRef = useRef(false);
+  // 保存进度时立即拦住已排队的翻页、边界和进度回写，直到取消换源或新会话就绪。
+  const pendingSourceSwitchRef = useRef<'opening' | 'reloading' | null>(null);
+  const setSourceSwitchPhase = useCallback((phase: 'opening' | 'reloading' | null) => {
+    pendingSourceSwitchRef.current = phase;
+    setSwitchingSource(phase !== null);
+  }, []);
   const modeRef = useRef(mode);
   const autoReadingRef = useRef(autoReading);
+  const autoReadActiveRef = useRef(autoReadActive);
   /** 自动缓存已经尝试过的章节，避免失败章节被反复重试 */
   const autoCacheAttemptedRef = useRef<Set<string>>(new Set());
   /** 自动缓存同一时间只跑一个任务 */
@@ -889,6 +900,7 @@ export default function ReaderScreen() {
   const resumeReadingTimer = useCallback(() => {
     if (
       isSceneFocusedRef.current &&
+      !pendingSourceSwitchRef.current &&
       isAppActiveRef.current &&
       sessionRef.current &&
       readingStartedAtRef.current === null
@@ -904,7 +916,9 @@ export default function ReaderScreen() {
     }
 
     const page = pageIndexRef.current;
-    if (useReaderSettingsStore.getState().mode === 'scroll') {
+    // 仅在手动布局不同或隐藏普通页脚时，按比例恢复自动阅读位置。
+    const settings = useReaderSettingsStore.getState();
+    if (settings.mode === 'scroll' || (autoReadActiveRef.current && !settings.showPageFooter)) {
       const total = totalPagesRef.current;
       return { paragraphIndex: 0, scrollRatio: total > 1 ? page / (total - 1) : 0 };
     }
@@ -915,6 +929,7 @@ export default function ReaderScreen() {
   /** 保存当前进度并结算本次前台阅读时长 */
   const persistReadingProgress = useCallback(
     (pauseTimer: boolean) => {
+      if (!isSceneFocusedRef.current || pendingSourceSwitchRef.current) return;
       const current = sessionRef.current;
       const chapter = current?.chapters[chapterIndexRef.current];
 
@@ -927,7 +942,7 @@ export default function ReaderScreen() {
 
       const readingSeconds = takeReadingSeconds(pauseTimer);
 
-      void saveReadingProgress({
+      const saved = saveReadingProgress({
         bookId: current.book.id,
         chapterId: chapter.id,
         chapterTitle: chapter.title,
@@ -946,6 +961,7 @@ export default function ReaderScreen() {
           result: String(readingSeconds),
         });
       }
+      return saved;
     },
     [getReadingPosition, takeReadingSeconds],
   );
@@ -957,9 +973,11 @@ export default function ReaderScreen() {
       resumeReadingTimer();
 
       return () => {
-        isSceneFocusedRef.current = false;
-        invalidateCatalogRefresh();
         persistReadingProgress(true);
+        isSceneFocusedRef.current = false;
+        if (chapterLoadingRef.current !== 'refresh') chapterLoadingRef.current = null;
+        webReaderRef.current?.stopAutoScroll();
+        invalidateCatalogRefresh();
       };
     }, [invalidateCatalogRefresh, persistReadingProgress, resumeReadingTimer]),
   );
@@ -1055,13 +1073,17 @@ export default function ReaderScreen() {
       }
 
       if (!consumeBookSourceSwitch(bookId)) {
+        if (pendingSourceSwitchRef.current === 'opening') {
+          setSourceSwitchPhase(null);
+          resumeReadingTimer();
+        }
         return;
       }
 
-      pendingSourceSwitchRef.current = true;
+      setSourceSwitchPhase('reloading');
       setCatalogOpen(false);
       setSessionToken((token) => token + 1);
-    }, [bookId, setCatalogOpen]),
+    }, [bookId, resumeReadingTimer, setCatalogOpen, setSourceSwitchPhase]),
   );
 
   useEffect(() => {
@@ -1081,7 +1103,7 @@ export default function ReaderScreen() {
         }
 
         const lastIndex = Math.max(data.chapters.length - 1, 0);
-        const switched = pendingSourceSwitchRef.current;
+        const switched = pendingSourceSwitchRef.current === 'reloading';
         const initialChapterIndex = switched
           ? data.initialChapterIndex
           : Number.isFinite(requestedChapter)
@@ -1102,6 +1124,7 @@ export default function ReaderScreen() {
         setScrollPercent(scrollPercentRef.current);
         setSessionState({ bookId, data });
         setChapterIndex(initialChapterIndex);
+        if (switched) setSourceSwitchPhase(null);
         resumeReadingTimer();
 
         if (
@@ -1119,14 +1142,12 @@ export default function ReaderScreen() {
         }
 
         if (switched) {
-          pendingSourceSwitchRef.current = false;
           chapterCacheRef.current.clear();
           setChapterContent(null);
           setContentToken((token) => token + 1);
         }
       })
       .catch((loadError) => {
-        pendingSourceSwitchRef.current = false;
         if (!active) {
           return;
         }
@@ -1145,6 +1166,7 @@ export default function ReaderScreen() {
     requestedChapter,
     resumeReadingTimer,
     sessionToken,
+    setSourceSwitchPhase,
   ]);
 
   useEffect(() => {
@@ -1510,12 +1532,7 @@ export default function ReaderScreen() {
   }, [session]);
 
   useEffect(() => {
-    if (
-      changingChapterTheme ||
-      pendingSourceSwitchRef.current ||
-      !currentChapter ||
-      !session?.book
-    ) {
+    if (switchingSource || changingChapterTheme || !currentChapter || !session?.book) {
       return;
     }
 
@@ -1530,7 +1547,8 @@ export default function ReaderScreen() {
     loadChapterContent({
       book,
       chapter: currentChapter,
-      isCurrent: () => active && isCurrentChapterTheme(sessionTheme),
+      isCurrent: () =>
+        active && !pendingSourceSwitchRef.current && isCurrentChapterTheme(sessionTheme),
       onChapterUpdate: (patch) => applyChapterUpdateToSession(currentChapter.id, patch),
       onSourceAction: (action) => dispatchReaderSourceActionRef.current(action, currentChapter.id),
     })
@@ -1568,13 +1586,14 @@ export default function ReaderScreen() {
     contentToken,
     applyChapterUpdateToSession,
     session,
+    switchingSource,
   ]);
 
   // 始终预取紧邻章节，自动预读范围内的其余近章也走单章链路。
   useEffect(() => {
     if (
       changingChapterTheme ||
-      pendingSourceSwitchRef.current ||
+      switchingSource ||
       !currentChapter ||
       !session ||
       !chapterContent?.text
@@ -1632,6 +1651,7 @@ export default function ReaderScreen() {
     applyChapterUpdateToSession,
     session,
     sessionTheme,
+    switchingSource,
   ]);
 
   const videoTarget =
@@ -1664,13 +1684,6 @@ export default function ReaderScreen() {
   const handleVideoPlayerError = useCallback((message: string) => {
     logger.warn('[reader] 视频播放失败：', message);
   }, []);
-
-  // 离开阅读页时保存当前章节与页码，并结算剩余的前台阅读时长
-  useEffect(() => {
-    return () => {
-      persistReadingProgress(true);
-    };
-  }, [persistReadingProgress]);
 
   const bookName = session?.book.title ?? '';
   /**
@@ -1718,6 +1731,10 @@ export default function ReaderScreen() {
   );
 
   const displayFormatted = replaced?.formatted ?? null;
+  const hasReader = displayFormatted !== null && !isVideoBook;
+  const chapterKey = `${currentChapter?.id ?? ''}#${contentToken}`;
+  const layoutKey = `${chapterKey}|${isPaged ? 'paged' : 'scroll'}`;
+  const autoReadReady = autoReading && hasReader && readyLayout === layoutKey;
   const replaceHits = replaced?.hits ?? [];
   const replaceTotalHits = replaced?.totalHits ?? 0;
 
@@ -2187,7 +2204,6 @@ export default function ReaderScreen() {
     replacePanelOpen ||
     searchOpen ||
     dictSheetOpen ||
-    autoReadOpen ||
     ttsOpen ||
     playerVisible ||
     reviewState !== null ||
@@ -2223,6 +2239,7 @@ export default function ReaderScreen() {
 
   const goToChapter = useCallback(
     async (index: number, targetPage?: number | 'last', fromBoundary = false): Promise<boolean> => {
+      if (!isSceneFocusedRef.current || pendingSourceSwitchRef.current) return false;
       const current = sessionRef.current;
 
       if (!current || current.chapters.length === 0) {
@@ -2267,7 +2284,8 @@ export default function ReaderScreen() {
 
       // 确认要切换章节后，中止旧章节仍在运行的图片点击脚本
       abortImageAction();
-      chapterLoadingRef.current = true;
+      const request = Symbol();
+      chapterLoadingRef.current = request;
       // 保留播放页和暂停意图，正文载入后再用新章队列替换。
       const speechState = tts.active ? (tts.paused ? 'paused' : 'playing') : null;
       setTtsSwitching(Boolean(speechState));
@@ -2278,6 +2296,7 @@ export default function ReaderScreen() {
       speechPageModeRef.current = false;
       const origin = chapterIndexRef.current;
       const isCurrent = () =>
+        chapterLoadingRef.current === request &&
         chapterIndexRef.current === origin &&
         sessionRef.current?.book.id === current.book.id &&
         sessionRef.current.book.sourceId === current.book.sourceId &&
@@ -2306,11 +2325,11 @@ export default function ReaderScreen() {
         error = text === null ? '本章正文尚未缓存' : null;
       } catch (loadError) {
         error = getErrorMessage(loadError);
-      } finally {
-        chapterLoadingRef.current = false;
       }
 
-      if (!isCurrent()) {
+      const valid = isCurrent();
+      if (chapterLoadingRef.current === request) chapterLoadingRef.current = null;
+      if (!valid) {
         if (speechEpochRef.current === speechEpoch) setTtsSwitching(false);
         return false;
       }
@@ -2388,27 +2407,15 @@ export default function ReaderScreen() {
 
   /** 阅读页内换源：先落盘当前进度，换源完成后按章节序号迁移 */
   const openSwitchSource = async () => {
-    if (!bookId) {
-      return;
-    }
+    if (!bookId || !isSceneFocusedRef.current || pendingSourceSwitchRef.current) return;
 
-    const current = sessionRef.current;
-    const chapter = current?.chapters[chapterIndexRef.current];
-
-    if (current && chapter) {
-      await saveReadingProgress({
-        bookId: current.book.id,
-        chapterId: chapter.id,
-        chapterTitle: chapter.title,
-        chapterIndex: chapterIndexRef.current,
-        totalChapters: current.chapters.length,
-        ...getReadingPosition(),
-        readingSeconds: takeReadingSeconds(false),
-      }).catch(() => undefined);
-    }
-
+    webReaderRef.current?.stopAutoScroll();
     stopSpeech();
+    const saved = persistReadingProgress(true);
+    setSourceSwitchPhase('opening');
     setCatalogOpen(false);
+    await saved;
+    if (!isSceneFocusedRef.current || pendingSourceSwitchRef.current !== 'opening') return;
     router.push({ pathname: '/book/switch-source', params: { bookId, from: 'reader' } });
   };
 
@@ -2433,7 +2440,8 @@ export default function ReaderScreen() {
 
   useEffect(() => {
     autoReadingRef.current = autoReading;
-  }, [autoReading]);
+    autoReadActiveRef.current = autoReadActive;
+  }, [autoReadActive, autoReading]);
 
   const triggerPageTurnFeedback = useCallback(() => {
     playPageTurnFeedback({ vibration: pageTurnVibration, sound: pageTurnSound });
@@ -2603,6 +2611,8 @@ export default function ReaderScreen() {
   const handleWebBoundary = useCallback(
     async (direction: 1 | -1) => {
       if (
+        !isSceneFocusedRef.current ||
+        pendingSourceSwitchRef.current ||
         catalogOpenRef.current ||
         chapterLoadingRef.current ||
         chapterIndex !== chapterIndexRef.current
@@ -2771,7 +2781,10 @@ export default function ReaderScreen() {
     async (requestActive: () => boolean = () => true) => {
       const current = sessionRef.current;
       const isCurrent = () =>
-        requestActive() && isCurrentChapterTheme(current?.chapterThemeFingerprint);
+        requestActive() &&
+        !pendingSourceSwitchRef.current &&
+        sessionRef.current?.book.sourceId === current?.book.sourceId &&
+        isCurrentChapterTheme(current?.chapterThemeFingerprint);
       const chapter = current?.chapters[chapterIndexRef.current];
 
       if (!current || !chapter || chapterLoadingRef.current) {
@@ -2801,7 +2814,7 @@ export default function ReaderScreen() {
       const restorePage = pageIndexRef.current;
       const restoreRatio = scrollRatioRef.current;
 
-      chapterLoadingRef.current = true;
+      chapterLoadingRef.current = 'refresh';
       setRefreshing(true);
       stopSpeech();
 
@@ -2842,7 +2855,7 @@ export default function ReaderScreen() {
           Alert.alert('重新加载失败', getErrorMessage(error));
         }
       } finally {
-        chapterLoadingRef.current = false;
+        chapterLoadingRef.current = null;
         setRefreshing(false);
       }
     },
@@ -2998,11 +3011,17 @@ export default function ReaderScreen() {
 
   /** 从数据库重新读取会话，刷新目录里的缓存状态 */
   const refreshSessionFromDatabase = useCallback(async () => {
-    if (!bookId) {
+    if (!bookId || pendingSourceSwitchRef.current) {
       return;
     }
 
     const data = await loadReaderSession(bookId);
+    if (
+      pendingSourceSwitchRef.current ||
+      data.book.sourceId !== sessionRef.current?.book.sourceId
+    ) {
+      return;
+    }
 
     sessionRef.current = data;
     setSessionState({ bookId, data });
@@ -3464,7 +3483,7 @@ export default function ReaderScreen() {
   }, [clearSearchHighlight]);
 
   const toggleChrome = useCallback(() => {
-    setChromeVisible((visible) => !visible);
+    setChromeMode((mode) => (mode === 'hidden' ? 'progress' : 'hidden'));
     clearReaderHighlights();
   }, [clearReaderHighlights]);
 
@@ -3473,7 +3492,7 @@ export default function ReaderScreen() {
     setVideoFullscreen(next);
 
     if (next) {
-      setChromeVisible(false);
+      setChromeMode('hidden');
     }
   }, []);
 
@@ -3588,7 +3607,7 @@ export default function ReaderScreen() {
     setSelection(info ? { ...info, mode: modeRef.current } : null);
 
     if (info) {
-      setChromeVisible(false);
+      setChromeMode('hidden');
     }
   }, []);
 
@@ -3609,7 +3628,7 @@ export default function ReaderScreen() {
       return;
     }
 
-    setChromeVisible(true);
+    setChromeMode('progress');
     setAutoReadState('off');
     invalidatePendingChapterSpeech();
     setTtsFullscreenOpen(true);
@@ -3887,7 +3906,7 @@ export default function ReaderScreen() {
   );
 
   const openSearch = useCallback(() => {
-    setChromeVisible(false);
+    setChromeMode('hidden');
     setSearchError(null);
     setSelection(null);
     webReaderRef.current?.clearSelection();
@@ -3941,7 +3960,7 @@ export default function ReaderScreen() {
       return;
     }
 
-    setChromeVisible(true);
+    setChromeMode('progress');
     setAutoReadState('off');
     setTtsFullscreenOpen(true);
     skipSpeechLocateRef.current = false;
@@ -4283,12 +4302,13 @@ export default function ReaderScreen() {
   const canEditBookContent = session ? canEditChapterContent(session.book) : false;
 
   const openAutoReadPanel = useCallback(() => {
-    if (autoReadActive) {
-      setChromeVisible(false);
-      clearReaderHighlights();
-    }
-    setAutoReadOpen(true);
+    setChromeMode(autoReadActive ? 'autoRead' : 'autoReadSetup');
+    clearReaderHighlights();
   }, [autoReadActive, clearReaderHighlights]);
+
+  const closeAutoReadPanel = useCallback(() => {
+    setChromeMode((mode) => (mode === 'autoReadSetup' ? 'settings' : 'hidden'));
+  }, []);
 
   const toggleAutoReadPause = () => {
     setAutoReadState((state) => {
@@ -4299,6 +4319,7 @@ export default function ReaderScreen() {
 
   /** 启动自动阅读时停止朗读，不改写手动翻页偏好。 */
   const toggleAutoRead = useCallback(() => {
+    setChromeMode('hidden');
     if (autoReadActive) {
       setAutoReadState('off');
       return;
@@ -4308,9 +4329,6 @@ export default function ReaderScreen() {
       stopSpeech();
     }
 
-    // 开始自动阅读后收起面板与工具栏，进入沉浸阅读
-    setAutoReadOpen(false);
-    setChromeVisible(false);
     setAutoReadState('running');
   }, [autoReadActive, stopSpeech, tts.active]);
 
@@ -4376,11 +4394,11 @@ export default function ReaderScreen() {
     ],
   );
 
-  // 自动阅读：滚动方式在 Web 内平滑滚动，其余方式按间隔翻页。
+  // 新章和新布局等 Web 回报就绪后再启动，避免使用旧章的总页数或滚动位置。
   useEffect(() => {
-    if (!autoReading) {
-      return;
-    }
+    const canAdvance = () =>
+      isSceneFocusedRef.current && !pendingSourceSwitchRef.current && !catalogOpenRef.current;
+    if (!autoReadReady || !canAdvance()) return;
 
     if (autoReadMode === 'scroll') {
       // 每秒滚过 1/N 屏，N 即翻页间隔
@@ -4390,36 +4408,46 @@ export default function ReaderScreen() {
       return () => reader?.stopAutoScroll();
     }
 
-    const timer = setInterval(() => {
-      if (catalogOpenRef.current) return;
-
+    // 下一轮从发起翻页时计时，动画完成后回传的页码不会重置倒计时。
+    const interval = autoReadSeconds * 1000;
+    let timer: ReturnType<typeof setTimeout>;
+    let cancelled = false;
+    const schedule = () => {
+      const deadline = Date.now() + interval;
+      setAutoReadDeadline(deadline);
+      timer = setTimeout(advance, interval);
+    };
+    const advance = () => {
+      if (cancelled || !canAdvance()) return;
       const total = totalPagesRef.current;
-
-      if (total <= 0) {
-        return;
-      }
-
-      if (pageIndexRef.current >= total - 1) {
-        const chapters = sessionRef.current?.chapters ?? [];
+      if (total > 0 && pageIndexRef.current >= total - 1) {
+        setAutoReadDeadline(null);
         const nextIndex = chapterIndexRef.current + 1;
-
-        if (nextIndex >= chapters.length) {
-          // 已经在全书最后一页，自动阅读到此为止
+        if (!sessionRef.current?.chapters[nextIndex]) {
           setAutoReadState('off');
           return;
         }
 
-        // 新章尚未排版，先清空旧页数，避免下一个 tick 连续跳章
-        totalPagesRef.current = 0;
-        void goToChapter(nextIndex, 0);
+        void goToChapter(nextIndex, 0).then((changed) => {
+          if (!changed && !cancelled && canAdvance()) schedule();
+        });
         return;
       }
 
-      webReaderRef.current?.turnPage(autoReadMode === 'direct' ? 'none' : autoReadMode);
-    }, autoReadSeconds * 1000);
+      schedule();
+      if (total > 0) {
+        webReaderRef.current?.turnPage(autoReadMode === 'direct' ? 'none' : autoReadMode);
+      }
+    };
 
-    return () => clearInterval(timer);
-  }, [autoReadMode, autoReadSeconds, autoReading, goToChapter]);
+    schedule();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      setAutoReadDeadline(null);
+    };
+  }, [autoReadMode, autoReadReady, autoReadSeconds, goToChapter]);
+
   /** 睡眠定时：到点停止自动阅读与朗读 */
   const handleSleepChange = useCallback(
     (minutes: number) => {
@@ -4463,7 +4491,7 @@ export default function ReaderScreen() {
 
   // 切色时保留阅读位置，重新读取当前配色下的目录命中状态。旧请求不得更新新会话。
   useEffect(() => {
-    if (!changingChapterTheme || !bookId || !readerThemeFingerprint) return;
+    if (switchingSource || !changingChapterTheme || !bookId || !readerThemeFingerprint) return;
     let active = true;
     abortImageAction();
     chapterCacheRef.current.clear();
@@ -4501,6 +4529,7 @@ export default function ReaderScreen() {
     readerThemeFingerprint,
     sessionSourceId,
     stopSpeech,
+    switchingSource,
   ]);
 
   // 切换书籍或阅读配色时重置自动缓存的尝试记录
@@ -4510,7 +4539,13 @@ export default function ReaderScreen() {
 
   // 正文就绪后自动预读后续与前向章节；同一时间只跑一个任务，切章时取消上一批
   useEffect(() => {
-    if (changingChapterTheme || !isOnlineBook || !autoCacheEnabled || cacheBusy) {
+    if (
+      switchingSource ||
+      changingChapterTheme ||
+      !isOnlineBook ||
+      !autoCacheEnabled ||
+      cacheBusy
+    ) {
       return;
     }
 
@@ -4588,6 +4623,7 @@ export default function ReaderScreen() {
     isOnlineBook,
     refreshSessionFromDatabase,
     session,
+    switchingSource,
   ]);
 
   const totalChapters = session?.chapters.length ?? 0;
@@ -4642,7 +4678,6 @@ export default function ReaderScreen() {
       ? pageIndex / (totalPages - 1)
       : 0
     : scrollPercent / 100;
-  const hasReader = displayFormatted !== null && !isVideoBook;
   const fullPaper = mode === 'simulation' && hasReader;
   const atChapterStart = isPaged ? pageIndex === 0 : scrollAtTop;
   const bookTitle = bookName.trim();
@@ -4651,14 +4686,17 @@ export default function ReaderScreen() {
   const footerProgress = showPageFooter ? (isPaged ? pagedBottom : scrollBottom) : null;
   const headerHeight = showPageHeader ? PAGE_STATUS_HEIGHT + PAGE_HEADER_GAP : 0;
   const pageTop = insets.top + PAGE_EDGE_GAP;
-  // 只有页脚可以贴近底边。收起后正文仍需避开系统手势区。
+  // 胶囊与普通页脚共用一行。隐藏普通页脚时也只为胶囊保留这一行。
+  const hasFooter = showPageFooter || autoReadActive;
   const pageBottom =
-    hasReader && !showPageFooter
+    hasReader && !hasFooter
       ? insets.bottom + PAGE_EDGE_GAP
       : Math.max(insets.bottom - PAGE_FOOTER_INSET, 2);
   const contentTop = pageTop + headerHeight;
-  const contentBottom = pageBottom + (showPageFooter ? PAGE_STATUS_HEIGHT : 0);
-  // 普通模式由原生布局分配页眉和页脚，仿真模式在整屏纸面内留出相同的正文区域。
+  const contentBottom = pageBottom + (hasFooter ? PAGE_STATUS_HEIGHT : 0);
+  // 非仿真自动阅读把底边留白交给 WebView，点击区可向下延伸，不挤占正文。
+  const footerSpace = hasReader && autoReadActive && !fullPaper ? contentBottom : 0;
+  // 仿真模式的卷纸覆盖整个视口，直接在纸面内留出页眉和页脚。
   const paperInsets = useMemo(
     () =>
       fullPaper
@@ -4671,6 +4709,12 @@ export default function ReaderScreen() {
         : undefined,
     [fullPaper, contentTop, contentBottom, insets.left, insets.right],
   );
+  const readerProgressAreaVisible = chromeMode === 'progress';
+  const toolbarMode = chromeVisible && !autoReadPageOpen ? chromeMode : null;
+  const readerSearchFabAvailable =
+    toolbarMode !== null && bottomBarHeight > 0 && displayFormatted !== null;
+  const readerSearchFabVisible = readerProgressAreaVisible && readerSearchFabAvailable;
+  const toolbarMotion = useReaderToolbarMotion(toolbarMode, readerSearchFabVisible);
 
   if (status === 'error') {
     return (
@@ -4734,6 +4778,8 @@ export default function ReaderScreen() {
   const catalogHeight = Math.min(windowHeight * 0.9, windowHeight - insets.top, 880);
   const catalogColors = { ...panelColors, secondary: withReaderColorAlpha(palette.text, 0.8) };
   const readerSearchBottom = Math.max(insets.bottom + 170, bottomBarHeight + theme.spacing.md);
+  const bottomBarMaxHeight =
+    windowHeight - insets.top - READER_GLASS_CONTROL_SIZE - TOP_BAR_FADE_HEIGHT;
   const bottomToolbarActiveBackground = withReaderColorAlpha(
     theme.colors.accent,
     toolbarDark ? 0.24 : 0.12,
@@ -4756,99 +4802,102 @@ export default function ReaderScreen() {
           ? 'Li-mu'
           : '系统默认';
 
-  const renderReadingTools = () => (
-    <View style={styles.toolbarRow}>
-      {toolbarBottomActions.map((action) => {
-        if (action === 'catalog') {
-          return (
-            <ReaderToolbarButton
-              key={action}
-              symbol="list.bullet"
-              color={palette.text}
-              label="目录"
-              onPress={openCatalog}
-              selectedBackgroundColor={bottomToolbarActiveBackground}
-            />
-          );
-        }
-
-        if (action === 'tts') {
-          if (isVideoBook) {
-            return null;
-          }
-
-          const needsEngine = !tts.active && needsHttpEngine;
-
-          return (
-            <ReaderToolbarButton
-              key={action}
-              symbol="speaker.wave.2.fill"
-              color={tts.active ? theme.colors.accent : palette.text}
-              label="朗读"
-              accessibilityHint={needsEngine ? '打开朗读设置' : '轻点打开播放页，长按打开朗读设置'}
-              selected={tts.active}
-              selectedColor={theme.colors.accent}
-              selectedBackgroundColor={bottomToolbarActiveBackground}
-              disabled={ttsSwitching}
-              onPress={() => {
-                if (needsEngine) openTtsPanel('voice');
-                else if (tts.active) setTtsFullscreenOpen(true);
-                else startTts();
-              }}
-              onLongPress={() => openTtsPanel()}
-            />
-          );
-        }
-
-        if (action === 'typesetting') {
-          return (
-            <ReaderToolbarButton
-              key={action}
-              symbol="circle.lefthalf.filled"
-              color={palette.text}
-              label="外观"
-              onPress={() => {
-                setSettingsOpen(true);
-                void refreshSessionFromDatabase().catch(() => undefined);
-              }}
-              selectedBackgroundColor={bottomToolbarActiveBackground}
-            />
-          );
-        }
-
-        if (action === 'autoRead') {
-          return (
-            <ReaderToolbarButton
-              key={action}
-              symbol="play.square.stack.fill"
-              color={autoReadActive ? theme.colors.accent : palette.text}
-              label="自动"
-              accessibilityHint={autoReadActive ? undefined : '长按打开自动阅读设置'}
-              selected={autoReadActive}
-              selectedColor={theme.colors.accent}
-              selectedBackgroundColor={bottomToolbarActiveBackground}
-              onPress={autoReadActive ? openAutoReadPanel : toggleAutoRead}
-              onLongPress={openAutoReadPanel}
-            />
-          );
-        }
-
-        return null;
-      })}
-
-      {hasChapterExtras(currentChapter?.lyric, currentChapter?.danmaku) ? (
+  const renderReadingTool = (action: (typeof toolbarBottomActions)[number]) => {
+    if (action === 'catalog') {
+      return (
         <ReaderToolbarButton
-          symbol="quote.bubble"
+          key={action}
+          symbol="list.bullet"
           color={palette.text}
-          label="附加"
-          onPress={() => {
-            setExtrasOpen(true);
-          }}
+          label="目录"
+          onPress={openCatalog}
           selectedBackgroundColor={bottomToolbarActiveBackground}
         />
-      ) : null}
-    </View>
-  );
+      );
+    }
+
+    if (action === 'tts') {
+      if (isVideoBook) {
+        return null;
+      }
+
+      const needsEngine = !tts.active && needsHttpEngine;
+
+      return (
+        <ReaderToolbarButton
+          key={action}
+          symbol="speaker.wave.2.fill"
+          color={tts.active ? theme.colors.accent : palette.text}
+          label="朗读"
+          accessibilityHint={needsEngine ? '打开朗读设置' : '轻点打开播放页，长按打开朗读设置'}
+          selected={tts.active}
+          selectedColor={theme.colors.accent}
+          selectedBackgroundColor={bottomToolbarActiveBackground}
+          disabled={ttsSwitching}
+          onPress={() => {
+            if (needsEngine) openTtsPanel('voice');
+            else if (tts.active) setTtsFullscreenOpen(true);
+            else startTts();
+          }}
+          onLongPress={() => openTtsPanel()}
+        />
+      );
+    }
+
+    if (action === 'typesetting') {
+      return (
+        <ReaderToolbarButton
+          key={action}
+          symbol="circle.lefthalf.filled"
+          color={palette.text}
+          label="外观"
+          selected={toolbarMotion.mountedMode === 'settings'}
+          selectedColor={theme.colors.accent}
+          onPress={() => {
+            setChromeMode((mode) => (mode === 'settings' ? 'progress' : 'settings'));
+          }}
+        />
+      );
+    }
+
+    if (action !== 'themeToggle') return null;
+    return (
+      <ReaderToolbarButton
+        key={action}
+        symbol={toolbarDark ? 'sun.max.fill' : 'moon.fill'}
+        color={palette.text}
+        label={toolbarDark ? '白天' : '夜间'}
+        accessibilityHint="切换阅读页的夜间或白天外观"
+        selectedBackgroundColor={bottomToolbarActiveBackground}
+        onPress={toggleReaderTheme}
+      />
+    );
+  };
+
+  const renderReadingTools = () => {
+    const otherActions = toolbarBottomActions.filter((action) => action !== 'typesetting');
+
+    return (
+      <View style={styles.toolbarRow}>
+        {otherActions.map(renderReadingTool)}
+
+        {hasChapterExtras(currentChapter?.lyric, currentChapter?.danmaku) ? (
+          <ReaderToolbarButton
+            key="extras"
+            symbol="quote.bubble"
+            color={palette.text}
+            label="附加"
+            onPress={() => {
+              setExtrasOpen(true);
+            }}
+            selectedBackgroundColor={bottomToolbarActiveBackground}
+          />
+        ) : null}
+
+        {renderReadingTool('typesetting')}
+      </View>
+    );
+  };
 
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
@@ -4863,7 +4912,7 @@ export default function ReaderScreen() {
               ? { top: 0, bottom: 0, left: 0, right: 0 }
               : {
                   top: pageTop,
-                  bottom: pageBottom,
+                  bottom: footerSpace ? 0 : pageBottom,
                   left: insets.left,
                   right: insets.right,
                 },
@@ -4928,7 +4977,7 @@ export default function ReaderScreen() {
               <WebReaderView
                 chapterTheme={sessionTheme}
                 ref={webReaderRef}
-                chapterKey={`${currentChapter?.id ?? ''}#${contentToken}`}
+                chapterKey={chapterKey}
                 title={displayFormatted.title}
                 titleImgUrl={currentChapter?.imgUrl ?? null}
                 reviewImg={currentChapter?.reviewImg ?? null}
@@ -4939,8 +4988,14 @@ export default function ReaderScreen() {
                 lineHeight={lineHeight}
                 paddingHorizontal={paddingHorizontal}
                 paperInsets={paperInsets}
+                footerSpace={footerSpace}
                 headerTitle={headerTitle}
                 footerProgress={footerProgress}
+                footerCovered={chromeVisible || Boolean(selection)}
+                autoReadState={autoReadState}
+                autoReadSeconds={autoReadSeconds}
+                autoReadDeadline={autoReadReady ? autoReadDeadline : null}
+                onOpenAutoReadSettings={openAutoReadPanel}
                 paragraphSpacing={Math.round(fontSize * paragraphSpacing)}
                 firstLineIndent={firstLineIndent}
                 fullJustify={fullJustify}
@@ -4949,11 +5004,11 @@ export default function ReaderScreen() {
                 titleScale={titleScale}
                 titleWeight={titleWeight}
                 fontFamily={fontFamilyStack}
-                customFontData={customFontData}
+                customFontUri={customFontUri}
                 backgroundImageData={backgroundImageData}
                 palette={palette}
                 mode={mode}
-                clickActions={clickActions}
+                clickActions={autoReadActive ? AUTO_READ_CLICK_ACTIONS : clickActions}
                 doubleTapAction={doubleTapAction}
                 longPressAction={longPressAction}
                 animationDuration={animationDuration}
@@ -4972,7 +5027,7 @@ export default function ReaderScreen() {
                 getChapterPreview={getChapterPreview}
                 onBoundary={handleWebBoundary}
                 onBack={goBack}
-                onToggleChrome={autoReadActive ? openAutoReadPanel : toggleChrome}
+                onToggleChrome={toggleChrome}
                 onTapAction={handleTapAction}
                 onOpenReview={(url, kind, context: ReaderReviewContext) =>
                   setReviewState({ uri: url, kind, ...context })
@@ -5130,10 +5185,7 @@ export default function ReaderScreen() {
                   setViewerImage(viewerPayload);
                 }}
                 onReady={() => {
-                  // 滚动方式的自动阅读在换章后由 Web 侧停下，新正文就绪时重新启动
-                  if (autoReading && autoReadMode === 'scroll') {
-                    webReaderRef.current?.startAutoScroll(1 / Math.max(1, autoReadSeconds));
-                  }
+                  setReadyLayout(layoutKey);
 
                   const pendingSearch = pendingChapterSearchRef.current;
 
@@ -5229,9 +5281,12 @@ export default function ReaderScreen() {
         </View>
 
         {/* 自动阅读倒计时：分页方式下在右侧显示距离下一次翻页的进度；视频全屏时不显示 */}
-        {!videoFullscreen && autoReading && autoReadMode !== 'scroll' ? (
+        {!videoFullscreen &&
+        autoReadReady &&
+        autoReadMode !== 'scroll' &&
+        autoReadDeadline !== null ? (
           <AutoReadProgressBar
-            key={`${chapterIndex}-${pageIndex}-${autoReadMode}`}
+            deadline={autoReadDeadline}
             durationMs={autoReadSeconds * 1000}
             color={theme.colors.accent}
             trackColor={palette.separator}
@@ -5241,49 +5296,44 @@ export default function ReaderScreen() {
           />
         ) : null}
 
-        {/* 阅读快捷入口：主题切换位于搜索上方，工具栏显示时为底部工具栏留出空间 */}
-        {chromeVisible && displayFormatted ? (
-          <>
-            <View
-              style={[
-                styles.readerSearchFab,
-                {
-                  bottom: readerSearchBottom + 68,
-                  backgroundColor: palette.toolbar,
-                  borderColor: palette.separator,
-                },
-              ]}
-            >
-              <SourceIconButton
-                symbol={theme.scheme === 'dark' ? 'sun.max.fill' : 'moon.fill'}
-                size={27}
-                boxSize={56}
-                tintColor={palette.text}
-                label={theme.scheme === 'dark' ? '切换到浅色外观' : '切换到深色外观'}
-                onPress={() => setThemeMode(theme.scheme === 'dark' ? 'light' : 'dark')}
-              />
-            </View>
+        {/* 加载中或加载失败时没有正文页脚，保留退出自动阅读的入口。 */}
+        {!videoFullscreen && autoReadActive && !hasReader && !chromeVisible ? (
+          <View
+            pointerEvents="box-none"
+            style={[styles.autoReadCardDock, { bottom: insets.bottom + 16 }]}
+          >
+            <AutoReadBar
+              palette={palette}
+              paused={autoReadState === 'paused'}
+              onOpenSettings={openAutoReadPanel}
+            />
+          </View>
+        ) : null}
 
-            <View
-              style={[
-                styles.readerSearchFab,
-                {
-                  bottom: readerSearchBottom,
-                  backgroundColor: palette.toolbar,
-                  borderColor: palette.separator,
-                },
-              ]}
-            >
-              <SourceIconButton
-                symbol="magnifyingglass"
-                size={28}
-                boxSize={56}
-                tintColor={palette.text}
-                label="搜索正文"
-                onPress={openSearch}
-              />
-            </View>
-          </>
+        {/* 阅读快捷入口：工具栏显示时为底部工具栏留出空间 */}
+        {displayFormatted ? (
+          <Animated.View
+            pointerEvents={readerSearchFabVisible ? 'auto' : 'none'}
+            aria-hidden={!readerSearchFabVisible}
+            style={[
+              styles.readerSearchFab,
+              {
+                bottom: readerSearchBottom,
+                backgroundColor: palette.toolbar,
+                borderColor: palette.separator,
+                opacity: readerSearchFabAvailable ? toolbarMotion.searchOpacity : 0,
+              },
+            ]}
+          >
+            <SourceIconButton
+              symbol="magnifyingglass"
+              size={28}
+              boxSize={56}
+              tintColor={palette.text}
+              label="搜索正文"
+              onPress={openSearch}
+            />
+          </Animated.View>
         ) : null}
 
         {selection && displayFormatted ? (
@@ -5489,278 +5539,270 @@ export default function ReaderScreen() {
           <ReaderImageViewer image={viewerImage} onClose={() => setViewerImage(null)} />
         ) : null}
 
-        {/* 顶栏：不铺通栏背景，返回键与功能按钮各自是一块玻璃，标题靠顶部渐隐与正文隔开 */}
-        {chromeVisible ? (
-          <View pointerEvents="box-none" style={styles.pageTurnChromeSurface}>
-            <View
-              pointerEvents="box-none"
-              style={[
-                styles.topBar,
-                {
-                  paddingTop: insets.top,
-                  paddingLeft: Math.max(insets.left, theme.spacing.lg),
-                  paddingRight: Math.max(insets.right, theme.spacing.lg),
-                },
-              ]}
-            >
-              <ReaderEdgeFade
-                color={palette.background}
-                solidRatio={
-                  (insets.top + READER_GLASS_CONTROL_SIZE) /
-                  (insets.top + READER_GLASS_CONTROL_SIZE + TOP_BAR_FADE_HEIGHT)
-                }
-              />
-
-              <ReaderGlass
-                dark={toolbarDark}
-                veil={toolbarVeil}
-                borderColor={palette.separator}
-                interactive
-                style={styles.glassCircle}
+        {toolbarMotion.mountedMode && !videoFullscreen && !autoReadPageOpen && !selection ? (
+          <ReaderToolbars
+            mode={toolbarMotion.mountedMode}
+            visible={toolbarMode !== null}
+            reduceMotion={toolbarMotion.reduceMotion}
+            topBar={
+              <View
+                collapsable={false}
+                pointerEvents="box-none"
+                style={[
+                  styles.topBar,
+                  {
+                    paddingTop: insets.top,
+                    paddingLeft: Math.max(insets.left, theme.spacing.lg),
+                    paddingRight: Math.max(insets.right, theme.spacing.lg),
+                  },
+                ]}
               >
-                <ReaderGlassButton
-                  symbol="chevron.left"
-                  weight="semibold"
-                  color={palette.text}
-                  label="返回"
-                  onPress={goBack}
-                  style={styles.glassCircleButton}
+                <ReaderEdgeFade
+                  color={palette.background}
+                  solidRatio={
+                    (insets.top + READER_GLASS_CONTROL_SIZE) /
+                    (insets.top + READER_GLASS_CONTROL_SIZE + TOP_BAR_FADE_HEIGHT)
+                  }
                 />
-              </ReaderGlass>
 
-              <View style={styles.topTitle}>
-                <AppText
-                  numberOfLines={1}
-                  style={{ color: palette.text, fontSize: 15, fontWeight: '600' }}
-                >
-                  {session?.book.title ?? '阅读'}
-                </AppText>
-                {currentChapter?.title ? (
-                  <AppText numberOfLines={1} style={{ color: palette.mutedText, fontSize: 12 }}>
-                    {currentChapter.title}
-                  </AppText>
-                ) : null}
-              </View>
-
-              {visibleTopActions.length > 0 ? (
                 <ReaderGlass
                   dark={toolbarDark}
                   veil={toolbarVeil}
                   borderColor={palette.separator}
                   interactive
-                  style={styles.glassCapsule}
+                  style={styles.glassCircle}
                 >
-                  {visibleTopActions.map((action) => {
-                    if (action === 'refresh') {
-                      return (
-                        <ReaderGlassButton
-                          key={action}
-                          symbol="arrow.clockwise"
-                          color={palette.text}
-                          label="重新加载本章"
-                          loading={refreshing}
-                          disabled={refreshing}
-                          onPress={() => {
-                            void refreshChapter();
-                          }}
-                          style={styles.topActionButton}
-                        />
-                      );
-                    }
-
-                    if (action === 'switchSource') {
-                      return (
-                        <ReaderGlassButton
-                          key={action}
-                          symbol="arrow.left.arrow.right"
-                          color={palette.text}
-                          label="换源"
-                          onPress={() => {
-                            void openSwitchSource();
-                          }}
-                          style={styles.topActionButton}
-                        />
-                      );
-                    }
-
-                    if (action === 'favorite') {
-                      return (
-                        <ReaderGlassButton
-                          key={action}
-                          symbol={isFavorite ? 'star.fill' : 'star'}
-                          color={isFavorite ? theme.colors.accent : palette.text}
-                          label={isFavorite ? '取消收藏本书' : '收藏本书'}
-                          selected={isFavorite}
-                          disabled={favoriteBusy || !session}
-                          onPress={() => {
-                            void handleToggleFavorite();
-                          }}
-                          style={styles.topActionButton}
-                        />
-                      );
-                    }
-
-                    if (action === 'replace') {
-                      return (
-                        <ReaderGlassButton
-                          key={action}
-                          symbol="eraser.fill"
-                          color={replaceTotalHits > 0 ? theme.colors.accent : palette.text}
-                          label={
-                            replaceTotalHits > 0
-                              ? `替换净化，本章替换 ${replaceTotalHits} 处`
-                              : '替换净化'
-                          }
-                          selected={replacePanelOpen}
-                          onPress={() => {
-                            setReplacePanelOpen(true);
-                            void loadReplaceRules();
-                          }}
-                          style={styles.topActionButton}
-                        />
-                      );
-                    }
-
-                    return (
-                      <ReaderGlassButton
-                        key={action}
-                        symbol={currentBookmark ? 'bookmark.fill' : 'bookmark'}
-                        color={currentBookmark ? theme.colors.accent : palette.text}
-                        label={currentBookmark ? '移除本章书签' : '为本章添加书签'}
-                        selected={Boolean(currentBookmark)}
-                        disabled={bookmarkBusy || !currentChapter}
-                        onPress={() => {
-                          void handleToggleBookmark();
-                        }}
-                        style={styles.topActionButton}
-                      />
-                    );
-                  })}
+                  <ReaderGlassButton
+                    symbol="chevron.left"
+                    weight="semibold"
+                    color={palette.text}
+                    label="返回"
+                    onPress={goBack}
+                    style={styles.glassCircleButton}
+                  />
                 </ReaderGlass>
-              ) : (
-                <View style={styles.topBarSpacer} />
-              )}
-            </View>
-          </View>
-        ) : null}
 
-        {/* 进度和工具共用贴边底栏，安全区只给内部控件留白。 */}
-        {chromeVisible && !settingsOpen ? (
-          <View pointerEvents="box-none" style={styles.pageTurnChromeSurface}>
-            <View
-              style={styles.bottomBar}
-              onLayout={(event) => {
-                const nextHeight = Math.ceil(event.nativeEvent.layout.height);
-                setBottomBarHeight((previousHeight) =>
-                  previousHeight === nextHeight ? previousHeight : nextHeight,
-                );
-              }}
-            >
-              <ReaderGlass
-                dark={toolbarDark}
-                veil={toolbarVeil}
-                borderColor={palette.separator}
-                style={[
-                  styles.bottomBarContent,
-                  {
-                    paddingLeft: insets.left,
-                    paddingRight: insets.right,
-                    paddingBottom: Math.max(insets.bottom - theme.spacing.sm, 0),
-                  },
-                ]}
-              >
-                {isAudioBook && currentChapter ? (
-                  <View style={styles.audioBar}>
-                    <ChapterAudioBar
-                      key={`${currentChapter.id}:${chapterAudioSrc ?? ''}`}
-                      chapterTitle={currentChapter.title}
-                      src={playableAudioSrc}
-                      palette={palette}
-                      accent={theme.colors.accent}
-                      playing={chapterAudio.playing}
-                      error={audioPlayback.error ?? chapterAudio.error}
-                      onToggle={handleChapterAudioToggle}
-                      player={chapterAudio.player}
-                      rate={chapterAudio.rate}
-                      onSeek={chapterAudio.seek}
-                      onCycleRate={chapterAudio.cycleRate}
-                      chapters={session?.chapters ?? []}
-                      chapterIndex={chapterIndex}
-                      onSelectChapter={(index) => {
-                        if (index === chapterIndex) {
-                          return;
-                        }
+                <View style={styles.topTitle}>
+                  <AppText
+                    numberOfLines={1}
+                    style={{ color: palette.text, fontSize: 15, fontWeight: '600' }}
+                  >
+                    {session?.book.title ?? '阅读'}
+                  </AppText>
+                  {currentChapter?.title ? (
+                    <AppText numberOfLines={1} style={{ color: palette.mutedText, fontSize: 12 }}>
+                      {currentChapter.title}
+                    </AppText>
+                  ) : null}
+                </View>
 
-                        setAudioAutoPlay(true);
-                        void goToChapter(index);
-                      }}
-                      canPrev={!isFirstChapter}
-                      canNext={!isLastChapter}
-                      onPrev={() => {
-                        if (!isFirstChapter) {
-                          setAudioAutoPlay(true);
-                          void goToChapter(chapterIndex - 1);
-                        }
-                      }}
-                      onNext={() => {
-                        if (!isLastChapter) {
-                          setAudioAutoPlay(true);
-                          void goToChapter(chapterIndex + 1);
-                        }
-                      }}
-                    />
-                  </View>
-                ) : null}
-
-                <View style={styles.bottomProgress}>
-                  <ChapterProgressBar
-                    ratio={chapterProgressRatio}
-                    palette={palette}
-                    accent={palette.accent}
-                    disabled={isPaged && totalPages <= 1}
-                    canPrevious={!isFirstChapter}
-                    canNext={!isLastChapter}
-                    onSeek={handleSeekProgress}
-                    onPrevious={() => {
-                      setAutoReadState('off');
-
-                      if (!isFirstChapter) {
-                        triggerPageTurnFeedback();
+                {visibleTopActions.length > 0 ? (
+                  <ReaderGlass
+                    dark={toolbarDark}
+                    veil={toolbarVeil}
+                    borderColor={palette.separator}
+                    interactive
+                    style={styles.glassCapsule}
+                  >
+                    {visibleTopActions.map((action) => {
+                      if (action === 'refresh') {
+                        return (
+                          <ReaderGlassButton
+                            key={action}
+                            symbol="arrow.clockwise"
+                            color={palette.text}
+                            label="重新加载本章"
+                            loading={refreshing}
+                            disabled={refreshing}
+                            onPress={() => {
+                              void refreshChapter();
+                            }}
+                            style={styles.topActionButton}
+                          />
+                        );
                       }
 
-                      void goToChapter(chapterIndex - 1);
+                      if (action === 'switchSource') {
+                        return (
+                          <ReaderGlassButton
+                            key={action}
+                            symbol="arrow.left.arrow.right"
+                            color={palette.text}
+                            label="换源"
+                            onPress={() => {
+                              void openSwitchSource();
+                            }}
+                            style={styles.topActionButton}
+                          />
+                        );
+                      }
+
+                      if (action === 'favorite') {
+                        return (
+                          <ReaderGlassButton
+                            key={action}
+                            symbol={isFavorite ? 'star.fill' : 'star'}
+                            color={isFavorite ? theme.colors.accent : palette.text}
+                            label={isFavorite ? '取消收藏本书' : '收藏本书'}
+                            selected={isFavorite}
+                            disabled={favoriteBusy || !session}
+                            onPress={() => {
+                              void handleToggleFavorite();
+                            }}
+                            style={styles.topActionButton}
+                          />
+                        );
+                      }
+
+                      if (action === 'replace') {
+                        return (
+                          <ReaderGlassButton
+                            key={action}
+                            symbol="eraser.fill"
+                            color={replaceTotalHits > 0 ? theme.colors.accent : palette.text}
+                            label={
+                              replaceTotalHits > 0
+                                ? `替换净化，本章替换 ${replaceTotalHits} 处`
+                                : '替换净化'
+                            }
+                            selected={replacePanelOpen}
+                            onPress={() => {
+                              setReplacePanelOpen(true);
+                              void loadReplaceRules();
+                            }}
+                            style={styles.topActionButton}
+                          />
+                        );
+                      }
+
+                      return (
+                        <ReaderGlassButton
+                          key={action}
+                          symbol={currentBookmark ? 'bookmark.fill' : 'bookmark'}
+                          color={currentBookmark ? theme.colors.accent : palette.text}
+                          label={currentBookmark ? '移除本章书签' : '为本章添加书签'}
+                          selected={Boolean(currentBookmark)}
+                          disabled={bookmarkBusy || !currentChapter}
+                          onPress={() => {
+                            void handleToggleBookmark();
+                          }}
+                          style={styles.topActionButton}
+                        />
+                      );
+                    })}
+                  </ReaderGlass>
+                ) : (
+                  <View style={styles.topBarSpacer} />
+                )}
+              </View>
+            }
+            maxHeight={bottomBarMaxHeight}
+            dark={toolbarDark}
+            veil={toolbarVeil}
+            onProgressHeightChange={setBottomBarHeight}
+            toolbar={renderReadingTools()}
+            settings={{
+              palette,
+              eyeCareStrength,
+              onEyeCareChange: setEyeCareStrength,
+              autoReadActive,
+              onToggleAutoRead: toggleAutoRead,
+              onOpenAutoReadSettings: openAutoReadPanel,
+            }}
+            audio={
+              isAudioBook && currentChapter ? (
+                <View style={styles.audioBar}>
+                  <ChapterAudioBar
+                    key={`${currentChapter.id}:${chapterAudioSrc ?? ''}`}
+                    chapterTitle={currentChapter.title}
+                    src={playableAudioSrc}
+                    palette={palette}
+                    accent={theme.colors.accent}
+                    playing={chapterAudio.playing}
+                    error={audioPlayback.error ?? chapterAudio.error}
+                    onToggle={handleChapterAudioToggle}
+                    player={chapterAudio.player}
+                    rate={chapterAudio.rate}
+                    onSeek={chapterAudio.seek}
+                    onCycleRate={chapterAudio.cycleRate}
+                    chapters={session?.chapters ?? []}
+                    chapterIndex={chapterIndex}
+                    onSelectChapter={(index) => {
+                      if (index === chapterIndex) {
+                        return;
+                      }
+
+                      setAudioAutoPlay(true);
+                      void goToChapter(index);
+                    }}
+                    canPrev={!isFirstChapter}
+                    canNext={!isLastChapter}
+                    onPrev={() => {
+                      if (!isFirstChapter) {
+                        setAudioAutoPlay(true);
+                        void goToChapter(chapterIndex - 1);
+                      }
                     }}
                     onNext={() => {
-                      setAutoReadState('off');
-
                       if (!isLastChapter) {
-                        triggerPageTurnFeedback();
+                        setAudioAutoPlay(true);
+                        void goToChapter(chapterIndex + 1);
                       }
-
-                      void goToChapter(chapterIndex + 1);
                     }}
                   />
                 </View>
+              ) : null
+            }
+            progress={
+              <ChapterProgressBar
+                ratio={chapterProgressRatio}
+                palette={palette}
+                accent={palette.accent}
+                disabled={isPaged && totalPages <= 1}
+                canPrevious={!isFirstChapter}
+                canNext={!isLastChapter}
+                onSeek={handleSeekProgress}
+                onPrevious={() => {
+                  setAutoReadState('off');
 
-                {autoReadActive ? (
-                  <AutoReadBar
-                    renderTools={renderReadingTools}
-                    palette={palette}
-                    mode={autoReadMode}
-                    seconds={autoReadSeconds}
-                    paused={autoReadState === 'paused'}
-                    onSecondsChange={setAutoReadSeconds}
-                    onOpenSettings={openAutoReadPanel}
-                    onTogglePause={toggleAutoReadPause}
-                    onStop={() => setAutoReadState('off')}
-                  />
-                ) : (
-                  renderReadingTools()
-                )}
-              </ReaderGlass>
-            </View>
-          </View>
+                  if (!isFirstChapter) {
+                    triggerPageTurnFeedback();
+                  }
+
+                  void goToChapter(chapterIndex - 1);
+                }}
+                onNext={() => {
+                  setAutoReadState('off');
+
+                  if (!isLastChapter) {
+                    triggerPageTurnFeedback();
+                  }
+
+                  void goToChapter(chapterIndex + 1);
+                }}
+              />
+            }
+          />
         ) : null}
+        <AutoReadSettingsBar
+          visible={autoReadPageOpen}
+          reduceMotion={toolbarMotion.reduceMotion}
+          maxHeight={bottomBarMaxHeight}
+          colors={panelColors}
+          veil={toolbarVeil}
+          state={autoReadState}
+          mode={autoReadPreference}
+          scrolling={autoReadMode === 'scroll'}
+          seconds={autoReadSeconds}
+          sleepMinutes={sleepMinutes}
+          sleepUntil={sleepUntil}
+          onClose={closeAutoReadPanel}
+          onToggle={toggleAutoRead}
+          onTogglePause={toggleAutoReadPause}
+          onModeChange={setAutoReadMode}
+          onSecondsChange={setAutoReadSeconds}
+          onSleepChange={handleSleepChange}
+        />
       </View>
 
       <Modal transparent animationType="slide" visible={catalogOpen} onRequestClose={closeCatalog}>
@@ -6613,7 +6655,7 @@ export default function ReaderScreen() {
         </View>
       </Modal>
 
-      {chromeVisible && tts.active && !playerVisible && !settingsOpen && !selection && !ttsOpen ? (
+      {readerProgressAreaVisible && tts.active && !playerVisible && !selection && !ttsOpen ? (
         <TtsBar
           book={session.book}
           palette={palette}
@@ -6649,7 +6691,7 @@ export default function ReaderScreen() {
           }}
           onSeek={seekSpeech}
           onClose={() => {
-            setChromeVisible(false);
+            setChromeMode('hidden');
             setTtsFullscreenOpen(false);
           }}
         />
@@ -6680,35 +6722,6 @@ export default function ReaderScreen() {
         onReadAloudByPageChange={handleReadAloudByPageChange}
         onSleepChange={handleSleepChange}
         onClose={() => setTtsOpen(false)}
-      />
-
-      <AutoReadPanel
-        visible={autoReadOpen}
-        palette={palette}
-        bottomInset={insets.bottom}
-        accent={theme.colors.accent}
-        active={autoReadActive}
-        paused={autoReadState === 'paused'}
-        mode={autoReadPreference}
-        manualMode={manualMode}
-        seconds={autoReadSeconds}
-        sleepMinutes={sleepMinutes}
-        sleepUntil={sleepUntil}
-        onToggle={toggleAutoRead}
-        onTogglePause={toggleAutoReadPause}
-        onModeChange={setAutoReadMode}
-        onSecondsChange={setAutoReadSeconds}
-        onSleepChange={handleSleepChange}
-        onClose={() => setAutoReadOpen(false)}
-      />
-
-      <ReaderSettingsPanel
-        visible={settingsOpen}
-        palette={palette}
-        bottomInset={insets.bottom}
-        eyeCareStrength={eyeCareStrength}
-        onEyeCareChange={setEyeCareStrength}
-        onClose={() => setSettingsOpen(false)}
       />
 
       <ReplaceHitsPanel
@@ -6764,10 +6777,6 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     overflow: 'visible',
   },
-  pageTurnChromeSurface: {
-    ...StyleSheet.absoluteFill,
-    overflow: 'visible',
-  },
   pagedBody: {
     flex: 1,
   },
@@ -6781,10 +6790,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   topBar: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -6815,24 +6820,17 @@ const styles = StyleSheet.create({
   topActionButton: {
     width: 40,
   },
-  bottomBar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  bottomBarContent: {
-    borderWidth: 0,
-    paddingTop: 6,
-  },
   audioBar: {
     paddingHorizontal: 12,
     paddingTop: 4,
     paddingBottom: 6,
   },
-  bottomProgress: {
-    paddingHorizontal: 12,
-    paddingBottom: 2,
+  autoReadCardDock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 6,
   },
   toolbarRow: {
     flexDirection: 'row',

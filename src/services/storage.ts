@@ -223,7 +223,7 @@ export async function getStorageOverview(): Promise<StorageOverview> {
         label: '书籍封面',
         ...measureDirectory(documentDirectory(COVERS_DIRECTORY)),
       },
-      { key: 'fonts', label: '导入字体', ...measureDirectory(documentDirectory(FONTS_DIRECTORY)) },
+      { key: 'fonts', label: '阅读字体', ...measureDirectory(documentDirectory(FONTS_DIRECTORY)) },
       { key: 'tts', label: 'TTS 音频', ...measureDirectory(cacheDirectory(TTS_DIRECTORY)) },
       { key: 'sourceFiles', label: '书源文件缓存', ...measureFileBridgeCache() },
       {

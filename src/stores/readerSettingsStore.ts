@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 
 import {
+  deleteDownloadedReaderFont,
+  downloadReaderFont,
+  getDownloadedReaderFonts,
+  type CatalogFont,
+} from '@/services/readerFontDownloads';
+import {
   DEFAULT_AUTO_READ_MODE,
   DEFAULT_HTTP_TTS_BODY,
   DEFAULT_READER_FONT_SIZE,
@@ -68,9 +74,11 @@ import {
 } from '@/theme/readerScreenOrientation';
 import {
   READER_BOTTOM_TOOLBAR_DEFAULT,
+  READER_FIXED_BOTTOM_TOOLBAR_ACTIONS,
   READER_TOP_TOOLBAR_DEFAULT,
   isReaderBottomToolbarAction,
   isReaderTopToolbarAction,
+  normalizeReaderBottomToolbarActions,
   type ReaderBottomToolbarAction,
   type ReaderToolbarAction,
   type ReaderToolbarGroup,
@@ -209,11 +217,17 @@ export interface ReaderSettingsState {
   titleScale: number;
   /** 标题字重 */
   titleWeight: TitleWeight;
-  /** 当前字体：'system' 或导入字体的 id */
+  /** 当前字体：'system' 或下载、导入字体的 id */
   fontFamily: string;
   /** 用户导入的字体列表 */
   customFonts: ReaderFontRecord[];
+  /** 下载文件和任务状态仅在本机使用，均不写入偏好或备份。 */
+  downloadedFonts: ReaderFontRecord[];
+  fontDownload: { id: string; percent: number; cancel: () => void } | null;
+  failedFontId: string | null;
   theme: ReaderThemeKey;
+  /** 工具栏临时切换的阅读主题，供正文和书源共同读取，不写入偏好。 */
+  themeOverride: ReaderThemeKey | null;
   /** 用户保存的自定义主题列表 */
   customThemes: ReaderCustomThemeRecord[];
   /** 当前选中的自定义主题 id */
@@ -310,11 +324,14 @@ export interface ReaderSettingsState {
   setTitleScale: (value: number) => void;
   setTitleWeight: (weight: TitleWeight) => void;
   setFontFamily: (fontFamily: string) => void;
+  startFontDownload: (font: CatalogFont) => Promise<void>;
+  removeDownloadedFont: (font: CatalogFont) => void;
   /** 追加导入字体并立即选中 */
   addCustomFont: (font: ReaderFontRecord) => void;
   /** 移除导入字体；若正在使用则回到系统字体 */
   removeCustomFont: (id: string) => void;
   setTheme: (theme: ReaderThemeKey) => void;
+  setThemeOverride: (theme: ReaderThemeKey | null) => void;
   /** 只更新当前自定义主题的背景色，正文颜色由配色派生 */
   setCustomColors: (colors: Partial<ReaderCustomColors>) => void;
   /** 切换自定义主题并切换到 custom 主题 */
@@ -393,6 +410,7 @@ const defaultSettings = {
   fontFamily: READER_SYSTEM_FONT_ID,
   customFonts: [] as ReaderFontRecord[],
   theme: DEFAULT_READER_THEME,
+  themeOverride: null,
   customThemes: [...READER_CUSTOM_THEMES_DEFAULT],
   activeCustomThemeId: READER_CUSTOM_THEMES_DEFAULT[0].id,
   followSystemAppearance: false,
@@ -434,8 +452,19 @@ const defaultSettings = {
   pageTurnSound: false,
 } satisfies Partial<ReaderSettingsState>;
 
-export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
+export function getActiveReaderFont(state: ReaderSettingsState): ReaderFontRecord | null {
+  return (
+    state.downloadedFonts.find((font) => font.id === state.fontFamily) ??
+    state.customFonts.find((font) => font.id === state.fontFamily) ??
+    null
+  );
+}
+
+export const useReaderSettingsStore = create<ReaderSettingsState>((set, get) => ({
   ...defaultSettings,
+  downloadedFonts: getDownloadedReaderFonts(),
+  fontDownload: null,
+  failedFontId: null,
 
   setMode: (mode) => set({ mode }),
 
@@ -553,6 +582,37 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
 
   setFontFamily: (fontFamily) => set({ fontFamily }),
 
+  startFontDownload: async (font) => {
+    if (get().fontDownload || get().downloadedFonts.some((item) => item.id === font.id)) return;
+    const controller = new AbortController();
+    const task = { id: font.id, cancel: () => controller.abort() };
+    set({ fontDownload: { ...task, percent: 0 }, failedFontId: null });
+
+    try {
+      const installed = await downloadReaderFont(font, controller.signal, (percent) => {
+        set({ fontDownload: { ...task, percent } });
+      });
+      if (installed) {
+        // 下载可能在离开面板后完成，保留用户正在阅读的字体。
+        set({ downloadedFonts: getDownloadedReaderFonts() });
+      } else if (!controller.signal.aborted) {
+        set({ failedFontId: font.id });
+      }
+    } catch {
+      if (!controller.signal.aborted) set({ failedFontId: font.id });
+    } finally {
+      set({ fontDownload: null });
+    }
+  },
+
+  removeDownloadedFont: (font) => {
+    deleteDownloadedReaderFont(font);
+    set((state) => ({
+      downloadedFonts: state.downloadedFonts.filter((item) => item.id !== font.id),
+      fontFamily: state.fontFamily === font.id ? READER_SYSTEM_FONT_ID : state.fontFamily,
+    }));
+  },
+
   addCustomFont: (font) =>
     set((state) => ({
       customFonts: [...state.customFonts.filter((item) => item.id !== font.id), font].slice(
@@ -567,7 +627,8 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
       fontFamily: state.fontFamily === id ? READER_SYSTEM_FONT_ID : state.fontFamily,
     })),
 
-  setTheme: (theme) => set({ theme }),
+  setTheme: (theme) => set({ theme, themeOverride: null }),
+  setThemeOverride: (themeOverride) => set({ themeOverride }),
 
   setCustomColors: (colors) =>
     set((state) => {
@@ -576,6 +637,7 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
       }
 
       return {
+        themeOverride: null,
         customThemes: state.customThemes.map((item) =>
           item.id === state.activeCustomThemeId
             ? { ...item, background: colors.background ?? item.background }
@@ -584,7 +646,8 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
       };
     }),
 
-  setActiveCustomTheme: (activeCustomThemeId) => set({ activeCustomThemeId, theme: 'custom' }),
+  setActiveCustomTheme: (activeCustomThemeId) =>
+    set({ activeCustomThemeId, theme: 'custom', themeOverride: null }),
 
   addCustomTheme: () =>
     set((state) => {
@@ -613,6 +676,7 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
         ],
         activeCustomThemeId: id,
         theme: 'custom' as ReaderThemeKey,
+        themeOverride: null,
       };
     }),
 
@@ -630,6 +694,7 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
 
       return {
         customThemes,
+        themeOverride: state.activeCustomThemeId === id ? null : state.themeOverride,
         activeCustomThemeId:
           state.activeCustomThemeId === id
             ? (customThemes[0]?.id ?? state.activeCustomThemeId)
@@ -652,7 +717,8 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
       };
     }),
 
-  setFollowSystemAppearance: (followSystemAppearance) => set({ followSystemAppearance }),
+  setFollowSystemAppearance: (followSystemAppearance) =>
+    set({ followSystemAppearance, themeOverride: null }),
 
   setBackgroundImageUri: (backgroundImageUri) => set({ backgroundImageUri }),
 
@@ -889,22 +955,18 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
         return { toolbarTopActions: next };
       }
 
-      if (!isReaderBottomToolbarAction(action)) {
+      if (
+        !isReaderBottomToolbarAction(action) ||
+        READER_FIXED_BOTTOM_TOOLBAR_ACTIONS.includes(action)
+      ) {
         return {};
       }
 
       const current = state.toolbarBottomActions;
-
-      if (current.includes(action)) {
-        // 外观按钮是阅读设置的唯一入口，固定保留；其余按钮至少保留一个
-        if (action === 'typesetting' || current.length <= 1) {
-          return {};
-        }
-
-        return { toolbarBottomActions: current.filter((item) => item !== action) };
-      }
-
-      return { toolbarBottomActions: [...current, action] };
+      const next = current.includes(action)
+        ? current.filter((item) => item !== action)
+        : [...current, action];
+      return { toolbarBottomActions: normalizeReaderBottomToolbarActions(next) };
     }),
 
   moveToolbarAction: (group, action, direction) =>
@@ -935,7 +997,13 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set) => ({
       const index = current.indexOf(action);
       const target = index + direction;
 
-      if (index < 0 || target < 0 || target >= current.length) {
+      if (
+        index < 0 ||
+        target < 0 ||
+        target >= current.length ||
+        READER_FIXED_BOTTOM_TOOLBAR_ACTIONS.includes(action) ||
+        READER_FIXED_BOTTOM_TOOLBAR_ACTIONS.includes(current[target])
+      ) {
         return {};
       }
 

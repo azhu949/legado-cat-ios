@@ -54,7 +54,7 @@ export const LIMIT_DEFAULT_NOTE = `默认上限为 ${DEFAULT_CHAPTER_CACHE_LIMIT
 export const LIMIT_NOTE =
   '仅统计可重新下载的在线书正文。写入章节或调整上限时，超出部分从最早缓存的章节开始清理。手动编辑过的章节、当前阅读章节、导入书与 RSS 正文会保留。整书离线期间暂缓清理。';
 export const USER_DATA_NOTE =
-  '导入的书籍请在「本地书籍」移除，字体请在阅读页「排版 → 字体」里删除。导入的 TXT / EPUB 正文与 RSS 文章正文不参与缓存清理。';
+  '导入的书籍请在「本地书籍」移除，下载或导入的字体请在「阅读设置 → 字体」里删除。导入的 TXT / EPUB 正文与 RSS 文章正文不参与缓存清理。';
 export const TABLES_NOTE =
   '正文缓存与阅读数据都在同一个数据库文件里，删除数据后可用「整理数据库」回收空间。';
 

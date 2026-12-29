@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActionSheetIOS,
   ActivityIndicator,
@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
+import { ReaderFontDownloads } from '@/features/reader/components/ReaderFontDownloads';
+import { READER_FONT_LICENSE } from '@/features/reader/fontLicenses';
 import {
   ReaderSettingsSheet,
   useReaderSettingsPages,
@@ -54,6 +56,7 @@ import {
   TITLE_SCALE_RANGE,
   TITLE_WEIGHT_LABELS,
   TITLE_WEIGHT_OPTIONS,
+  getActiveReaderFont,
   useReaderSettingsStore,
   type ReaderThemeKey,
 } from '@/stores/readerSettingsStore';
@@ -96,26 +99,30 @@ import {
 } from '@/theme/readerToolbar';
 
 interface ReaderSettingsPanelProps {
-  visible: boolean;
+  pages: ReturnType<typeof useReaderSettingsNavigation>;
+  active: boolean;
   palette: ReaderPalette;
-  bottomInset: number;
   eyeCareStrength: number;
   onEyeCareChange: (value: number) => void;
-  onClose: () => void;
+  autoReadActive: boolean;
+  onToggleAutoRead: () => void;
+  onOpenAutoReadSettings: () => void;
 }
 
 /** 步进器判断是否到达边界时的浮点容差 */
 const RANGE_EPSILON = 0.001;
 
-/** 面板内的页面：首页、更多设置、四个分类页与各级子页 */
+/** 面板内的页面：首页、翻页方式、更多设置及各级子页 */
 type PanelPage =
   | { name: 'main' }
+  | { name: 'pageMode' }
   | { name: 'more' }
   | { name: 'typography' }
   | { name: 'appearance' }
   | { name: 'pageTurn' }
   | { name: 'toolbar' }
   | { name: 'fonts' }
+  | { name: 'fontLicense' }
   | { name: 'customThemes' }
   | { name: 'clickZones' }
   | { name: 'clickZone'; zone: number }
@@ -124,7 +131,10 @@ type PanelPage =
   | { name: 'swipe' }
   | { name: 'orientation' };
 
-const MAIN_PAGE: PanelPage = { name: 'main' };
+const MAIN_MENU_ENTRIES = [
+  { name: 'pageMode', label: '翻页方式' },
+  { name: 'more', label: '更多设置' },
+] as const;
 
 const PAGE_MODE_SEGMENTS = READER_MODE_ORDER.map((value) => ({
   value,
@@ -191,7 +201,31 @@ const ORIENTATION_FOOTER =
   '仅在阅读页生效，离开阅读页恢复竖屏；反向竖屏在不支持倒置的设备上不会生效';
 const CUSTOM_COLOR_FOOTER = '修改当前自定义主题的背景色，正文颜色按背景明暗自动适配';
 const TOP_TOOLBAR_FOOTER = '返回按钮与书名固定显示';
-const BOTTOM_TOOLBAR_FOOTER = '「外观」是阅读设置入口，固定保留';
+const BOTTOM_TOOLBAR_FOOTER = '「外观」固定在底栏最右侧';
+
+export type ReaderSettingsLayout = 'main' | 'menu' | 'picker' | 'list';
+
+export function useReaderSettingsNavigation(visible: boolean, reduceMotion = false) {
+  return useReaderSettingsPages<PanelPage>(
+    visible,
+    { name: 'main' },
+    (from, to) => getPageLayout(from) === 'list' && getPageLayout(to) === 'list',
+    reduceMotion,
+  );
+}
+
+function getPageLayout(page: PanelPage): ReaderSettingsLayout {
+  switch (page.name) {
+    case 'main':
+      return 'main';
+    case 'pageMode':
+      return 'picker';
+    case 'more':
+      return 'menu';
+    default:
+      return 'list';
+  }
+}
 
 /** 滚动视图的 key：切换页面时重建，滚动位置回到顶部 */
 function getPageKey(page: PanelPage): string {
@@ -202,10 +236,12 @@ function getPageKey(page: PanelPage): string {
   return page.name;
 }
 
-function getPageTitle(page: PanelPage): string {
+function getPageTitle(page: PanelPage): string | null {
   switch (page.name) {
     case 'main':
-      return '阅读设置';
+      return null;
+    case 'pageMode':
+      return '翻页方式';
     case 'more':
       return '更多设置';
     case 'typography':
@@ -218,6 +254,8 @@ function getPageTitle(page: PanelPage): string {
       return '工具栏';
     case 'fonts':
       return '字体';
+    case 'fontLicense':
+      return '字体许可';
     case 'customThemes':
       return '自定义主题';
     case 'clickZones':
@@ -235,20 +273,45 @@ function getPageTitle(page: PanelPage): string {
   }
 }
 
+/** 拖动时只预览，松手时提交。若底栏在拖动中收起，卸载时保存最后一次预览。 */
+function useSliderDraft(value: number, save: (next: number) => void) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const pending = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pending.current !== null) {
+        save(pending.current);
+      }
+    };
+  }, [save]);
+
+  const preview = (next: number) => {
+    pending.current = next;
+    setDraft(next);
+  };
+
+  const commit = (next: number) => {
+    pending.current = null;
+    setDraft(null);
+    save(next);
+  };
+
+  return [draft ?? value, preview, commit] as const;
+}
+
 /**
- * 阅读设置面板，参考 Apple Books「主题与设置」：
- * 首页只放常用项（字号、亮度、主题、翻页方式、字体），其余收进「更多设置」下的
- * 排版、主题与显示、翻页与手势、工具栏四个分类页；字体、自定义主题、点击区域、滑动翻页与各单选项再各推入一页。
- * 面板是浮在底部的玻璃卡片，位置与阅读页悬浮底栏一致，配色跟随阅读主题；
- * 所有修改即时写入 readerSettingsStore，正文实时响应。
+ * 阅读设置嵌入底栏，首页提供亮度、字号与字体、主题，以及自动阅读、翻页方式和更多设置入口。
  */
 export function ReaderSettingsPanel({
-  visible,
+  pages: { page, pushPage, navigation },
+  active,
   palette,
-  bottomInset,
   eyeCareStrength,
   onEyeCareChange,
-  onClose,
+  autoReadActive,
+  onToggleAutoRead,
+  onOpenAutoReadSettings,
 }: ReaderSettingsPanelProps) {
   const colors = useReaderPanelColors(palette);
   const appTheme = useAppTheme();
@@ -256,7 +319,7 @@ export function ReaderSettingsPanel({
   const brightness = useReaderSettingsStore((state) => state.brightness);
   const setBrightness = useReaderSettingsStore((state) => state.setBrightness);
   const followsSystem = brightness === SYSTEM_BRIGHTNESS;
-  const systemBrightness = useSystemBrightness(visible && followsSystem);
+  const systemBrightness = useSystemBrightness(active && followsSystem);
   const sliderBrightness = Math.max(
     BRIGHTNESS_RANGE.min,
     followsSystem ? systemBrightness : brightness,
@@ -272,8 +335,10 @@ export function ReaderSettingsPanel({
   const chineseTypography = useReaderSettingsStore((state) => state.chineseTypography);
   const titleScale = useReaderSettingsStore((state) => state.titleScale);
   const titleWeight = useReaderSettingsStore((state) => state.titleWeight);
-  const fontFamily = useReaderSettingsStore((state) => state.fontFamily);
+  const activeFont = useReaderSettingsStore(getActiveReaderFont);
+  const fontName = activeFont?.name ?? '系统字体';
   const readerTheme = useReaderSettingsStore((state) => state.theme);
+  const themeOverride = useReaderSettingsStore((state) => state.themeOverride);
   const setMode = useReaderSettingsStore((state) => state.setMode);
   const setFontFamily = useReaderSettingsStore((state) => state.setFontFamily);
   const setTheme = useReaderSettingsStore((state) => state.setTheme);
@@ -355,78 +420,27 @@ export function ReaderSettingsPanel({
   const moveToolbarAction = useReaderSettingsStore((state) => state.moveToolbarAction);
   const resetToolbarLayout = useReaderSettingsStore((state) => state.resetToolbarLayout);
 
-  const { page, pushPage, navigation } = useReaderSettingsPages(visible, MAIN_PAGE);
-  /** 动画时长拖动中的预览值；松手提交后清空，回到 store 值 */
-  const [animationDurationDraft, setAnimationDurationDraft] = useState<number | null>(null);
-  const displayAnimationDuration = animationDurationDraft ?? animationDuration;
-  /** 手势阈值拖动中的预览值；松手提交后清空，回到 store 值 */
-  const [swipeDistanceDraft, setSwipeDistanceDraft] = useState<number | null>(null);
-  const [swipeVelocityDraft, setSwipeVelocityDraft] = useState<number | null>(null);
-  const displaySwipeDistance = swipeDistanceDraft ?? swipeDistanceRatio;
-  const displaySwipeVelocity = swipeVelocityDraft ?? swipeVelocityThreshold;
+  const [displayAnimationDuration, setAnimationDurationDraft, commitAnimationDuration] =
+    useSliderDraft(animationDuration, setAnimationDuration);
+  const [displaySwipeDistance, setSwipeDistanceDraft, commitSwipeDistance] = useSliderDraft(
+    swipeDistanceRatio,
+    setSwipeDistanceRatio,
+  );
+  const [displaySwipeVelocity, setSwipeVelocityDraft, commitSwipeVelocity] = useSliderDraft(
+    swipeVelocityThreshold,
+    setSwipeVelocityThreshold,
+  );
+  const [displayLetterSpacing, setLetterSpacingDraft, commitLetterSpacing] = useSliderDraft(
+    letterSpacing,
+    setLetterSpacing,
+  );
+  const [displayTitleScale, setTitleScaleDraft, commitTitleScale] = useSliderDraft(
+    titleScale,
+    setTitleScale,
+  );
   const [fontBusy, setFontBusy] = useState(false);
   const [backgroundBusy, setBackgroundBusy] = useState(false);
-  /** 拖动中的预览值；松手提交后清空，回到 store 值 */
-  const [letterSpacingDraft, setLetterSpacingDraft] = useState<number | null>(null);
-  const [titleScaleDraft, setTitleScaleDraft] = useState<number | null>(null);
-  const displayLetterSpacing = letterSpacingDraft ?? letterSpacing;
-  const displayTitleScale = titleScaleDraft ?? titleScale;
 
-  const commitLetterSpacing = (next: number) => {
-    setLetterSpacing(next);
-    setLetterSpacingDraft(null);
-  };
-
-  const commitTitleScale = (next: number) => {
-    setTitleScale(next);
-    setTitleScaleDraft(null);
-  };
-
-  const commitAnimationDuration = (next: number) => {
-    setAnimationDuration(next);
-    setAnimationDurationDraft(null);
-  };
-
-  const commitSwipeDistance = (next: number) => {
-    setSwipeDistanceRatio(next);
-    setSwipeDistanceDraft(null);
-  };
-
-  const commitSwipeVelocity = (next: number) => {
-    setSwipeVelocityThreshold(next);
-    setSwipeVelocityDraft(null);
-  };
-
-  const handleClose = () => {
-    if (letterSpacingDraft !== null) {
-      setLetterSpacing(letterSpacingDraft);
-    }
-
-    if (titleScaleDraft !== null) {
-      setTitleScale(titleScaleDraft);
-    }
-
-    if (animationDurationDraft !== null) {
-      setAnimationDuration(animationDurationDraft);
-    }
-
-    if (swipeDistanceDraft !== null) {
-      setSwipeDistanceRatio(swipeDistanceDraft);
-    }
-
-    if (swipeVelocityDraft !== null) {
-      setSwipeVelocityThreshold(swipeVelocityDraft);
-    }
-
-    setLetterSpacingDraft(null);
-    setTitleScaleDraft(null);
-    setAnimationDurationDraft(null);
-    setSwipeDistanceDraft(null);
-    setSwipeVelocityDraft(null);
-    onClose();
-  };
-
-  const activeFont = customFonts.find((font) => font.id === fontFamily) ?? null;
   const activeCustomTheme =
     customThemes.find((item) => item.id === activeCustomThemeId) ?? customThemes[0];
   const activeCustomBackground =
@@ -435,22 +449,25 @@ export function ReaderSettingsPanel({
   const customThemeLimitReached = customThemes.length >= READER_CUSTOM_THEME_LIMIT;
   const canDecreaseFont = fontSize > FONT_SIZE_RANGE.min;
   const canIncreaseFont = fontSize < FONT_SIZE_RANGE.max;
-  /** 应用深色外观或启用跟随系统且系统为深色时，正文固定使用夜间主题。 */
   const effectiveReaderTheme = resolveEffectiveReaderTheme(
     readerTheme,
     appTheme.scheme,
     followSystemAppearance,
     systemScheme,
+    themeOverride,
   );
-  const forcedNight = effectiveReaderTheme === 'night' && readerTheme !== 'night';
+  const themeNote = themeOverride
+    ? `本次阅读临时使用${READER_THEME_LABELS[effectiveReaderTheme]}主题`
+    : effectiveReaderTheme !== readerTheme
+      ? appTheme.scheme === 'dark'
+        ? '应用为深色，正在使用夜间主题'
+        : '系统为深色，正在使用夜间主题'
+      : null;
   const followSystemFooter =
-    appTheme.scheme === 'dark'
-      ? '应用为深色，正在使用夜间主题'
-      : followSystemAppearance
-        ? systemScheme === 'dark'
-          ? '系统为深色，正在使用夜间主题'
-          : '系统切为深色时自动使用夜间主题'
-        : '开启后，应用或系统为深色时自动使用夜间主题';
+    themeNote ??
+    (followSystemAppearance
+      ? '系统切为深色时自动使用夜间主题'
+      : '开启后，应用或系统为深色时自动使用夜间主题');
 
   const handlePickFont = async () => {
     if (fontBusy || fontLimitReached) {
@@ -685,58 +702,6 @@ export function ReaderSettingsPanel({
 
   const renderMainPage = () => (
     <>
-      <View style={[styles.fontSizeBar, { backgroundColor: colors.group }]}>
-        <Pressable
-          onPress={decreaseFontSize}
-          disabled={!canDecreaseFont}
-          accessibilityRole="button"
-          accessibilityLabel="减小字号"
-          accessibilityState={{ disabled: !canDecreaseFont }}
-          style={({ pressed }) => [
-            styles.fontSizeButton,
-            pressed && { backgroundColor: colors.control },
-            !canDecreaseFont && styles.disabled,
-          ]}
-        >
-          <SymbolView
-            name="textformat.size.smaller"
-            size={18}
-            weight="medium"
-            tintColor={colors.text}
-          />
-        </Pressable>
-
-        <View style={[styles.fontSizeDivider, { backgroundColor: colors.separator }]} />
-
-        <View style={styles.fontSizeValue} accessible accessibilityLabel={`字号 ${fontSize}`}>
-          <AppText variant="headline" style={[styles.tabularNumber, { color: colors.text }]}>
-            {fontSize}
-          </AppText>
-        </View>
-
-        <View style={[styles.fontSizeDivider, { backgroundColor: colors.separator }]} />
-
-        <Pressable
-          onPress={increaseFontSize}
-          disabled={!canIncreaseFont}
-          accessibilityRole="button"
-          accessibilityLabel="增大字号"
-          accessibilityState={{ disabled: !canIncreaseFont }}
-          style={({ pressed }) => [
-            styles.fontSizeButton,
-            pressed && { backgroundColor: colors.control },
-            !canIncreaseFont && styles.disabled,
-          ]}
-        >
-          <SymbolView
-            name="textformat.size.larger"
-            size={22}
-            weight="medium"
-            tintColor={colors.text}
-          />
-        </Pressable>
-      </View>
-
       <View style={[styles.brightnessBar, { backgroundColor: colors.group }]}>
         <SymbolView name="sun.min" size={15} weight="medium" tintColor={colors.secondary} />
         <ReaderPanelSlider
@@ -768,6 +733,79 @@ export function ReaderSettingsPanel({
         </Pressable>
       </View>
 
+      <View style={styles.controlRow}>
+        <View style={[styles.fontControl, styles.fontSizeBar, { backgroundColor: colors.group }]}>
+          <Pressable
+            onPress={decreaseFontSize}
+            disabled={!canDecreaseFont}
+            accessibilityRole="button"
+            accessibilityLabel="减小字号"
+            accessibilityState={{ disabled: !canDecreaseFont }}
+            style={({ pressed }) => [
+              styles.fontSizeButton,
+              pressed && { backgroundColor: colors.control },
+              !canDecreaseFont && styles.disabled,
+            ]}
+          >
+            <SymbolView name="minus" size={18} weight="semibold" tintColor={colors.text} />
+          </Pressable>
+
+          <View style={[styles.fontSizeDivider, { backgroundColor: colors.separator }]} />
+
+          <View style={styles.fontSizeValue} accessible accessibilityLabel={`字号 ${fontSize}`}>
+            <AppText variant="headline" style={[styles.tabularNumber, { color: colors.text }]}>
+              {fontSize}
+            </AppText>
+          </View>
+
+          <View style={[styles.fontSizeDivider, { backgroundColor: colors.separator }]} />
+
+          <Pressable
+            onPress={increaseFontSize}
+            disabled={!canIncreaseFont}
+            accessibilityRole="button"
+            accessibilityLabel="增大字号"
+            accessibilityState={{ disabled: !canIncreaseFont }}
+            style={({ pressed }) => [
+              styles.fontSizeButton,
+              pressed && { backgroundColor: colors.control },
+              !canIncreaseFont && styles.disabled,
+            ]}
+          >
+            <SymbolView name="plus" size={18} weight="semibold" tintColor={colors.text} />
+          </Pressable>
+        </View>
+
+        <View style={[styles.fontControl, styles.fontPicker, { backgroundColor: colors.group }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`字体，${fontName}`}
+            onPress={() => pushPage({ name: 'fonts' })}
+            style={({ pressed }) => [
+              styles.fontPickerButton,
+              pressed && { backgroundColor: colors.control },
+            ]}
+          >
+            <AppText variant="subheadline" numberOfLines={1} style={{ color: colors.text }}>
+              字体
+            </AppText>
+            <AppText
+              variant="footnote"
+              numberOfLines={1}
+              style={[styles.fontName, { color: colors.secondary }]}
+            >
+              {fontName}
+            </AppText>
+            <SymbolView
+              name="chevron.right"
+              size={12}
+              weight="semibold"
+              tintColor={colors.secondary}
+            />
+          </Pressable>
+        </View>
+      </View>
+
       <View>
         <ScrollView
           horizontal
@@ -778,38 +816,39 @@ export function ReaderSettingsPanel({
           {READER_THEME_ORDER.map(renderThemeOption)}
         </ScrollView>
 
-        {forcedNight ? (
+        {themeNote ? (
           <AppText variant="footnote" style={[styles.inlineNote, { color: colors.secondary }]}>
-            {appTheme.scheme === 'dark'
-              ? '应用为深色，正在使用夜间主题'
-              : '系统为深色，正在使用夜间主题'}
+            {themeNote}
           </AppText>
         ) : null}
       </View>
 
-      <ReaderSegmentedControl
-        colors={colors}
-        options={PAGE_MODE_SEGMENTS}
-        value={mode}
-        onChange={setMode}
-        accessibilityLabel="翻页方式"
-      />
-
-      <SettingsGroup colors={colors}>
-        <SettingsRow
-          colors={colors}
-          label="字体"
-          value={activeFont?.name ?? '系统字体'}
-          chevron
-          onPress={() => pushPage({ name: 'fonts' })}
-        />
-        <SettingsRow
-          colors={colors}
-          label="更多设置"
-          chevron
-          onPress={() => pushPage({ name: 'more' })}
-        />
-      </SettingsGroup>
+      <View style={styles.controlRow}>
+        <View style={styles.menuEntry}>
+          <SettingsGroup colors={colors}>
+            <SettingsRow
+              colors={colors}
+              label={autoReadActive ? '退出自动阅读' : '自动阅读'}
+              tone={autoReadActive ? 'danger' : 'default'}
+              onPress={onToggleAutoRead}
+              onLongPress={onOpenAutoReadSettings}
+              accessibilityHint="长按打开自动阅读设置"
+            />
+          </SettingsGroup>
+        </View>
+        {MAIN_MENU_ENTRIES.map(({ name, label }) => (
+          <View key={name} style={styles.menuEntry}>
+            <SettingsGroup colors={colors}>
+              <SettingsRow
+                colors={colors}
+                label={label}
+                chevron
+                onPress={() => pushPage({ name })}
+              />
+            </SettingsGroup>
+          </View>
+        ))}
+      </View>
     </>
   );
 
@@ -1020,6 +1059,12 @@ export function ReaderSettingsPanel({
   const renderPageTurnPage = () => (
     <>
       <SettingsGroup colors={colors} header="翻页" footer={VOLUME_KEY_FOOTER}>
+        <SettingsRow
+          colors={colors}
+          label="自动阅读设置"
+          chevron
+          onPress={onOpenAutoReadSettings}
+        />
         <SettingsSliderRow
           colors={colors}
           label="翻页动画"
@@ -1115,15 +1160,24 @@ export function ReaderSettingsPanel({
         <SettingsRow
           colors={colors}
           label="系统字体"
-          checked={fontFamily === READER_SYSTEM_FONT_ID}
+          checked={!activeFont}
           onPress={() => setFontFamily(READER_SYSTEM_FONT_ID)}
         />
+      </SettingsGroup>
+
+      <ReaderFontDownloads colors={colors} />
+
+      <SettingsGroup
+        colors={colors}
+        header="本地导入"
+        footer={`已导入 ${customFonts.length}/${READER_FONT_LIMIT} 个字体`}
+      >
         {customFonts.map((font) => (
           <SettingsRow
             key={font.id}
             colors={colors}
             label={font.name}
-            checked={fontFamily === font.id}
+            checked={activeFont?.id === font.id}
             onPress={() => setFontFamily(font.id)}
             accessory={
               <PanelIconButton
@@ -1135,12 +1189,6 @@ export function ReaderSettingsPanel({
             }
           />
         ))}
-      </SettingsGroup>
-
-      <SettingsGroup
-        colors={colors}
-        footer={`已导入 ${customFonts.length}/${READER_FONT_LIMIT} 个字体`}
-      >
         <SettingsRow
           colors={colors}
           label={fontBusy ? '正在导入' : '导入字体'}
@@ -1150,6 +1198,16 @@ export function ReaderSettingsPanel({
           onPress={() => {
             void handlePickFont();
           }}
+        />
+      </SettingsGroup>
+
+      <SettingsGroup colors={colors}>
+        <SettingsRow
+          colors={colors}
+          label="字体许可"
+          value="SIL OFL 1.1"
+          chevron
+          onPress={() => pushPage({ name: 'fontLicense' })}
         />
       </SettingsGroup>
     </>
@@ -1345,14 +1403,18 @@ export function ReaderSettingsPanel({
                       symbol="chevron.up"
                       color={colors.text}
                       label={`上移${label}`}
-                      disabled={index === 0}
+                      disabled={locked || index === 0}
                       onPress={() => moveToolbarAction(group, action, -1)}
                     />
                     <PanelIconButton
                       symbol="chevron.down"
                       color={colors.text}
                       label={`下移${label}`}
-                      disabled={index === actions.length - 1}
+                      disabled={
+                        locked ||
+                        index === actions.length - 1 ||
+                        FIXED_BOTTOM_ACTIONS.includes(actions[index + 1])
+                      }
                       onPress={() => moveToolbarAction(group, action, 1)}
                     />
                   </View>
@@ -1408,6 +1470,16 @@ export function ReaderSettingsPanel({
     switch (page.name) {
       case 'main':
         return renderMainPage();
+      case 'pageMode':
+        return (
+          <ReaderSegmentedControl
+            colors={colors}
+            options={PAGE_MODE_SEGMENTS}
+            value={mode}
+            onChange={setMode}
+            accessibilityLabel="翻页方式"
+          />
+        );
       case 'more':
         return renderMorePage();
       case 'typography':
@@ -1420,6 +1492,12 @@ export function ReaderSettingsPanel({
         return renderToolbarPage();
       case 'fonts':
         return renderFontsPage();
+      case 'fontLicense':
+        return (
+          <AppText selectable variant="footnote" style={{ color: colors.text }}>
+            {READER_FONT_LICENSE}
+          </AppText>
+        );
       case 'customThemes':
         return renderCustomThemesPage();
       case 'clickZones':
@@ -1466,16 +1544,13 @@ export function ReaderSettingsPanel({
 
   return (
     <ReaderSettingsSheet
-      visible={visible}
-      palette={palette}
+      visible
       colors={colors}
-      bottomInset={bottomInset}
+      presentation="embedded"
       title={getPageTitle(page)}
-      closeLabel="关闭阅读设置"
       pageKey={getPageKey(page)}
-      layout={page.name === 'main' ? 'main' : page.name === 'more' ? 'menu' : 'list'}
+      layout={getPageLayout(page)}
       navigation={navigation}
-      onClose={handleClose}
     >
       {renderPage()}
     </ReaderSettingsSheet>
@@ -1483,12 +1558,39 @@ export function ReaderSettingsPanel({
 }
 
 const styles = StyleSheet.create({
-  fontSizeBar: {
+  controlRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    height: 48,
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  menuEntry: {
+    flexGrow: 1,
+    flexBasis: 130,
+  },
+  fontControl: {
+    minHeight: 48,
+    justifyContent: 'center',
     borderRadius: 14,
     overflow: 'hidden',
+  },
+  fontSizeBar: {
+    flex: 3,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  fontPicker: {
+    flex: 2,
+  },
+  fontPickerButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 48,
+    paddingHorizontal: 10,
+    gap: 4,
+  },
+  fontName: {
+    flex: 1,
+    textAlign: 'right',
   },
   fontSizeButton: {
     flex: 1,
@@ -1501,7 +1603,7 @@ const styles = StyleSheet.create({
     height: 22,
   },
   fontSizeValue: {
-    width: 64,
+    width: 44,
     alignItems: 'center',
   },
   tabularNumber: {

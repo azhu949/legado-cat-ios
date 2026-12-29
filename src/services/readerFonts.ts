@@ -1,5 +1,5 @@
 import * as DocumentPicker from 'expo-document-picker';
-import { Paths } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 
 import type { ReaderFontRecord } from '@/theme/readerFonts';
@@ -11,7 +11,7 @@ import type { ReaderFontRecord } from '@/theme/readerFonts';
  * 交给 WebView 以 @font-face 注册，避免依赖系统是否内置该字体。
  */
 
-/** 单个字体文件上限：中文全字库通常 5~20MB，超过这个体积加载会明显卡顿 */
+/** 用户导入单个字体的体积上限。目录字体由下载服务单独校验。 */
 export const READER_FONT_MAX_BYTES = 12 * 1024 * 1024;
 
 const FONT_DIRECTORY_NAME = 'fonts';
@@ -59,7 +59,7 @@ export async function pickReaderFontFile(): Promise<PickReaderFontResult> {
       return { status: 'error', message: '请选择 TTF 或 OTF 格式的字体文件。' };
     }
 
-    if (typeof asset.size === 'number' && asset.size > READER_FONT_MAX_BYTES) {
+    if ((asset.size ?? new File(asset.uri).size) > READER_FONT_MAX_BYTES) {
       return { status: 'error', message: '字体文件不能超过 12MB。' };
     }
 
@@ -76,14 +76,25 @@ export async function pickReaderFontFile(): Promise<PickReaderFontResult> {
   }
 }
 
-/** 读取字体文件为 data URL，供 WebView 的 FontFace 直接使用 */
-export async function readReaderFontDataUrl(uri: string): Promise<string> {
-  const base64 = await FileSystem.readAsStringAsync(uri, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
-  const mime = uri.toLowerCase().endsWith('.otf') ? 'font/otf' : 'font/ttf';
-
-  return `data:${mime};base64,${base64}`;
+/** 每次最多传 512 KiB 的 base64，避免在 RN 中保留整份字库及其脚本副本。 */
+export async function readReaderFontChunks(
+  uri: string,
+  signal: AbortSignal,
+  onChunk: (base64: string, offset: number, size: number) => void,
+): Promise<void> {
+  const size = new File(uri).size;
+  const chunkSize = 384 * 1024;
+  for (let offset = 0; offset < size && !signal.aborted; offset += chunkSize) {
+    const length = Math.min(chunkSize, size - offset);
+    const base64 = await FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.Base64,
+      position: offset,
+      length,
+    });
+    if (signal.aborted) return;
+    if (base64.length !== Math.ceil(length / 3) * 4) throw new Error('字体文件读取不完整');
+    onChunk(base64, offset, size);
+  }
 }
 
 /** 删除已导入的字体文件；文件不存在时忽略 */

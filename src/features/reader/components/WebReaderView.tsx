@@ -21,6 +21,7 @@ import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 import type { HighlightColor, HighlightStyle } from '@/domain';
 import type { ChapterBlock } from '@/features/reader/utils/formatChapter';
+import { readReaderFontChunks } from '@/services/readerFonts';
 import {
   READER_CLICK_ACTION_DEFAULT,
   isReaderClickAction,
@@ -189,6 +190,8 @@ interface ReaderWebStyle {
   lineHeight: number;
   paddingHorizontal: number;
   paperInsets?: EdgeInsets;
+  /** 非仿真模式的自动阅读页脚在滚动/分页视口外占用的高度。 */
+  footerSpace: number;
   reportTurns: boolean;
   paragraphSpacing: number;
   /** 首行缩进字符数 */
@@ -262,9 +265,18 @@ interface WebReaderViewProps {
   paddingHorizontal: number;
   /** 整屏卷页时，正文避开系统安全区、页眉与页脚的距离。 */
   paperInsets?: EdgeInsets;
+  /** 非仿真模式在 WebView 内为自动阅读页脚及底边留出的高度。 */
+  footerSpace: number;
   /** null 表示隐藏对应区域。分页尚未完成时进度为空字符串，仍显示时间与电量。 */
   headerTitle: string | null;
   footerProgress: string | null;
+  /** 工具栏覆盖页脚时隐藏其内容，保留原有的正文高度。 */
+  footerCovered: boolean;
+  autoReadState: 'off' | 'running' | 'paused';
+  autoReadSeconds: number;
+  /** 与右侧进度条共用的下一次翻页时间（毫秒时间戳）。 */
+  autoReadDeadline: number | null;
+  onOpenAutoReadSettings: () => void;
   paragraphSpacing: number;
   firstLineIndent: number;
   fullJustify: boolean;
@@ -273,8 +285,8 @@ interface WebReaderViewProps {
   titleScale: number;
   titleWeight: number;
   fontFamily: string;
-  /** 导入字体的 data URL；null 表示没有导入 */
-  customFontData?: string | null;
+  /** 仅在本机读取选中字体的文件，空字符串使用系统字体 */
+  customFontUri?: string;
   /** 阅读背景图 data URL；null 表示没有背景图 */
   backgroundImageData?: string | null;
   palette: ReaderPalette;
@@ -348,8 +360,14 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
     lineHeight,
     paddingHorizontal,
     paperInsets,
+    footerSpace,
     headerTitle,
     footerProgress,
+    footerCovered,
+    autoReadState,
+    autoReadSeconds,
+    autoReadDeadline,
+    onOpenAutoReadSettings,
     paragraphSpacing,
     firstLineIndent,
     fullJustify,
@@ -358,7 +376,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
     titleScale,
     titleWeight,
     fontFamily,
-    customFontData = null,
+    customFontUri = '',
     backgroundImageData = null,
     palette,
     mode,
@@ -402,6 +420,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
   // 分页内部切换翻页动画不需要重新注入正文，只有分页/滚动切换才算换布局
   const layoutMode = mode === 'scroll' ? 'scroll' : 'paged';
   const reportTurns = Boolean(onTurn);
+  const autoReadActive = autoReadState !== 'off';
   const contentKey = `${chapterKey}|${String(startPage)}|${startRatio.toFixed(3)}|${layoutMode}`;
 
   const style = useMemo<ReaderWebStyle>(
@@ -415,6 +434,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       lineHeight: Math.ceil(fontSize * lineHeight),
       paddingHorizontal,
       paperInsets,
+      footerSpace,
       reportTurns,
       paragraphSpacing,
       firstLineIndent,
@@ -432,6 +452,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       lineHeight,
       paddingHorizontal,
       paperInsets,
+      footerSpace,
       reportTurns,
       palette.background,
       palette.mutedText,
@@ -485,44 +506,72 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
 
   // 页眉与页脚内容独立更新，时钟、电量或进度变化都不触发正文重排或中断卷页。
   const { clock, batteryLevel } = useReaderDeviceStatus(footerProgress !== null);
+  const visibleFooterProgress = footerCovered ? null : footerProgress;
+  const webFooter = Boolean(paperInsets) || autoReadActive;
+  const showAutoRead = autoReadActive && !footerCovered;
   const sendPaperStatus = useCallback(() => {
-    if (!readyRef.current || !paperInsets) return;
+    if (!readyRef.current) return;
     inject(
       `window.__reader.setPaperStatus(${toScriptArgument({
-        title: headerTitle,
-        progress: footerProgress,
+        title: paperInsets ? headerTitle : null,
+        progress: webFooter ? visibleFooterProgress : null,
+        autoRead: showAutoRead
+          ? {
+              paused: autoReadState === 'paused',
+              seconds: autoReadSeconds,
+              deadline: layoutMode === 'scroll' ? null : autoReadDeadline,
+              accent: palette.accent,
+            }
+          : null,
         clock,
         batteryLevel,
         height: PAGE_STATUS_HEIGHT,
         headerGap: PAGE_HEADER_GAP,
       })}); true;`,
     );
-  }, [batteryLevel, clock, footerProgress, headerTitle, inject, paperInsets]);
+  }, [
+    autoReadDeadline,
+    autoReadSeconds,
+    autoReadState,
+    batteryLevel,
+    clock,
+    headerTitle,
+    inject,
+    layoutMode,
+    palette.accent,
+    paperInsets,
+    showAutoRead,
+    visibleFooterProgress,
+    webFooter,
+  ]);
 
   useEffect(sendPaperStatus, [sendPaperStatus]);
 
-  // 导入字体只在变化或重新注入正文后下发，避免把大段 base64 反复送进 Web
-  const customFontRef = useRef<string | null>(customFontData);
+  // FontFace 属于 document，切章不需要重发字体。仅在字体变化或 WebView 启动时传输。
+  const fontTransfer = useRef<AbortController | null>(null);
 
   const sendCustomFont = useCallback(() => {
-    if (!readyRef.current) {
-      return;
-    }
+    if (!readyRef.current) return;
+    fontTransfer.current?.abort();
+    const clear = () => inject('window.__reader.clearCustomFont(); true;');
+    clear();
+    if (!customFontUri) return;
 
-    inject(`window.__reader.setCustomFont(${toScriptArgument(customFontRef.current)}); true;`);
-  }, [inject]);
+    const controller = new AbortController();
+    fontTransfer.current = controller;
+    void readReaderFontChunks(customFontUri, controller.signal, (chunk, offset, size) => {
+      inject(
+        `window.__reader.appendCustomFont(${toScriptArgument(chunk)},${offset},${size}); true;`,
+      );
+    }).catch(() => {
+      if (!controller.signal.aborted) clear();
+    });
+  }, [customFontUri, inject]);
 
   useEffect(() => {
-    customFontRef.current = customFontData;
-  }, [customFontData]);
-
-  useEffect(() => {
-    if (!readyRef.current) {
-      return;
-    }
-
     sendCustomFont();
-  }, [customFontData, sendCustomFont]);
+    return () => fontTransfer.current?.abort();
+  }, [sendCustomFont]);
 
   // 背景图只在变化或 WebView 重启时下发，避免把大段 base64 反复送进 Web
   const backgroundImageRef = useRef<string | null>(backgroundImageData);
@@ -903,7 +952,6 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
         // 正文注入会重建 DOM 并清空 Web 端状态，重新下发本章划线与标签高亮
         sendHighlights();
         sendTagMarks();
-        sendCustomFont();
         onReady?.();
         return;
       }
@@ -1047,6 +1095,11 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
         return;
       }
 
+      if (type === 'autoReadSettings' && showAutoRead && payload.contentKey === contentKey) {
+        onOpenAutoReadSettings();
+        return;
+      }
+
       if (type === 'chrome') {
         onToggleChrome();
         return;
@@ -1087,6 +1140,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       onBack,
       onBoundary,
       onLayoutInfo,
+      onOpenAutoReadSettings,
       onOpenImage,
       onOpenReview,
       onReady,
@@ -1107,6 +1161,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       sendContent,
       sendCustomFont,
       sendPaperStatus,
+      showAutoRead,
       sendHighlights,
       sendTagMarks,
     ],
@@ -1142,9 +1197,12 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
         style={{ backgroundColor: palette.background }}
         containerStyle={{ backgroundColor: palette.background }}
       />
-      {!paperInsets && footerProgress !== null ? (
+      {!webFooter && footerCovered && footerProgress !== null ? (
+        <View style={styles.footerPlaceholder} />
+      ) : null}
+      {!webFooter && visibleFooterProgress !== null ? (
         <ReaderPageFooter
-          progress={footerProgress}
+          progress={visibleFooterProgress}
           palette={palette}
           paddingHorizontal={paddingHorizontal}
           clock={clock}
@@ -1158,5 +1216,8 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  footerPlaceholder: {
+    height: PAGE_STATUS_HEIGHT,
   },
 });

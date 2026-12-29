@@ -154,7 +154,9 @@ interface SettingsRowProps {
   tone?: RowTone;
   disabled?: boolean;
   onPress?: () => void;
+  onLongPress?: () => void;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
 }
 
 /** 分组列表的一行；传入 onPress 时整行可点，按下有高亮 */
@@ -169,7 +171,9 @@ export function SettingsRow({
   tone = 'default',
   disabled = false,
   onPress,
+  onLongPress,
   accessibilityLabel,
+  accessibilityHint,
 }: SettingsRowProps) {
   const labelColor =
     tone === 'accent' ? colors.accent : tone === 'danger' ? colors.danger : colors.text;
@@ -219,8 +223,10 @@ export function SettingsRow({
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
       disabled={disabled}
       accessibilityRole="button"
+      accessibilityHint={accessibilityHint}
       accessibilityLabel={accessibilityLabel ?? (value ? `${label}，${value}` : label)}
       accessibilityState={checked === undefined ? { disabled } : { disabled, selected: checked }}
       style={({ pressed }) => [

@@ -104,7 +104,7 @@ export const READER_THEME_ORDER: readonly ReaderThemeKey[] = [
 /**
  * 解析阅读页最终使用的主题。
  *
- * 应用深色外观优先使用夜间配色，应用浅色外观下仍保留用户选择的阅读主题。
+ * 工具栏的临时选择仅在本次阅读生效。默认在应用深色时使用夜间配色，浅色时使用所选主题。
  * 当用户开启阅读器的系统外观开关时，显式的系统深色也会切到夜间配色，
  * 兼容用户将应用外观固定为浅色但希望阅读器跟随系统的场景。
  */
@@ -113,7 +113,9 @@ export function resolveEffectiveReaderTheme(
   appScheme: ColorSchemeName,
   followSystemAppearance: boolean,
   systemScheme: ColorSchemeName | null | undefined,
+  themeOverride: ReaderThemeKey | null = null,
 ): ReaderThemeKey {
+  if (themeOverride) return themeOverride;
   if (appScheme === 'dark' || (followSystemAppearance && systemScheme === 'dark')) {
     return 'night';
   }

@@ -43,7 +43,8 @@ export const READER_DOCUMENT = `<!doctype html>
   --paper-bottom: 0px;
   --paper-left: 0px;
   --paper-right: 0px;
-  --content-height: calc(100vh - var(--paper-top) - var(--paper-bottom));
+  --footer-space: 0px;
+  --content-height: calc(100vh - var(--paper-top) - var(--paper-bottom) - var(--footer-space));
   --column-gap: calc(var(--paper-left) + var(--paper-right));
   --tts-text: #b45309;
 }
@@ -69,7 +70,7 @@ body {
   left: 0;
   top: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--footer-space);
   overflow: hidden;
   background-color: var(--bg);
   background-image: linear-gradient(var(--bg-veil), var(--bg-veil)), var(--bg-image);
@@ -443,7 +444,7 @@ body {
   white-space: nowrap;
 }
 #stage.full-paper #paperHeader:not([hidden]),
-#stage.full-paper #paperFooter:not([hidden]) {
+#paperFooter:not([hidden]) {
   display: grid;
 }
 #paperHeader {
@@ -476,19 +477,93 @@ body {
   opacity: 0.5;
 }
 #paperFooter {
-  top: calc(100% - var(--paper-bottom));
+  top: calc(100% - var(--paper-bottom) - var(--footer-space));
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
 }
-#headerTitle, #footerProgress {
+#paperFooter.with-auto-read {
+  container-type: inline-size;
+  left: calc(var(--paper-left) + min(12px, var(--pad-x)));
+  right: calc(var(--paper-right) + min(12px, var(--pad-x)));
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 6px;
+}
+#footerAutoRead {
+  position: relative;
+  grid-column: 2;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: 600 12px/16px -apple-system, system-ui, sans-serif;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+/* 仅向底边留白扩展点击区，不拦截正文末行的触摸。 */
+#footerAutoRead::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: min(44px, calc(var(--paper-bottom) + var(--footer-space)));
+}
+#footerAutoRead:active {
+  opacity: 0.6;
+}
+#footerAutoRead .capsule {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+#footerAutoRead .capsule::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-top: 1.5px solid var(--muted);
+  border-left: 1.5px solid var(--muted);
+  transform: translateY(1px) rotate(45deg);
+}
+#autoReadRing {
+  transform: rotate(-90deg);
+}
+#autoReadRing[hidden] { display: none; }
+@keyframes autoReadCountdown {
+  from { stroke-dashoffset: 44; }
+  to { stroke-dashoffset: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #autoReadArc { animation: none !important; }
+}
+#headerTitle, #footerProgress, #footerChapter, #footerBook {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#footerDevice, #footerCharge:not([hidden]) {
+#footerBook:not(:empty)::before {
+  content: ' · ';
+}
+#footerDevice:not([hidden]), #footerCharge:not([hidden]) {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
+}
+/* 窄屏两侧各用两行，仍放在原有的页脚高度内。 */
+@container (max-width: 360px) {
+  #footerProgress, #footerDevice { line-height: 12px; }
+  #footerChapter, #footerBook { display: block; }
+  #footerBook:not(:empty)::before { content: none; }
+  #footerDevice:not([hidden]) {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0;
+  }
 }
 #footerBattery {
   position: relative;
@@ -603,7 +678,7 @@ body {
   left: 0;
   top: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--footer-space);
   overflow: hidden;
   pointer-events: none;
   z-index: 6;
@@ -662,21 +737,32 @@ body {
     </button>
     <span id="headerTitle" dir="auto"></span>
   </header>
-  <footer id="paperFooter" hidden>
-    <span id="footerProgress"></span>
-    <span id="footerDevice">
-      <span id="footerClock"></span>
-      <span id="footerCharge" hidden>
-        <span id="footerBattery" aria-hidden="true"><span id="footerFill"></span></span>
-        <span id="footerPercent"></span>
-      </span>
-    </span>
-  </footer>
   <div id="turn" aria-hidden="true" inert>
     <div id="turnBend"><div class="turn-ink"><div id="bendTrack"></div></div></div>
     <div id="turnBackFace"><div class="turn-ink"><div id="backTrack"></div></div></div>
   </div>
 </div>
+<!-- 与正文滚动区分离，仿真模式下仍在卷纸层下方。 -->
+<footer id="paperFooter" hidden>
+  <span id="footerProgress"><span id="footerChapter"></span><span id="footerBook"></span></span>
+  <button id="footerAutoRead" type="button" hidden>
+    <span class="capsule">
+      <svg id="autoReadRing" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"
+           fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="8" cy="8" r="7" opacity=".2"/>
+        <circle id="autoReadArc" cx="8" cy="8" r="7" stroke-dasharray="44"/>
+      </svg>
+      <span id="autoReadLabel"></span>
+    </span>
+  </button>
+  <span id="footerDevice">
+    <span id="footerClock"></span>
+    <span id="footerCharge" hidden>
+      <span id="footerBattery" aria-hidden="true"><span id="footerFill"></span></span>
+      <span id="footerPercent"></span>
+    </span>
+  </span>
+</footer>
 <div id="marks"><div id="mark-lines"></div></div>
 <script>
 (function () {
@@ -815,7 +901,8 @@ body {
   /** 正文内联标签的高亮区间，由 RN 按规则计算后下发 */
   var tagMarkState = { items: [] };
   var CUSTOM_FONT_FAMILY = 'ReadFlowCustomFont';
-  var customFontData = null;
+  var customFontVersion = 0;
+  var customFontBytes = null;
   var customFontFace = null;
   var imageWatchToken = 0;
   var imageLayoutTimer = null;
@@ -908,6 +995,37 @@ body {
     root.style.setProperty('--bg-image', data ? 'url("' + data + '")' : 'none');
   }
 
+  var autoReadButton = document.getElementById('footerAutoRead');
+  var countdownDeadline = 0;
+
+  // 进度环使用实际翻页的截止时间，时钟、电量等更新不重播动画。
+  function setAutoReadStatus(auto) {
+    autoReadButton.hidden = !auto;
+    if (!auto) {
+      countdownDeadline = 0;
+      return;
+    }
+
+    document.getElementById('autoReadLabel').textContent = auto.paused ? '已暂停·设置' : '自动阅读中·设置';
+    autoReadButton.setAttribute('aria-label',
+      auto.paused ? '自动阅读已暂停，打开自动阅读设置' : '自动阅读中，打开自动阅读设置');
+
+    var deadline = auto.paused ? 0 : auto.deadline;
+    var ring = document.getElementById('autoReadRing');
+    ring.toggleAttribute('hidden', !deadline);
+    ring.style.color = auto.accent;
+    if (deadline === countdownDeadline) return;
+    countdownDeadline = deadline;
+    if (!deadline) return;
+
+    var duration = auto.seconds * 1000;
+    var delay = clamp(deadline - Date.now() - duration, -duration, 0);
+    var arc = document.getElementById('autoReadArc');
+    arc.style.animation = 'none';
+    arc.getBoundingClientRect();
+    arc.style.animation = 'autoReadCountdown ' + duration + 'ms linear ' + delay + 'ms both';
+  }
+
   function setPaperStatus(info) {
     var header = document.getElementById('paperHeader');
     header.hidden = info.title === null;
@@ -916,10 +1034,16 @@ body {
     document.getElementById('headerTitle').textContent = info.title;
 
     var footer = document.getElementById('paperFooter');
-    footer.hidden = info.progress === null;
-    if (footer.hidden) return;
+    footer.hidden = info.progress === null && !info.autoRead;
+    footer.classList.toggle('with-auto-read', Boolean(info.autoRead));
     footer.style.height = info.height + 'px';
-    document.getElementById('footerProgress').textContent = info.progress;
+    setAutoReadStatus(info.autoRead);
+    document.getElementById('footerProgress').hidden = info.progress === null;
+    document.getElementById('footerDevice').hidden = info.progress === null;
+    if (info.progress === null) return;
+    var progress = info.progress.split(' · ');
+    document.getElementById('footerChapter').textContent = progress[0];
+    document.getElementById('footerBook').textContent = progress[1] || '';
     document.getElementById('footerClock').textContent = info.clock;
     var charge = document.getElementById('footerCharge');
     charge.hidden = typeof info.batteryLevel !== 'number';
@@ -936,6 +1060,7 @@ body {
     state.paperInsets = insets;
     state.reportTurns = Boolean(style.reportTurns);
     stage.classList.toggle('full-paper', Boolean(style.paperInsets));
+    root.style.setProperty('--footer-space', (style.footerSpace || 0) + 'px');
     root.style.setProperty('--paper-top', insets.top + 'px');
     root.style.setProperty('--paper-bottom', insets.bottom + 'px');
     root.style.setProperty('--paper-left', insets.left + 'px');
@@ -959,39 +1084,38 @@ body {
     root.style.setProperty('--tts-text', style.ttsText || '#b45309');
   }
 
-  /**
-   * 注册用户导入的字体。
-   * data 为完整 data URL；注册完成后重新排版一次，让正文用上新字体。
-   * 加载失败时保持回退字体，不影响阅读。
-   */
-  function applyCustomFont(data) {
-    if (!data) {
-      customFontData = null;
-
-      if (customFontFace) {
-        document.fonts.delete(customFontFace);
-        customFontFace = null;
-        layout(true);
-      }
-
-      return;
+  function clearCustomFont() {
+    ++customFontVersion;
+    customFontBytes = null;
+    if (customFontFace) {
+      document.fonts.delete(customFontFace);
+      customFontFace = null;
+      layout(true);
     }
+  }
 
-    if (data === customFontData) {
-      return;
+  // 在 WebView 内逐块解码到同一个缓冲区。切换字体会清空未完成的传输。
+  function appendCustomFont(chunk, offset, size) {
+    if (typeof FontFace !== 'function' || !document.fonts) return;
+    if (offset === 0) customFontBytes = new Uint8Array(size);
+    if (!customFontBytes || customFontBytes.length !== size) return;
+
+    var binary = atob(chunk);
+    for (var i = 0; i < binary.length; i++) {
+      customFontBytes[offset + i] = binary.charCodeAt(i);
     }
+    if (offset + binary.length !== size) return;
 
-    customFontData = data;
-
-    if (typeof FontFace !== 'function' || !document.fonts) {
-      return;
-    }
-
-    var face = new FontFace(CUSTOM_FONT_FAMILY, 'url("' + data + '")');
+    var version = customFontVersion;
+    var buffer = customFontBytes.buffer;
+    customFontBytes = null;
+    var face = new FontFace(CUSTOM_FONT_FAMILY, buffer);
 
     face
       .load()
       .then(function (loaded) {
+        // 切回系统或选了另一种字体后，丢弃迟到的加载结果。
+        if (version !== customFontVersion) return;
         if (customFontFace) {
           document.fonts.delete(customFontFace);
         }
@@ -3447,6 +3571,9 @@ body {
   document.getElementById('headerBack').addEventListener('click', function () {
     post({ type: 'headerBack', contentKey: state.contentKey });
   });
+  autoReadButton.addEventListener('click', function () {
+    if (!autoReadButton.hidden) post({ type: 'autoReadSettings', contentKey: state.contentKey });
+  });
   stage.addEventListener('touchstart', onTouchStart, { passive: true });
   stage.addEventListener('touchmove', onTouchMove, { passive: false });
   stage.addEventListener('touchend', onTouchEnd, { passive: true });
@@ -3638,10 +3765,8 @@ body {
       }
       layout(true);
     },
-    /** 下发导入字体：完整 data URL，null 表示清除 */
-    setCustomFont: function (data) {
-      applyCustomFont(data);
-    },
+    clearCustomFont: clearCustomFont,
+    appendCustomFont: appendCustomFont,
     /** 下发阅读背景图：完整 data URL，null 表示清除 */
     setBackgroundImage: function (data) {
       applyBackgroundImage(data);

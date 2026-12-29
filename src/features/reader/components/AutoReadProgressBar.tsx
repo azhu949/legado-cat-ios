@@ -2,7 +2,7 @@
  * 自动阅读倒计时进度条（右侧竖向）。
  *
  * 只在分页方式的自动阅读中显示：贴屏幕右缘、正文外侧，
- * 从顶部向下填充，每次翻页后由父级用 key 重新挂载，计时归零重走。
+ * 从顶部向下填充，与页脚进度环使用同一个翻页截止时间。
  * 用 native driver 的 translateY 动画，不会像逐帧改宽度那样顿。
  */
 
@@ -10,6 +10,7 @@ import { useEffect, useMemo } from 'react';
 import { Animated, Easing, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 interface AutoReadProgressBarProps {
+  deadline: number;
   /** 从 0 走到 1 的总时长 */
   durationMs: number;
   color: string;
@@ -23,6 +24,7 @@ interface AutoReadProgressBarProps {
 }
 
 export function AutoReadProgressBar({
+  deadline,
   durationMs,
   color,
   trackColor,
@@ -35,11 +37,13 @@ export function AutoReadProgressBar({
   const progress = useMemo(() => new Animated.Value(0), []);
 
   useEffect(() => {
-    progress.setValue(0);
+    const remaining = Math.max(0, Math.min(durationMs, deadline - Date.now()));
+    progress.setValue(1 - remaining / durationMs);
+    if (remaining === 0) return;
 
     const animation = Animated.timing(progress, {
       toValue: 1,
-      duration: Math.max(200, durationMs),
+      duration: remaining,
       easing: Easing.linear,
       useNativeDriver: true,
     });
@@ -47,7 +51,7 @@ export function AutoReadProgressBar({
     animation.start();
 
     return () => animation.stop();
-  }, [durationMs, progress]);
+  }, [deadline, durationMs, progress]);
 
   return (
     <View

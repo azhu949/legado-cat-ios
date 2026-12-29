@@ -1,5 +1,6 @@
 import { createRepositories, getDatabase } from '@/database';
 import { normalizeEdgeVoiceId } from '@/features/reader/tts/edgeVoices';
+import { isReaderFontDownloaded, READER_FONT_CATALOG } from '@/services/readerFontDownloads';
 import {
   getBackgroundFileNameFromUri,
   resolveManagedBackgroundUri,
@@ -37,6 +38,7 @@ import {
   type ReaderScreenOrientation,
 } from '@/theme/readerScreenOrientation';
 import {
+  READER_TOOLBAR_LAYOUT_VERSION,
   normalizeReaderToolbarLayout,
   type ReaderBottomToolbarAction,
   type ReaderTopToolbarAction,
@@ -125,7 +127,7 @@ export interface PersistedReaderSettings {
   titleScale: number;
   /** 标题字重 */
   titleWeight: PersistedTitleWeight;
-  /** 当前字体：'system' 或导入字体的 id */
+  /** 当前字体：'system' 或下载、导入字体的 id */
   fontFamily: string;
   /** 用户导入的字体列表 */
   customFonts: ReaderFontRecord[];
@@ -269,6 +271,7 @@ function parseCustomFonts(value: Record<string, unknown>): ReaderFontRecord[] {
 
         if (
           typeof record.id !== 'string' ||
+          READER_FONT_CATALOG.some((font) => font.id === record.id) ||
           typeof record.name !== 'string' ||
           typeof record.uri !== 'string' ||
           record.uri.length === 0
@@ -464,6 +467,13 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
       return null;
     }
 
+    const customFonts = parseCustomFonts(value);
+    const catalogFont = READER_FONT_CATALOG.find((font) => font.id === value.fontFamily);
+    // 旧设置可能选中了已下架的字体。只恢复可用的目录字体或仍在导入列表中的字体。
+    const fontFamily =
+      catalogFont && isReaderFontDownloaded(catalogFont)
+        ? catalogFont.id
+        : (customFonts.find((font) => font.id === value.fontFamily)?.id ?? READER_SYSTEM_FONT_ID);
     const customThemes = parseCustomThemes(value);
     const activeCustomThemeId =
       typeof value.activeCustomThemeId === 'string' &&
@@ -485,6 +495,7 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
     const toolbarLayout = normalizeReaderToolbarLayout(
       value.toolbarTopActions,
       value.toolbarBottomActions,
+      value.toolbarLayoutVersion,
     );
 
     return {
@@ -508,8 +519,8 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
         value.titleWeight === 700
           ? value.titleWeight
           : 600,
-      fontFamily: typeof value.fontFamily === 'string' ? value.fontFamily : READER_SYSTEM_FONT_ID,
-      customFonts: parseCustomFonts(value),
+      fontFamily,
+      customFonts,
       theme: isOneOf(READER_THEMES, value.theme) ? value.theme : DEFAULT_READER_THEME,
       customThemes,
       activeCustomThemeId,
@@ -576,6 +587,7 @@ export async function saveReaderSettings(settings: PersistedReaderSettings): Pro
     const persisted = {
       ...settings,
       autoReadModeVersion: AUTO_READ_MODE_VERSION,
+      toolbarLayoutVersion: READER_TOOLBAR_LAYOUT_VERSION,
       backgroundImageUri: getBackgroundFileNameFromUri(settings.backgroundImageUri) ?? '',
     };
 

@@ -7,39 +7,30 @@
 
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import {
+  ReaderPanelSlider,
   ReaderSegmentedControl,
   SettingsGroup,
-  SettingsSliderRow,
-  useReaderPanelColors,
+  SettingsRow,
+  type ReaderPanelColors,
 } from '@/features/reader/components/ReaderSettingsControls';
-import {
-  ReaderSettingsSheet,
-  useReaderSettingsPages,
-} from '@/features/reader/components/ReaderSettingsSheet';
 import {
   AUTO_READ_MODE_LABELS,
   AUTO_READ_MODE_ORDER,
   AUTO_READ_SECONDS_RANGE,
-  READER_MODE_LABELS,
   SLEEP_TIMER_OPTIONS,
   type AutoReadMode,
-  type ReaderMode,
 } from '@/stores/readerSettingsStore';
-import type { ReaderPalette } from '@/theme/readerTheme';
 
-interface AutoReadPanelProps {
+export interface AutoReadSettingsContentProps {
   visible: boolean;
-  palette: ReaderPalette;
-  bottomInset: number;
-  accent: string;
-  active: boolean;
-  paused: boolean;
+  colors: ReaderPanelColors;
+  state: 'off' | 'running' | 'paused';
   mode: AutoReadMode;
-  manualMode: ReaderMode;
+  scrolling: boolean;
   /** 翻页间隔秒数；滚动方式下表示滚完一屏的秒数 */
   seconds: number;
   /** 当前选择的睡眠定时分钟数，0 表示关闭 */
@@ -51,17 +42,16 @@ interface AutoReadPanelProps {
   onModeChange: (mode: AutoReadMode) => void;
   onSecondsChange: (seconds: number) => void;
   onSleepChange: (minutes: number) => void;
-  onClose: () => void;
 }
 
 const MODE_SEGMENTS = AUTO_READ_MODE_ORDER.map((value) => ({
   value,
-  label: AUTO_READ_MODE_LABELS[value],
+  label: value === 'follow' ? '跟随手动' : AUTO_READ_MODE_LABELS[value],
 }));
 
 const TIMER_SEGMENTS = [
   { value: 0, label: '关闭' },
-  ...SLEEP_TIMER_OPTIONS.map((value) => ({ value, label: `${value} 分钟` })),
+  ...SLEEP_TIMER_OPTIONS.map((value) => ({ value, label: `${value} 分` })),
 ];
 
 /** 只在面板可见且定时器开启时刷新，避免关闭面板后产生无意义的渲染。 */
@@ -71,9 +61,10 @@ function AutoReadSleepTimer({
   sleepMinutes,
   sleepUntil,
   onSleepChange,
-}: Pick<AutoReadPanelProps, 'visible' | 'sleepMinutes' | 'sleepUntil' | 'onSleepChange'> & {
-  colors: ReturnType<typeof useReaderPanelColors>;
-}) {
+}: Pick<
+  AutoReadSettingsContentProps,
+  'visible' | 'colors' | 'sleepMinutes' | 'sleepUntil' | 'onSleepChange'
+>) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -89,35 +80,29 @@ function AutoReadSleepTimer({
     sleepUntil === null ? 0 : Math.max(0, Math.ceil((sleepUntil - now) / 60_000));
 
   return (
-    <SettingsGroup
-      colors={colors}
-      inset={false}
-      header="自动停止"
-      footer={
-        sleepUntil === null
-          ? '到时间后会停止自动阅读与朗读。'
-          : `剩余约 ${remainingMinutes} 分钟，到时间后停止自动阅读与朗读。`
-      }
-    >
+    <View style={styles.row}>
+      <AppText variant="callout" style={{ color: colors.text }}>
+        {sleepUntil === null ? '定时停止' : `剩余 ${remainingMinutes} 分`}
+      </AppText>
       <ReaderSegmentedControl
+        style={styles.timer}
         colors={colors}
         options={TIMER_SEGMENTS}
         value={sleepMinutes}
         onChange={onSleepChange}
-        accessibilityLabel="自动阅读定时"
+        accessibilityLabel="定时停止自动阅读和朗读"
       />
-    </SettingsGroup>
+    </View>
   );
 }
 
-export function AutoReadPanel({
+/** 自动阅读设置页内容。 */
+export function AutoReadSettingsContent({
   visible,
-  palette,
-  bottomInset,
-  active,
-  paused,
+  colors,
+  state,
   mode,
-  manualMode,
+  scrolling,
   seconds,
   sleepMinutes,
   sleepUntil,
@@ -126,120 +111,115 @@ export function AutoReadPanel({
   onModeChange,
   onSecondsChange,
   onSleepChange,
-  onClose,
-}: AutoReadPanelProps) {
-  const colors = useReaderPanelColors(palette);
-  const { navigation } = useReaderSettingsPages(visible, 'main');
-  const playbackLabel = active ? (paused ? '继续' : '暂停') : '开始自动阅读';
-  const scrolling = (mode === 'follow' ? manualMode : mode) === 'scroll';
-  const modeDescription =
-    mode === 'follow'
-      ? `跟随手动阅读设置，当前为${READER_MODE_LABELS[manualMode]}。`
-      : `仅在自动阅读时生效，手动阅读仍为${READER_MODE_LABELS[manualMode]}。`;
+}: AutoReadSettingsContentProps) {
+  const paused = state === 'paused';
+  const intervalLabel = scrolling ? '滚动一屏' : '翻页间隔';
 
   return (
-    <ReaderSettingsSheet
-      visible={visible}
-      palette={palette}
-      colors={colors}
-      bottomInset={bottomInset}
-      title="自动阅读"
-      closeLabel="关闭自动阅读设置"
-      pageKey="auto-read"
-      layout="main"
-      navigation={navigation}
-      onClose={onClose}
-    >
-      <View style={styles.playbackRow}>
-        <Pressable
-          onPress={active ? onTogglePause : onToggle}
-          accessibilityRole="button"
-          accessibilityLabel={active ? `${playbackLabel}自动阅读` : playbackLabel}
-          style={({ pressed }) => [
-            styles.playback,
-            { backgroundColor: colors.text },
-            pressed && styles.pressed,
-          ]}
-        >
-          <SymbolView
-            name={active && !paused ? 'pause.fill' : 'play.fill'}
-            size={16}
-            tintColor={palette.background}
-          />
-          <AppText variant="headline" style={{ color: palette.background }}>
-            {playbackLabel}
-          </AppText>
-        </Pressable>
-        {active ? (
-          <Pressable
-            onPress={onToggle}
-            accessibilityRole="button"
-            accessibilityLabel="停止自动阅读"
-            style={({ pressed }) => [
-              styles.playback,
-              { backgroundColor: colors.control },
-              pressed && styles.pressed,
-            ]}
-          >
-            <SymbolView name="stop.fill" size={16} tintColor={colors.danger} />
-            <AppText variant="headline" style={{ color: colors.text }}>
-              停止
-            </AppText>
-          </Pressable>
-        ) : null}
-      </View>
-
-      <SettingsGroup colors={colors} header="翻页方式" footer={modeDescription} inset={false}>
-        <ReaderSegmentedControl
-          colors={colors}
-          options={MODE_SEGMENTS}
-          value={mode}
-          onChange={onModeChange}
-          accessibilityLabel="自动阅读方式"
-        />
-      </SettingsGroup>
-
-      <SettingsGroup
+    <View style={styles.content}>
+      <ReaderSegmentedControl
         colors={colors}
-        inset={false}
-        header={scrolling ? '滚动速度' : '翻页间隔'}
-        footer={scrolling ? '读到章末自动进入下一章。' : '翻页前显示进度，读到章末自动进入下一章。'}
-      >
-        <SettingsSliderRow
+        options={MODE_SEGMENTS}
+        value={mode}
+        onChange={onModeChange}
+        accessibilityLabel="自动阅读方式"
+      />
+
+      <View style={styles.row}>
+        <AppText variant="callout" style={{ color: colors.text }}>
+          {intervalLabel}
+        </AppText>
+        <ReaderPanelSlider
           colors={colors}
-          label={scrolling ? '滚动一屏' : '翻页间隔'}
+          accessibilityLabel={`${intervalLabel}（秒）`}
           value={seconds}
-          valueText={`${seconds} 秒`}
           {...AUTO_READ_SECONDS_RANGE}
           onPreview={onSecondsChange}
           onCommit={onSecondsChange}
         />
-      </SettingsGroup>
+        <AppText variant="callout" style={[styles.seconds, { color: colors.secondary }]}>
+          {seconds} 秒
+        </AppText>
+      </View>
 
       <AutoReadSleepTimer
-        key={sleepUntil}
+        key={visible ? sleepUntil : null}
         visible={visible}
         colors={colors}
         sleepMinutes={sleepMinutes}
         sleepUntil={sleepUntil}
         onSleepChange={onSleepChange}
       />
-    </ReaderSettingsSheet>
+
+      {state === 'off' ? (
+        <SettingsGroup colors={colors}>
+          <SettingsRow
+            colors={colors}
+            label="开始自动阅读"
+            tone="accent"
+            leading={<SymbolView name="play.fill" size={18} tintColor={colors.accent} />}
+            onPress={onToggle}
+          />
+        </SettingsGroup>
+      ) : (
+        <View style={styles.row}>
+          <View style={styles.pauseAction}>
+            <SettingsGroup colors={colors}>
+              <SettingsRow
+                colors={colors}
+                label={paused ? '继续' : '暂停'}
+                accessibilityLabel={paused ? '继续自动阅读' : '暂停自动阅读'}
+                leading={
+                  <SymbolView
+                    name={paused ? 'play.fill' : 'pause.fill'}
+                    size={18}
+                    tintColor={colors.accent}
+                  />
+                }
+                tone="accent"
+                onPress={onTogglePause}
+              />
+            </SettingsGroup>
+          </View>
+          <View style={styles.exitAction}>
+            <SettingsGroup colors={colors}>
+              <SettingsRow
+                colors={colors}
+                label="退出自动阅读"
+                tone="danger"
+                leading={<SymbolView name="stop.fill" size={18} tintColor={colors.danger} />}
+                onPress={onToggle}
+              />
+            </SettingsGroup>
+          </View>
+        </View>
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  playbackRow: { flexDirection: 'row', gap: 8 },
-  playback: {
-    flex: 1,
-    flexDirection: 'row',
-    gap: 8,
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 14,
+  content: {
+    gap: 10,
   },
-  pressed: {
-    opacity: 0.6,
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 44,
+  },
+  seconds: {
+    minWidth: 44,
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+  },
+  timer: {
+    flex: 1,
+  },
+  pauseAction: {
+    flex: 2,
+  },
+  exitAction: {
+    flex: 3,
   },
 });

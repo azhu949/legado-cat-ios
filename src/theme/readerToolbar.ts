@@ -6,8 +6,10 @@
 export type ReaderToolbarGroup = 'top' | 'bottom';
 export type ReaderTopToolbarAction =
   'refresh' | 'switchSource' | 'favorite' | 'bookmark' | 'replace';
-export type ReaderBottomToolbarAction = 'catalog' | 'tts' | 'typesetting' | 'autoRead';
+export type ReaderBottomToolbarAction = 'catalog' | 'tts' | 'typesetting' | 'themeToggle';
 export type ReaderToolbarAction = ReaderTopToolbarAction | ReaderBottomToolbarAction;
+
+export const READER_TOOLBAR_LAYOUT_VERSION = 2;
 
 export const READER_TOP_TOOLBAR_ACTIONS: readonly ReaderTopToolbarAction[] = [
   'refresh',
@@ -20,8 +22,8 @@ export const READER_TOP_TOOLBAR_ACTIONS: readonly ReaderTopToolbarAction[] = [
 export const READER_BOTTOM_TOOLBAR_ACTIONS: readonly ReaderBottomToolbarAction[] = [
   'catalog',
   'tts',
+  'themeToggle',
   'typesetting',
-  'autoRead',
 ];
 
 export const READER_TOOLBAR_ACTION_LABELS: Record<ReaderToolbarAction, string> = {
@@ -32,7 +34,7 @@ export const READER_TOOLBAR_ACTION_LABELS: Record<ReaderToolbarAction, string> =
   catalog: '目录',
   tts: '朗读',
   typesetting: '外观',
-  autoRead: '自动',
+  themeToggle: '夜间/白天',
   replace: '净化',
 };
 
@@ -86,7 +88,7 @@ export function normalizeReaderTopToolbarActions(value: unknown): ReaderTopToolb
   return uniqueValid(value, READER_TOP_TOOLBAR_ACTIONS);
 }
 
-/** 底栏固定保留的按钮：外观是阅读设置的唯一入口，不允许隐藏 */
+/** 底栏最右侧固定保留的按钮，不能隐藏或移动。 */
 export const READER_FIXED_BOTTOM_TOOLBAR_ACTIONS: readonly ReaderBottomToolbarAction[] = [
   'typesetting',
 ];
@@ -103,13 +105,8 @@ export function normalizeReaderBottomToolbarActions(value: unknown): ReaderBotto
     return [...READER_BOTTOM_TOOLBAR_DEFAULT];
   }
 
-  for (const fixed of READER_FIXED_BOTTOM_TOOLBAR_ACTIONS) {
-    if (!result.includes(fixed)) {
-      result.push(fixed);
-    }
-  }
-
-  return result;
+  const movable = result.filter((action) => !READER_FIXED_BOTTOM_TOOLBAR_ACTIONS.includes(action));
+  return [...movable, ...READER_FIXED_BOTTOM_TOOLBAR_ACTIONS];
 }
 
 /**
@@ -119,6 +116,7 @@ export function normalizeReaderBottomToolbarActions(value: unknown): ReaderBotto
 export function normalizeReaderToolbarLayout(
   topValue: unknown,
   bottomValue: unknown,
+  version?: unknown,
 ): { top: ReaderTopToolbarAction[]; bottom: ReaderBottomToolbarAction[] } {
   const top = normalizeReaderTopToolbarActions(topValue);
   const legacyReplaceInBottom = Array.isArray(bottomValue) && bottomValue.includes('replace');
@@ -133,8 +131,15 @@ export function normalizeReaderToolbarLayout(
     }
   }
 
-  return {
-    top,
-    bottom: normalizeReaderBottomToolbarActions(bottomValue),
-  };
+  // 旧版夜间切换独立显示，隐藏「自动」不应连带隐藏它。新版允许单独隐藏。
+  const legacy = typeof version !== 'number' || version < READER_TOOLBAR_LAYOUT_VERSION;
+  if (legacy && Array.isArray(bottomValue) && !bottomValue.includes('themeToggle')) {
+    const migrated = bottomValue.map((action) => (action === 'autoRead' ? 'themeToggle' : action));
+    if (migrated.some(isReaderBottomToolbarAction) && !migrated.includes('themeToggle')) {
+      migrated.push('themeToggle');
+    }
+    return { top, bottom: normalizeReaderBottomToolbarActions(migrated) };
+  }
+
+  return { top, bottom: normalizeReaderBottomToolbarActions(bottomValue) };
 }

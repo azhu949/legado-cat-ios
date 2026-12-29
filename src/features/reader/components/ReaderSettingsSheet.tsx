@@ -32,7 +32,12 @@ const PAGE_TRANSITION_DURATION = 220;
 const PAGE_TRANSITION_OFFSET = 24;
 
 /** 阅读设置和朗读设置共用的面板导航，关闭动画结束前保留当前页。 */
-export function useReaderSettingsPages<Page>(visible: boolean, initialPage: Page) {
+export function useReaderSettingsPages<Page>(
+  visible: boolean,
+  initialPage: Page,
+  shouldSlide: (from: Page, to: Page) => boolean = () => true,
+  reduceMotion = false,
+) {
   /** 页面栈，最后一项是当前页；首项固定为首页 */
   const [stack, setStack] = useState<readonly Page[]>([initialPage]);
   /** 上一次渲染时的 visible；重新打开时回到首页，不在关闭动画途中切换内容 */
@@ -45,13 +50,23 @@ export function useReaderSettingsPages<Page>(visible: boolean, initialPage: Page
 
     if (visible) {
       setStack([initialPage]);
+      transition.stopAnimation();
+      transition.setValue(1);
     }
   }
 
   const page = stack[stack.length - 1] ?? initialPage;
 
-  const startTransition = (direction: 1 | -1) => {
+  const startTransition = (direction: 1 | -1, slide: boolean) => {
     setTransitionDirection(direction);
+
+    transition.stopAnimation();
+
+    if (!slide || reduceMotion) {
+      transition.setValue(1);
+      return;
+    }
+
     transition.setValue(0);
     Animated.timing(transition, {
       toValue: 1,
@@ -62,7 +77,8 @@ export function useReaderSettingsPages<Page>(visible: boolean, initialPage: Page
   };
 
   const pushPage = (next: Page) => {
-    startTransition(1);
+    const current = stack[stack.length - 1] ?? initialPage;
+    startTransition(1, shouldSlide(current, next));
     setStack((current) => [...current, next]);
   };
 
@@ -71,7 +87,9 @@ export function useReaderSettingsPages<Page>(visible: boolean, initialPage: Page
       return;
     }
 
-    startTransition(-1);
+    const current = stack[stack.length - 1] ?? initialPage;
+    const previous = stack[stack.length - 2] ?? initialPage;
+    startTransition(-1, shouldSlide(current, previous));
     setStack((current) => current.slice(0, -1));
   };
 
@@ -86,53 +104,120 @@ export function useReaderSettingsPages<Page>(visible: boolean, initialPage: Page
   };
 }
 
-interface ReaderSettingsSheetProps {
+type ReaderSettingsSheetProps = {
   visible: boolean;
-  palette: ReaderPalette;
   colors: ReaderPanelColors;
-  bottomInset: number;
-  title: string;
-  closeLabel: string;
   pageKey: string;
-  /** 首页间距紧凑，首页和短菜单按内容收缩，设置列表固定高度。 */
-  layout: 'main' | 'menu' | 'list';
+  /** 首页和短菜单按内容收缩，选择器独占底栏，设置列表固定高度。 */
+  layout: 'main' | 'menu' | 'picker' | 'list';
   navigation: {
     onBack?: () => void;
     transition: Animated.Value;
     transitionDirection: 1 | -1;
   };
-  onClose: () => void;
   children: ReactNode;
-}
+} & (
+  | { presentation: 'embedded'; title: string | null }
+  | {
+      presentation?: 'modal';
+      title: string;
+      palette: ReaderPalette;
+      bottomInset: number;
+      closeLabel: string;
+      onClose: () => void;
+    }
+);
 
-/** 跟随阅读主题的悬浮玻璃面板，固定标题栏，切换页面时内容回到顶部。 */
-export function ReaderSettingsSheet({
-  visible,
-  palette,
-  colors,
-  bottomInset,
-  title,
-  closeLabel,
-  pageKey,
-  layout,
-  navigation: { onBack, transition, transitionDirection },
-  onClose,
-  children,
-}: ReaderSettingsSheetProps) {
+/** 内嵌首页直接显示设置项，子页保留返回导航，独立弹窗另有关闭按钮。 */
+export function ReaderSettingsSheet(props: ReaderSettingsSheetProps) {
+  const { visible, colors, title, pageKey, layout, navigation, children } = props;
+  const { onBack, transition, transitionDirection } = navigation;
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const panelBottom = Math.max(bottomInset - theme.spacing.md, theme.spacing.md);
+  const embedded = props.presentation === 'embedded';
+  const collapseOnBack = layout === 'picker' || (embedded && layout === 'menu');
+  const panelBottom = embedded
+    ? 0
+    : Math.max(props.bottomInset - theme.spacing.md, theme.spacing.md);
   const panelMaxHeight = Math.round(
     Math.min(
       windowHeight * PANEL_MAX_HEIGHT_RATIO,
       windowHeight - insets.top - panelBottom - theme.spacing.xl,
     ),
   );
+  const panelSize = layout === 'list' ? { height: panelMaxHeight } : { maxHeight: panelMaxHeight };
   const translateX = transition.interpolate({
     inputRange: [0, 1],
     outputRange: [transitionDirection * PAGE_TRANSITION_OFFSET, 0],
   });
+
+  const panelContent = (
+    <Animated.View style={[styles.page, { opacity: transition, transform: [{ translateX }] }]}>
+      {title !== null ? (
+        <View style={styles.header}>
+          <View style={styles.headerSide}>
+            {onBack ? (
+              <PanelCircleButton
+                colors={colors}
+                symbol={collapseOnBack ? 'chevron.down' : 'chevron.left'}
+                label="返回"
+                onPress={onBack}
+              />
+            ) : null}
+          </View>
+
+          <AppText
+            variant="headline"
+            numberOfLines={1}
+            accessibilityRole="header"
+            style={[styles.headerTitle, { color: colors.text }]}
+          >
+            {title}
+          </AppText>
+
+          <View style={[styles.headerSide, styles.headerSideEnd]}>
+            {!embedded ? (
+              <PanelCircleButton
+                colors={colors}
+                symbol="xmark"
+                label={props.closeLabel}
+                onPress={props.onClose}
+              />
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+
+      <ScrollView
+        key={pageKey}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.pageContent,
+          (!embedded || layout === 'picker') && styles.standaloneContent,
+          layout === 'main' ? styles.mainContent : styles.listContent,
+        ]}
+      >
+        {children}
+      </ScrollView>
+    </Animated.View>
+  );
+
+  if (embedded) {
+    return visible ? <View style={[styles.embeddedPanel, panelSize]}>{panelContent}</View> : null;
+  }
+
+  const { palette, onClose } = props;
+  const panel = (
+    <ReaderGlass
+      dark={colors.dark}
+      veil={buildReaderToolbarVeil(palette.background, 0.6)}
+      borderColor={palette.separator}
+      style={[styles.panel, panelSize]}
+    >
+      {panelContent}
+    </ReaderGlass>
+  );
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -150,61 +235,7 @@ export function ReaderSettingsSheet({
             },
           ]}
         >
-          <ReaderGlass
-            dark={colors.dark}
-            veil={buildReaderToolbarVeil(palette.background, 0.6)}
-            borderColor={palette.separator}
-            style={[
-              styles.panel,
-              layout !== 'list' ? { maxHeight: panelMaxHeight } : { height: panelMaxHeight },
-            ]}
-          >
-            <Animated.View
-              style={[styles.page, { opacity: transition, transform: [{ translateX }] }]}
-            >
-              <View style={styles.header}>
-                <View style={styles.headerSide}>
-                  {onBack ? (
-                    <PanelCircleButton
-                      colors={colors}
-                      symbol="chevron.left"
-                      label="返回"
-                      onPress={onBack}
-                    />
-                  ) : null}
-                </View>
-
-                <AppText
-                  variant="headline"
-                  numberOfLines={1}
-                  accessibilityRole="header"
-                  style={[styles.headerTitle, { color: colors.text }]}
-                >
-                  {title}
-                </AppText>
-
-                <View style={[styles.headerSide, styles.headerSideEnd]}>
-                  <PanelCircleButton
-                    colors={colors}
-                    symbol="xmark"
-                    label={closeLabel}
-                    onPress={onClose}
-                  />
-                </View>
-              </View>
-
-              <ScrollView
-                key={pageKey}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={[
-                  styles.pageContent,
-                  layout === 'main' ? styles.mainContent : styles.listContent,
-                ]}
-              >
-                {children}
-              </ScrollView>
-            </Animated.View>
-          </ReaderGlass>
+          {panel}
         </View>
       </View>
     </Modal>
@@ -223,6 +254,10 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: PANEL_MAX_WIDTH,
     borderRadius: PANEL_RADIUS,
+    overflow: 'hidden',
+  },
+  embeddedPanel: {
+    flexShrink: 1,
     overflow: 'hidden',
   },
   page: {
@@ -248,6 +283,8 @@ const styles = StyleSheet.create({
   },
   pageContent: {
     paddingHorizontal: 16,
+  },
+  standaloneContent: {
     paddingBottom: 18,
   },
   mainContent: {
