@@ -1,5 +1,6 @@
 import { createRepositories, getDatabase } from '@/database';
 import { normalizeEdgeVoiceId } from '@/features/reader/tts/edgeVoices';
+import { normalizeMimoVoiceId } from '@/features/reader/tts/mimoVoices';
 import { isReaderFontDownloaded, READER_FONT_CATALOG } from '@/services/readerFontDownloads';
 import {
   getBackgroundFileNameFromUri,
@@ -56,7 +57,7 @@ export type PersistedReaderTheme =
   'paper' | 'sepia' | 'night' | 'green' | 'wechat' | 'blue' | 'purple' | 'brown' | 'ink' | 'custom';
 export const READER_AUTO_READ_MODES = ['follow', 'scroll', 'cover', 'direct'] as const;
 export type PersistedAutoReadMode = (typeof READER_AUTO_READ_MODES)[number];
-export type PersistedSpeechEngine = 'system' | 'edge' | 'http';
+export type PersistedSpeechEngine = 'system' | 'edge' | 'mimo' | 'http';
 export type PersistedHttpTtsMethod = 'GET' | 'POST';
 export type PersistedFirstLineIndent = 0 | 2 | 4;
 export type PersistedTitleWeight = 400 | 500 | 600 | 700;
@@ -192,12 +193,13 @@ export interface PersistedReaderSettings {
   pageTurnVibration: boolean;
   /** 用户主动翻页成功时播放内置翻页音效 */
   pageTurnSound: boolean;
-  /** 朗读引擎：系统语音、Edge 在线语音或自定义 HTTP 接口 */
+  /** 朗读引擎：系统语音、Edge、小米 MiMo 或自定义 HTTP 接口 */
   speechEngine: PersistedSpeechEngine;
   /** 选中的系统音色标识，空串表示自动选择中文音色 */
   speechVoiceId: string;
   /** Edge 在线语音音色标识 */
   edgeVoiceId: string;
+  mimoVoiceId: string;
   /** 自定义 HTTP TTS 引擎列表 */
   httpTtsEngines: PersistedHttpTtsEngine[];
   /** 当前选中的 HTTP TTS 引擎 id，空串表示未选择 */
@@ -235,7 +237,7 @@ const READER_THEMES: readonly PersistedReaderTheme[] = [
 const HEX_COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 // 旧版会把默认的滚动也写入偏好，只有新版保存的滚动才是独立选择。
 const AUTO_READ_MODE_VERSION = 2;
-const SPEECH_ENGINES: readonly PersistedSpeechEngine[] = ['system', 'edge', 'http'];
+const SPEECH_ENGINES: readonly PersistedSpeechEngine[] = ['system', 'edge', 'mimo', 'http'];
 const HTTP_TTS_METHODS: readonly PersistedHttpTtsMethod[] = ['GET', 'POST'];
 const SHELF_VIEW_MODES: readonly PersistedShelfViewMode[] = ['grid', 'list'];
 const SHELF_SORT_KEYS: readonly PersistedShelfSortKey[] = [
@@ -572,6 +574,7 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
       speechEngine: isOneOf(SPEECH_ENGINES, value.speechEngine) ? value.speechEngine : 'system',
       speechVoiceId: typeof value.speechVoiceId === 'string' ? value.speechVoiceId : '',
       edgeVoiceId: normalizeEdgeVoiceId(value.edgeVoiceId),
+      mimoVoiceId: normalizeMimoVoiceId(value.mimoVoiceId),
       httpTtsEngines,
       httpTtsEngineId,
     };

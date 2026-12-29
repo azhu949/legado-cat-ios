@@ -32,6 +32,7 @@ import {
 } from '@/features/reader/components/TtsPlaybackControls';
 import type { ReaderTtsParagraph } from '@/features/reader/tts/useReaderTts';
 import { formatVideoTime } from '@/features/reader/utils/videoSource';
+import { typography } from '@/theme';
 
 interface TtsFullscreenProps extends TtsPlaybackProps {
   book: Book;
@@ -108,10 +109,20 @@ function Transcript({ paragraphs, paragraph, palette }: TtsFullscreenProps) {
 
 function CoverPages(props: TtsFullscreenProps) {
   const { book, palette, chapterIndex } = props;
+  const colors = useReaderPanelColors(palette);
+  const { fontScale } = useWindowDimensions();
   const pager = useRef<ComponentRef<typeof ScrollView>>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [page, setPage] = useState(0);
-  const coverHeight = Math.max(1, Math.min(size.height - 12, size.width * 1.08, 420));
+  const preview = props.switching ? undefined : props.paragraph?.text;
+  // 按可用高度预留固定行数，切换长短段落时封面保持原位。
+  const lineHeight = Math.ceil(styles.previewText.lineHeight * fontScale);
+  const previewPadding = 16;
+  const fittingLines = Math.floor((size.height - previewPadding) / (3 * lineHeight));
+  const previewLines = Math.max(1, Math.min(3, fittingLines));
+  const previewHeight = Math.min(size.height, previewLines * lineHeight + previewPadding);
+  const coverSpace = size.height - 12 - (preview ? previewHeight + styles.coverPage.gap : 0);
+  const coverHeight = Math.max(1, Math.min(coverSpace, size.width * 1.08, 420));
   const go = (next: number) => {
     pager.current?.scrollTo({ x: next * size.width, animated: true });
     setPage(next);
@@ -143,19 +154,36 @@ function CoverPages(props: TtsFullscreenProps) {
             <Pressable
               onPress={() => go(1)}
               accessibilityRole="button"
-              accessibilityLabel="书籍封面，显示本章原文"
-              style={[styles.center, size]}
+              accessibilityLabel={preview ? '当前段落，显示本章原文' : '书籍封面，显示本章原文'}
+              accessibilityValue={preview ? { text: preview } : undefined}
+              style={({ pressed }) => [styles.coverPage, size, pressed && styles.pressed]}
             >
-              <View style={[styles.cover, { shadowColor: palette.shadow }]}>
-                <BookCover
-                  title={book.title}
-                  author={book.author ?? undefined}
-                  coverUrl={book.coverUrl}
-                  width={Math.round(coverHeight * 0.72)}
-                  height={coverHeight}
-                  borderRadius={10}
-                />
-              </View>
+              {!preview || coverHeight >= 60 ? (
+                <View style={[styles.cover, { shadowColor: palette.shadow }]}>
+                  <BookCover
+                    title={book.title}
+                    author={book.author ?? undefined}
+                    coverUrl={book.coverUrl}
+                    width={Math.round(coverHeight * 0.72)}
+                    height={coverHeight}
+                    borderRadius={10}
+                  />
+                </View>
+              ) : null}
+              {preview ? (
+                <View
+                  style={[styles.preview, { height: previewHeight, backgroundColor: colors.group }]}
+                >
+                  <AppText
+                    variant="callout"
+                    numberOfLines={previewLines}
+                    style={[styles.previewText, { color: palette.text }]}
+                  >
+                    {preview}
+                  </AppText>
+                  <ChevronRight size={16} color={palette.mutedText} />
+                </View>
+              ) : null}
             </Pressable>
             <View style={size}>
               <Transcript key={chapterIndex} {...props} />
@@ -407,7 +435,18 @@ const styles = StyleSheet.create({
   page: { flex: 1, width: '100%' },
   flex: { flex: 1 },
   row: { flexDirection: 'row', alignItems: 'center' },
-  center: { alignItems: 'center', justifyContent: 'center' },
+  coverPage: { alignItems: 'center', justifyContent: 'center', gap: 16 },
+  preview: {
+    width: '100%',
+    maxWidth: 460,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingLeft: 16,
+    paddingRight: 12,
+    borderRadius: 15,
+  },
+  previewText: { flex: 1, lineHeight: typography.body.lineHeight, letterSpacing: 0.3 },
   info: { alignItems: 'center', paddingBottom: 10 },
   icon: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
   collapse: { alignSelf: 'flex-start', alignItems: 'flex-start' },
@@ -415,7 +454,7 @@ const styles = StyleSheet.create({
   shortCollapse: { position: 'absolute', left: 0, top: 0 },
   columns: { flexDirection: 'row', alignItems: 'center' },
   media: { flex: 1, alignSelf: 'stretch' },
-  cover: { shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.24, shadowRadius: 9 },
+  cover: { shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.18, shadowRadius: 10 },
   dots: {
     height: 28,
     flexDirection: 'row',

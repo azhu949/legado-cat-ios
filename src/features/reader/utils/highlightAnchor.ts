@@ -19,8 +19,8 @@ export interface HighlightAnchor {
 /** 单个块内参与候选比较的命中次数上限，避免超长段落大量重复文本时无休止解析 */
 const MAX_CANDIDATES_PER_BLOCK = 64;
 
-/** 可划线的段落纯文本，与 Web 端 .para-text 保持一致 */
-function highlightBlockText(block: ChapterBlock | undefined): string | null {
+/** 搜索和划线共用的段落纯文本，与 Web 端 .para-text 保持一致 */
+export function getReaderParagraphText(block: ChapterBlock | undefined): string | null {
   if (!block) {
     return null;
   }
@@ -50,7 +50,7 @@ function prepareBlocks(blocks: readonly ChapterBlock[]): (PreparedBlock | null)[
   const prepared: (PreparedBlock | null)[] = new Array(blocks.length).fill(null);
 
   for (let blockIndex = 0; blockIndex < blocks.length; blockIndex += 1) {
-    const text = highlightBlockText(blocks[blockIndex]);
+    const text = getReaderParagraphText(blocks[blockIndex]);
 
     if (text !== null) {
       prepared[blockIndex] = { blockIndex, text, normalized: null, boundaryMap: null };

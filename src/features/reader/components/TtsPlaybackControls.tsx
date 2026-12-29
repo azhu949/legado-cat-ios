@@ -7,23 +7,19 @@ import {
   SkipBack,
   SkipForward,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { RateSlider } from '@/features/reader/components/RateSlider';
-import {
-  createSpeechTimeline,
-  type SpeechClock,
-  type SpeechPosition,
-} from '@/features/reader/tts/speechTimeline';
+import type { SpeechPlaybackTimeline, SpeechPosition } from '@/features/reader/tts/speechTimeline';
 import type { ReaderTtsParagraph } from '@/features/reader/tts/useReaderTts';
 import { formatVideoTime as formatTime } from '@/features/reader/utils/videoSource';
 import { useAppTheme, type ReaderPalette } from '@/theme';
 
 export interface TtsPlaybackProps {
   palette: ReaderPalette;
-  clock: SpeechClock;
+  timeline: SpeechPlaybackTimeline;
   paragraphs: readonly ReaderTtsParagraph[];
   paragraph: ReaderTtsParagraph | null;
   rate: number;
@@ -40,29 +36,20 @@ export interface TtsPlaybackProps {
 const jumpSeconds = 15;
 
 /** 只在播放页刷新时间。整章时间轴独立于从选区、当前页或段中开始的朗读队列。 */
-function ChapterTime({
-  clock,
-  paragraphs,
-  paragraph,
-  rate,
-  paused,
-  palette,
-  onSeek,
-}: TtsPlaybackProps) {
+function ChapterTime({ timeline, paragraph, paused, palette, onSeek }: TtsPlaybackProps) {
   const { colors } = useAppTheme();
-  const timeline = useMemo(() => createSpeechTimeline(paragraphs, rate), [paragraphs, rate]);
-  const [position, setPosition] = useState(() => clock.read(timeline));
+  const [position, setPosition] = useState(() => timeline.read());
   const [preview, setPreview] = useState<number | null>(null);
 
   useEffect(() => {
-    const update = () => setPosition(clock.read(timeline));
+    const update = () => setPosition(timeline.read());
     const frame = requestAnimationFrame(update);
     const timer = paused ? undefined : setInterval(update, 250);
     return () => {
       cancelAnimationFrame(frame);
       if (timer) clearInterval(timer);
     };
-  }, [clock, timeline, paused, paragraph]);
+  }, [timeline, paused, paragraph]);
 
   const seek = (seconds: number) => {
     setPreview(null);
@@ -77,7 +64,7 @@ function ChapterTime({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="回退 15 秒"
-        onPress={() => seek(clock.read(timeline).currentTime - jumpSeconds)}
+        onPress={() => seek(timeline.read().currentTime - jumpSeconds)}
         style={({ pressed }) => [styles.jump, pressed && styles.pressed]}
       >
         <SymbolView name="gobackward.15" size={26} tintColor={palette.text} />
@@ -108,7 +95,7 @@ function ChapterTime({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="前进 15 秒"
-        onPress={() => seek(clock.read(timeline).currentTime + jumpSeconds)}
+        onPress={() => seek(timeline.read().currentTime + jumpSeconds)}
         style={({ pressed }) => [styles.jump, pressed && styles.pressed]}
       >
         <SymbolView name="goforward.15" size={26} tintColor={palette.text} />

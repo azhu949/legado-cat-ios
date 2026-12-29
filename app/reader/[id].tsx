@@ -111,6 +111,8 @@ import { ReplaceHitsPanel } from '@/features/reader/components/ReplaceHitsPanel'
 import { TtsBar } from '@/features/reader/components/TtsBar';
 import { TtsFullscreen } from '@/features/reader/components/TtsFullscreen';
 import { EDGE_VOICES } from '@/features/reader/tts/edgeVoices';
+import { useMimoKeyStatus } from '@/features/reader/tts/mimoKey';
+import { MIMO_VOICES } from '@/features/reader/tts/mimoVoices';
 import type { SpeechPosition } from '@/features/reader/tts/speechTimeline';
 import { TtsPanel, type TtsPage } from '@/features/reader/components/TtsPanel';
 import {
@@ -127,6 +129,7 @@ import {
 } from '@/features/reader/components/WebReaderView';
 import { useReaderBgm } from '@/features/reader/tts/useReaderBgm';
 import { useReaderTts, type ReaderTtsParagraph } from '@/features/reader/tts/useReaderTts';
+import { useSpeechMedia } from '@/features/reader/tts/useSpeechMedia';
 import {
   buildSpeechPageQueue,
   buildSpeechPageQueueFromPosition,
@@ -138,6 +141,7 @@ import {
 } from '@/features/reader/utils/formatChapter';
 import {
   createHighlightResolver,
+  getReaderParagraphText,
   resolveHighlightAnchor,
 } from '@/features/reader/utils/highlightAnchor';
 import { matchTagRule, toMarkColor } from '@/features/reader/utils/tagMarks';
@@ -468,11 +472,14 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   const speechEngine = useReaderSettingsStore((state) => state.speechEngine);
   const speechVoiceId = useReaderSettingsStore((state) => state.speechVoiceId);
   const edgeVoiceId = useReaderSettingsStore((state) => state.edgeVoiceId);
+  const mimoVoiceId = useReaderSettingsStore((state) => state.mimoVoiceId);
+  const mimoKey = useMimoKeyStatus(speechEngine === 'mimo');
   const httpTtsEngines = useReaderSettingsStore((state) => state.httpTtsEngines);
   const httpTtsEngineId = useReaderSettingsStore((state) => state.httpTtsEngineId);
   const setSpeechEngine = useReaderSettingsStore((state) => state.setSpeechEngine);
   const setSpeechVoiceId = useReaderSettingsStore((state) => state.setSpeechVoiceId);
   const setEdgeVoiceId = useReaderSettingsStore((state) => state.setEdgeVoiceId);
+  const setMimoVoiceId = useReaderSettingsStore((state) => state.setMimoVoiceId);
   const setHttpTtsEngineId = useReaderSettingsStore((state) => state.setHttpTtsEngineId);
   const autoCacheEnabled = useReaderSettingsStore((state) => state.autoCacheEnabled);
   const autoCacheCount = useReaderSettingsStore((state) => state.autoCacheCount);
@@ -775,7 +782,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   const autoReading = autoReadState === 'running' && isFocused && !switchingSource && !catalogOpen;
   const [ttsOpen, setTtsOpen] = useState(false);
   const [ttsPage, setTtsPage] = useState<TtsPage>('main');
-  const [ttsSwitching, setTtsSwitching] = useState(false);
+  const [manualTtsSwitching, setManualTtsSwitching] = useState(false);
   const [ttsFullscreenOpen, setTtsFullscreenOpen] = useState(false);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [sleepUntil, setSleepUntil] = useState<number | null>(null);
@@ -1750,6 +1757,11 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
   const displayFormatted = replaced?.formatted ?? null;
   const hasReader = displayFormatted !== null && !isVideoBook;
+  const hasSearchableText = useMemo(
+    () =>
+      hasReader && displayFormatted.blocks.some((block) => getReaderParagraphText(block)?.trim()),
+    [displayFormatted, hasReader],
+  );
   const chapterKey = `${currentChapter?.id ?? ''}#${contentToken}`;
   const layoutKey = `${chapterKey}|${isPaged ? 'paged' : 'scroll'}`;
   const autoReadReady = autoReading && hasReader && readyLayout === layoutKey;
@@ -1910,7 +1922,10 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
    * 不走 goToChapter 的停止逻辑，滚动与分页两种模式都适用。
    */
   const handleTtsQueueEnd = useCallback(
-    async (valid: () => boolean): Promise<ReaderTtsParagraph[] | null> => {
+    async (
+      valid: () => boolean,
+      beginChapterSwitch: () => void,
+    ): Promise<ReaderTtsParagraph[] | null> => {
       // 按页朗读：先把当前页读完，再翻到下一页停顿一下继续读
       if (readAloudByPageRef.current && isPagedRef.current && speechPageModeRef.current) {
         const nextPage = buildSpeechPageQueue(
@@ -1936,6 +1951,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
       let baselineIndex = chapterIndexRef.current;
       let nextIndex = baselineIndex + 1;
+      if (nextIndex < current.chapters.length) beginChapterSwitch();
 
       while (nextIndex < current.chapters.length) {
         const chapter = current.chapters[nextIndex];
@@ -2063,14 +2079,18 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
   const httpTtsConfig =
     httpTtsEngines.find((item) => item.id === httpTtsEngineId) ?? httpTtsEngines[0];
-  const needsHttpEngine = speechEngine === 'http' && !httpTtsConfig?.url.trim();
+  const needsEngineSetup =
+    (speechEngine === 'http' && !httpTtsConfig?.url.trim()) ||
+    (speechEngine === 'mimo' && mimoKey.status !== 'saved');
 
   const tts = useReaderTts(speechRate, {
-    bookTitle: session?.book.title,
-    chapterTitle: currentChapter?.title || `第 ${chapterIndex + 1} 章`,
+    paragraphs: ttsParagraphs,
+    switching: manualTtsSwitching,
     engine: speechEngine,
     voiceId: speechVoiceId,
     edgeVoiceId,
+    mimoVoiceId,
+    mimoKeyRevision: mimoKey.revision,
     httpTts: httpTtsConfig,
     onParagraph: handleTtsParagraph,
     onQueueEnd: handleTtsQueueEnd,
@@ -2079,6 +2099,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     },
   });
   const {
+    switching: ttsSwitching,
     start: startSpeech,
     stop: stopSpeechRaw,
     pause: pauseSpeech,
@@ -2115,7 +2136,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   const invalidatePendingChapterSpeech = useCallback(() => {
     speechEpochRef.current += 1;
     pendingChapterSpeechRef.current = null;
-    setTtsSwitching(false);
+    setManualTtsSwitching(false);
   }, []);
 
   /** 用户停止朗读时一并作废等待中的切章续读并收起全屏听书 */
@@ -2176,27 +2197,27 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     onError: handleBgmError,
   });
 
-  // 语速变化后重读当前段，让滑块调整立刻生效
+  // MiMo 的语速直接由播放器更新，其他引擎需要重读当前段。
   const lastSpeechRateRef = useRef(speechRate);
 
   useEffect(() => {
     const previousRate = lastSpeechRateRef.current;
     lastSpeechRateRef.current = speechRate;
 
-    if (previousRate === speechRate || !tts.active) {
+    if (previousRate === speechRate || !tts.active || speechEngine === 'mimo') {
       return;
     }
 
     void restartSpeech();
-  }, [restartSpeech, speechRate, tts.active]);
+  }, [restartSpeech, speechEngine, speechRate, tts.active]);
 
   // 同一 HTTP 接口也可能被原地编辑，恢复时不能继续播放旧接口的缓存音频。
-  const voiceKey =
-    speechEngine === 'http'
-      ? httpTtsConfig
-      : speechEngine === 'edge'
-        ? `edge:${edgeVoiceId}`
-        : `system:${speechVoiceId}`;
+  const voiceKey = {
+    system: `system:${speechVoiceId}`,
+    edge: `edge:${edgeVoiceId}`,
+    mimo: `mimo:${mimoKey.revision}:${mimoVoiceId}`,
+    http: httpTtsConfig,
+  }[speechEngine];
   const lastSpeechVoiceKeyRef = useRef(voiceKey);
 
   useEffect(() => {
@@ -2312,7 +2333,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
       chapterLoadingRef.current = request;
       // 保留播放页和暂停意图，正文载入后再用新章队列替换。
       const speechState = tts.active ? (tts.paused ? 'paused' : 'playing') : null;
-      setTtsSwitching(Boolean(speechState));
+      setManualTtsSwitching(Boolean(speechState));
       stopSpeechRaw();
       pendingChapterSpeechRef.current = null;
       speechEpochRef.current += 1;
@@ -2354,12 +2375,12 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
       const valid = isCurrent();
       if (chapterLoadingRef.current === request) chapterLoadingRef.current = null;
       if (!valid) {
-        if (speechEpochRef.current === speechEpoch) setTtsSwitching(false);
+        if (speechEpochRef.current === speechEpoch) setManualTtsSwitching(false);
         return false;
       }
       const playbackFallback =
         text === null && (isAudioBook || isVideoBook) ? chapterPlaybackFallback(chapter) : null;
-      if (text === null && speechEpochRef.current === speechEpoch) setTtsSwitching(false);
+      if (text === null && speechEpochRef.current === speechEpoch) setManualTtsSwitching(false);
       if (fromBoundary && text === null && !playbackFallback) {
         Alert.alert('无法切换章节', error ?? '请稍后重试');
         return false;
@@ -4069,7 +4090,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         return;
       }
 
-      setTtsSwitching(false);
+      setManualTtsSwitching(false);
       if (ttsParagraphs.length === 0) {
         Alert.alert('朗读不可用', '本章没有可朗读的正文。');
         return;
@@ -4156,6 +4177,24 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
       ttsParagraphs,
     ],
   );
+
+  const playSpeechChapter = useCallback(
+    (index: number) => {
+      if (tts.active && !ttsSwitching && !chapterLoadingRef.current) void goToChapter(index, 0);
+    },
+    [goToChapter, tts.active, ttsSwitching],
+  );
+
+  useSpeechMedia({
+    speech: tts,
+    book: session?.book.title ?? '',
+    artworkUrl: session?.book.coverUrl,
+    chapter: currentChapter?.title || `第 ${chapterIndex + 1} 章`,
+    chapterIndex,
+    chapterCount: session?.chapters.length ?? 0,
+    onChapter: playSpeechChapter,
+    onSeek: seekSpeech,
+  });
 
   /** 切换按页朗读：朗读中立即按新模式从当前位置重建队列 */
   const handleReadAloudByPageChange = useCallback(
@@ -4270,14 +4309,14 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
   /** 控制条与全屏听书界面共用的播放 / 暂停切换 */
   const toggleSpeechPause = useCallback(() => {
-    if (tts.paused && needsHttpEngine) {
+    if (tts.paused && needsEngineSetup) {
       openTtsPanel('voice');
     } else if (tts.paused) {
       resumeSpeech();
     } else {
       pauseSpeech();
     }
-  }, [needsHttpEngine, openTtsPanel, pauseSpeech, resumeSpeech, tts.paused]);
+  }, [needsEngineSetup, openTtsPanel, pauseSpeech, resumeSpeech, tts.paused]);
 
   /** 切换到联网引擎先暂停，用户确认播放后才将正文发送到新服务。 */
   const handleTtsEngineChange = useCallback(
@@ -4310,12 +4349,12 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     [httpTtsConfig, setHttpTtsEngineId, speechEngine, pauseSpeech, tts.active],
   );
 
-  const handleManageHttpEngines = useCallback(() => {
+  const handleManageEngines = useCallback(() => {
     // 编辑或删除正在使用的接口前保留队列，返回时仍在原来的播放页。
-    if (tts.active && speechEngine === 'http') pauseSpeech();
+    if (tts.active) pauseSpeech();
     setTtsOpen(false);
     router.push('/tts-engines');
-  }, [pauseSpeech, router, speechEngine, tts.active]);
+  }, [pauseSpeech, router, tts.active]);
 
   const isOnlineBook = session?.book.format === 'online';
   /** 顶栏实际显示的按钮：换源只对在线书有效，本地书不显示 */
@@ -4811,16 +4850,14 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     setCatalogOpen(false);
   };
 
-  const voiceLabel =
-    speechEngine === 'edge'
-      ? (EDGE_VOICES.find((item) => item.id === edgeVoiceId)?.name ?? 'Edge 在线')
-      : speechEngine === 'http'
-        ? needsHttpEngine
-          ? '未配置 HTTP 接口'
-          : httpTtsConfig?.name || 'HTTP 接口'
-        : speechVoiceId
-          ? 'Li-mu'
-          : '系统默认';
+  const voiceLabel = {
+    system: speechVoiceId ? 'Li-mu' : '系统默认',
+    edge: EDGE_VOICES.find((item) => item.id === edgeVoiceId)?.name ?? 'Edge 在线',
+    mimo: needsEngineSetup
+      ? '未配置小米 MiMo'
+      : (MIMO_VOICES.find((item) => item.id === mimoVoiceId)?.name ?? '小米 MiMo'),
+    http: needsEngineSetup ? '未配置 HTTP 接口' : httpTtsConfig?.name || 'HTTP 接口',
+  }[speechEngine];
 
   const renderReadingTool = (action: (typeof toolbarBottomActions)[number]) => {
     if (action === 'catalog') {
@@ -4841,7 +4878,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         return null;
       }
 
-      const needsEngine = !tts.active && needsHttpEngine;
+      const needsEngine = !tts.active && needsEngineSetup;
 
       return (
         <ReaderToolbarButton
@@ -5693,6 +5730,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
             maxHeight={bottomBarMaxHeight}
             dark={toolbarDark}
             veil={toolbarVeil}
+            onSearch={hasSearchableText ? openSearch : undefined}
             onProgressHeightChange={setBottomBarHeight}
             toolbar={renderReadingTools()}
             settings={{
@@ -6671,7 +6709,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
           palette={palette}
           paragraph={currentSpeechParagraph}
           paragraphs={ttsParagraphs}
-          clock={tts.clock}
+          timeline={tts.timeline}
           rate={speechRate}
           paused={tts.paused}
           switching={ttsSwitching}
@@ -6680,9 +6718,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
           musicEnabled={bgmEnabled && !!activeBgmTrack}
           onSettings={openTtsPanel}
           onToggle={toggleSpeechPause}
-          onChapter={(index) => {
-            void goToChapter(index, 0);
-          }}
+          onChapter={playSpeechChapter}
           onSeek={seekSpeech}
           onClose={() => {
             setChromeMode('hidden');
@@ -6700,6 +6736,8 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         engine={speechEngine}
         voiceId={speechVoiceId}
         edgeVoiceId={edgeVoiceId}
+        mimoVoiceId={mimoVoiceId}
+        mimoConfigured={mimoKey.status === 'saved'}
         httpTtsEngines={httpTtsEngines}
         httpTtsEngineId={httpTtsEngineId}
         rate={speechRate}
@@ -6710,8 +6748,9 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         onEngineChange={handleTtsEngineChange}
         onVoiceChange={setSpeechVoiceId}
         onEdgeVoiceChange={setEdgeVoiceId}
+        onMimoVoiceChange={setMimoVoiceId}
         onHttpTtsEngineChange={handleHttpTtsEngineChange}
-        onManageHttpEngines={handleManageHttpEngines}
+        onManageEngines={handleManageEngines}
         onRateChange={setSpeechRate}
         onReadAloudByPageChange={handleReadAloudByPageChange}
         onSleepChange={handleSleepChange}

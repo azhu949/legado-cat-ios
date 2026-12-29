@@ -17,7 +17,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
@@ -33,6 +33,7 @@ import {
   ReaderSettingsSheet,
   useReaderSettingsPages,
 } from '@/features/reader/components/ReaderSettingsSheet';
+import { SourceIconButton } from '@/features/source/components/SourceIconButton';
 import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { useAppTheme } from '@/theme';
 
@@ -54,11 +55,11 @@ interface ReaderToolbarsProps {
   audio: ReactNode;
   progress: ReactNode;
   toolbar: ReactNode;
+  onSearch?: () => void;
   onProgressHeightChange: (height: number) => void;
 }
 
-export function useReaderToolbarMotion(mode: ReaderBottomBarMode | null, searchVisible: boolean) {
-  const [searchOpacity] = useState(() => new Animated.Value(0));
+export function useReaderToolbarMotion(mode: ReaderBottomBarMode | null) {
   const reduceMotion = useReduceMotion();
   const [mountedMode, setMountedMode] = useState(mode);
   if (mode !== mountedMode && (mode || reduceMotion)) setMountedMode(mode);
@@ -70,20 +71,7 @@ export function useReaderToolbarMotion(mode: ReaderBottomBarMode | null, searchV
     return () => clearTimeout(timer);
   }, [mode, mountedMode]);
 
-  // 搜索入口在底栏外，淡入淡出不参与面板的高度切换。
-  useLayoutEffect(() => {
-    const fade = Animated.timing(searchOpacity, {
-      toValue: searchVisible ? 1 : 0,
-      duration: reduceMotion ? 0 : 180,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-      isInteraction: false,
-    });
-    fade.start();
-    return () => fade.stop();
-  }, [reduceMotion, searchOpacity, searchVisible]);
-
-  return { searchOpacity, reduceMotion, mountedMode };
+  return { reduceMotion, mountedMode };
 }
 
 export function ReaderToolbars({
@@ -98,6 +86,7 @@ export function ReaderToolbars({
   audio,
   progress,
   toolbar,
+  onSearch,
   onProgressHeightChange,
 }: ReaderToolbarsProps) {
   const theme = useAppTheme();
@@ -140,11 +129,15 @@ export function ReaderToolbars({
   const slide = (distance: number) =>
     reduceMotion ? [] : [offset({ y: open ? 0 : distance }), animation(PANEL_ANIMATION, open)];
 
+  const progressBarHeight =
+    toolbarHeight && headerHeight && compact
+      ? Math.ceil(toolbarHeight + headerHeight + compact)
+      : 0;
   useLayoutEffect(() => {
-    if (!picker && toolbarHeight && headerHeight && compact) {
-      onProgressHeightChange(Math.ceil(toolbarHeight + headerHeight + compact));
+    if (!picker && progressBarHeight) {
+      onProgressHeightChange(progressBarHeight);
     }
-  }, [compact, headerHeight, onProgressHeightChange, picker, toolbarHeight]);
+  }, [onProgressHeightChange, picker, progressBarHeight]);
 
   return (
     <View pointerEvents={open ? 'box-none' : 'none'} aria-hidden={!open} style={styles.bars}>
@@ -252,6 +245,28 @@ export function ReaderToolbars({
           </View>
         </RNHostView>
       </Host>
+      {/* 工具栏退场时仍挂载，搜索按钮随展开状态立即移除。 */}
+      {open && !showSettings && progressBarHeight > 0 && onSearch ? (
+        <View
+          style={[
+            styles.searchButton,
+            {
+              bottom: Math.max(insets.bottom + 170, progressBarHeight + theme.spacing.md),
+              backgroundColor: settings.palette.toolbar,
+              borderColor: settings.palette.separator,
+            },
+          ]}
+        >
+          <SourceIconButton
+            symbol="magnifyingglass"
+            size={28}
+            boxSize={56}
+            tintColor={settings.palette.text}
+            label="搜索正文"
+            onPress={onSearch}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -381,6 +396,20 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 0,
     width: '100%',
+  },
+  searchButton: {
+    position: 'absolute',
+    right: 18,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    shadowColor: '#000000',
+    shadowOpacity: 0.14,
+    shadowRadius: 7,
+    shadowOffset: { width: 0, height: 2 },
   },
   autoReadHost: {
     position: 'absolute',

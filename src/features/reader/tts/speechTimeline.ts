@@ -110,10 +110,12 @@ export class SpeechClock {
     this.boundary = index;
   }
 
-  audio(seconds: number, duration: number) {
+  audio(seconds: number, duration: number, timeline: ReturnType<typeof createSpeechTimeline>) {
     if (Number.isFinite(seconds) && duration > 0 && Number.isFinite(duration)) {
       this.seconds = seconds;
       this.audioDuration = duration;
+      // 短音频可能在界面下一次刷新前就播放完，必须在换段前记录时长。
+      if (this.paragraph) timeline.measure(this.paragraph, duration);
     }
   }
 
@@ -124,10 +126,23 @@ export class SpeechClock {
     return this.boundary ?? 0;
   }
 
-  read(timeline: ReturnType<typeof createSpeechTimeline>) {
+  /** 音频和段落都使用原速秒数。仅在显示与定位之间换算本地倍速，暂停时也能立即调速。 */
+  playback(timeline: ReturnType<typeof createSpeechTimeline>, speed: number) {
+    return {
+      get duration() {
+        return timeline.duration / speed;
+      },
+      read: () => ({
+        currentTime: this.currentTime(timeline) / speed,
+        duration: timeline.duration / speed,
+      }),
+      locate: (seconds: number) => timeline.locate(seconds * speed),
+    };
+  }
+
+  private currentTime(timeline: ReturnType<typeof createSpeechTimeline>) {
     const paragraph = this.paragraph;
-    if (!paragraph) return { currentTime: 0, duration: timeline.duration };
-    if (this.audioDuration) timeline.measure(paragraph, this.audioDuration);
+    if (!paragraph) return 0;
     const { start, length } = timeline.range(paragraph);
     const elapsed =
       this.seconds + (this.startedAt === null ? 0 : (Date.now() - this.startedAt) / 1000);
@@ -138,9 +153,8 @@ export class SpeechClock {
         : length > 0
           ? elapsed / length
           : 0;
-    return {
-      currentTime: start + length * Math.max(0, Math.min(1, progress)),
-      duration: timeline.duration,
-    };
+    return start + length * Math.max(0, Math.min(1, progress));
   }
 }
+
+export type SpeechPlaybackTimeline = ReturnType<SpeechClock['playback']>;

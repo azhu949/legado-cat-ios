@@ -23,6 +23,7 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack } from 'expo-router';
 
+import { MimoTtsSection } from '@/features/reader/tts/MimoTtsSection';
 import { TtsEngineEditor } from '@/features/reader/tts/TtsEngineEditor';
 import { useTtsEnginesScreen } from '@/features/reader/tts/useTtsEnginesScreen';
 import type { HttpTtsEngineRecord } from '@/stores/readerSettingsStore';
@@ -83,7 +84,7 @@ export default function TtsEnginesScreen() {
             <Text
               modifiers={[font({ textStyle: 'subheadline' }), foregroundStyle(theme.colors.accent)]}
             >
-              使用中
+              已选接口
             </Text>
           </HStack>
         ) : (
@@ -104,12 +105,13 @@ export default function TtsEnginesScreen() {
     <>
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button icon="plus" onPress={openCreate}>
-          新建引擎
+          新建 HTTP 引擎
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
 
       <Host style={{ flex: 1 }} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
         <List modifiers={[listStyle('insetGrouped')]}>
+          <MimoTtsSection />
           <Section
             title={engines.length ? 'HTTP 接口' : '还没有 HTTP 朗读引擎'}
             footer={
@@ -126,7 +128,7 @@ export default function TtsEnginesScreen() {
                 {renderEngine}
               </List.ForEach>
             ) : (
-              <Button label="新建引擎" systemImage="plus" onPress={openCreate} />
+              <Button label="新建 HTTP 引擎" systemImage="plus" onPress={openCreate} />
             )}
           </Section>
         </List>

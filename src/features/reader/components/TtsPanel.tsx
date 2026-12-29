@@ -24,6 +24,7 @@ import {
 import { TtsBgmRow, TtsBgmSection } from '@/features/reader/components/TtsBgmSection';
 import { EDGE_VOICES } from '@/features/reader/tts/edgeVoices';
 import { HTTP_TTS_PLACEHOLDER_HINT } from '@/features/reader/tts/httpTts';
+import { MIMO_VOICES } from '@/features/reader/tts/mimoVoices';
 import { listReaderTtsVoices, type ReaderTtsVoice } from '@/features/reader/tts/useReaderTts';
 import {
   SLEEP_TIMER_OPTIONS,
@@ -44,6 +45,8 @@ export interface TtsPanelProps {
   engine: SpeechEngine;
   voiceId: string;
   edgeVoiceId: string;
+  mimoVoiceId: string;
+  mimoConfigured: boolean;
   httpTtsEngines: HttpTtsEngineRecord[];
   httpTtsEngineId: string;
   rate: number;
@@ -54,8 +57,9 @@ export interface TtsPanelProps {
   onEngineChange: (engine: SpeechEngine) => void;
   onVoiceChange: (voiceId: string) => void;
   onEdgeVoiceChange: (voiceId: string) => void;
+  onMimoVoiceChange: (voiceId: string) => void;
   onHttpTtsEngineChange: (engineId: string) => void;
-  onManageHttpEngines: () => void;
+  onManageEngines: () => void;
   onRateChange: (rate: number) => void;
   onReadAloudByPageChange: (enabled: boolean) => void;
   onSleepChange: (minutes: number) => void;
@@ -139,6 +143,8 @@ export function TtsPanel({
   engine,
   voiceId,
   edgeVoiceId,
+  mimoVoiceId,
+  mimoConfigured,
   httpTtsEngines,
   httpTtsEngineId,
   rate,
@@ -149,8 +155,9 @@ export function TtsPanel({
   onEngineChange,
   onVoiceChange,
   onEdgeVoiceChange,
+  onMimoVoiceChange,
   onHttpTtsEngineChange,
-  onManageHttpEngines,
+  onManageEngines,
   onRateChange,
   onReadAloudByPageChange,
   onSleepChange,
@@ -232,7 +239,8 @@ export function TtsPanel({
 
   const loading = engine === 'system' && voices === null;
   const voiceTitle = engine === 'http' ? 'HTTP 引擎' : '音色';
-  const playbackLabel = active ? '停止朗读' : '开始朗读本章';
+  const needsMimoKey = engine === 'mimo' && !mimoConfigured;
+  const playbackLabel = active ? '停止朗读' : needsMimoKey ? '配置小米 MiMo' : '开始朗读本章';
   const { choices, selectedId, selectVoice, footer } = {
     system: {
       choices: [{ id: '', name: '系统默认' }, ...preferredVoices],
@@ -248,6 +256,12 @@ export function TtsPanel({
       selectedId: edgeVoiceId,
       selectVoice: onEdgeVoiceChange,
       footer: '语速由在线服务调整。朗读中切换音色或语速会重读当前段。',
+    },
+    mimo: {
+      choices: MIMO_VOICES,
+      selectedId: mimoVoiceId,
+      selectVoice: onMimoVoiceChange,
+      footer: '朗读时正文会逐段发送给小米，可能产生费用。语速在本机调整。',
     },
     http: {
       choices: httpTtsEngines,
@@ -265,6 +279,16 @@ export function TtsPanel({
   const voiceSummary =
     engine === 'edge' ? selectedName.replace('（', ' · ').replace('）', '') : selectedName;
 
+  const mimoSettings = (
+    <SettingsRow
+      colors={colors}
+      label={mimoConfigured ? '试听与管理 API Key' : '获取或填写小米 MiMo API Key'}
+      tone="accent"
+      chevron
+      onPress={onManageEngines}
+    />
+  );
+
   const renderVoicePage = () => (
     <>
       {initialPage === 'voice' ? (
@@ -276,6 +300,7 @@ export function TtsPanel({
           accessibilityLabel="朗读引擎"
         />
       ) : null}
+      {engine === 'mimo' ? <SettingsGroup colors={colors}>{mimoSettings}</SettingsGroup> : null}
       {loading ? (
         <SettingsGroup colors={colors}>
           <SettingsRow
@@ -318,7 +343,7 @@ export function TtsPanel({
             accessibilityLabel="管理 HTTP TTS 引擎"
             tone="accent"
             chevron
-            onPress={onManageHttpEngines}
+            onPress={onManageEngines}
           />
         </SettingsGroup>
       ) : null}
@@ -353,7 +378,7 @@ export function TtsPanel({
   const renderMainPage = () => (
     <>
       <Pressable
-        onPress={onToggle}
+        onPress={!active && needsMimoKey ? onManageEngines : onToggle}
         accessibilityRole="button"
         accessibilityLabel={playbackLabel}
         style={({ pressed }) => [
@@ -363,7 +388,7 @@ export function TtsPanel({
         ]}
       >
         <SymbolView
-          name={active ? 'stop.fill' : 'play.fill'}
+          name={active ? 'stop.fill' : needsMimoKey ? 'key.fill' : 'play.fill'}
           size={16}
           tintColor={active ? colors.danger : palette.background}
         />
@@ -382,7 +407,13 @@ export function TtsPanel({
 
       <SettingsGroup
         colors={colors}
-        footer={engine === 'edge' ? '需要联网，正文会发送给微软进行语音合成。' : undefined}
+        footer={
+          engine === 'edge'
+            ? '需要联网，正文会发送给微软进行语音合成。'
+            : engine === 'mimo'
+              ? footer
+              : undefined
+        }
       >
         <SettingsRow
           colors={colors}
@@ -391,6 +422,7 @@ export function TtsPanel({
           chevron
           onPress={() => pushPage('voice')}
         />
+        {engine === 'mimo' && (active || mimoConfigured) ? mimoSettings : null}
         {renderRate()}
       </SettingsGroup>
 

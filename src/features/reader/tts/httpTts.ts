@@ -27,7 +27,7 @@ export interface HttpTtsRequestConfig {
 }
 
 const AUDIO_CACHE_DIRECTORY = 'readflow-tts';
-const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+export const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 20_000;
 const URL_LENGTH_LIMIT = 8000;
 
@@ -75,7 +75,7 @@ function resolveAudioExtension(contentType: string): string {
   return 'mp3';
 }
 
-/** 写入 TTS 音频缓存文件，返回本地地址；HTTP 与 Edge 引擎共用同一缓存目录 */
+/** 写入 TTS 音频缓存文件，返回本地地址；在线引擎共用同一缓存目录 */
 export async function storeTtsAudioBytes(bytes: Uint8Array, extension: string): Promise<string> {
   const directory = new Directory(Paths.cache, AUDIO_CACHE_DIRECTORY);
   directory.create({ idempotent: true, intermediates: true });

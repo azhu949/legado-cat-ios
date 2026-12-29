@@ -25,6 +25,7 @@ import {
 } from '@/services/preferences';
 import { createId } from '@/utils/id';
 import { DEFAULT_EDGE_VOICE_ID } from '@/features/reader/tts/edgeVoices';
+import { DEFAULT_MIMO_VOICE_ID, normalizeMimoVoiceId } from '@/features/reader/tts/mimoVoices';
 import {
   READER_BGM_DEFAULT_VOLUME,
   READER_BGM_TRACK_LIMIT,
@@ -146,11 +147,12 @@ export const READER_IMAGE_STYLE_LABELS: Record<ReaderImageStyle, string> = {
   SINGLE: '单图',
 };
 
-export const SPEECH_ENGINE_ORDER: readonly SpeechEngine[] = ['system', 'edge', 'http'];
+export const SPEECH_ENGINE_ORDER: readonly SpeechEngine[] = ['system', 'edge', 'mimo', 'http'];
 
 export const SPEECH_ENGINE_LABELS: Record<SpeechEngine, string> = {
   system: '系统语音',
   edge: 'Edge 在线',
+  mimo: '小米 MiMo',
   http: 'HTTP 接口',
 };
 
@@ -252,12 +254,13 @@ export interface ReaderSettingsState {
   bgmTracks: ReaderBgmTrack[];
   /** 当前选中的背景音乐 id，空串表示未选择 */
   bgmTrackId: string;
-  /** 朗读引擎：系统语音、Edge 在线语音或自定义 HTTP 接口 */
+  /** 朗读引擎：系统语音、Edge、小米 MiMo 或自定义 HTTP 接口 */
   speechEngine: SpeechEngine;
   /** 选中的系统音色标识，空串表示自动选择中文音色 */
   speechVoiceId: string;
   /** Edge 在线语音音色标识 */
   edgeVoiceId: string;
+  mimoVoiceId: string;
   /** 自定义 HTTP TTS 引擎列表 */
   httpTtsEngines: HttpTtsEngineRecord[];
   /** 当前选中的 HTTP TTS 引擎 id，空串表示未选择 */
@@ -355,6 +358,7 @@ export interface ReaderSettingsState {
   setSpeechEngine: (engine: SpeechEngine) => void;
   setSpeechVoiceId: (voiceId: string) => void;
   setEdgeVoiceId: (voiceId: string) => void;
+  setMimoVoiceId: (voiceId: string) => void;
   setHttpTtsEngineId: (engineId: string) => void;
   /** 新增一条 HTTP TTS 引擎；达到上限时不生效 */
   addHttpTtsEngine: (draft: HttpTtsEngineInput) => void;
@@ -425,6 +429,7 @@ const defaultSettings = {
   speechEngine: 'system' as SpeechEngine,
   speechVoiceId: '',
   edgeVoiceId: DEFAULT_EDGE_VOICE_ID,
+  mimoVoiceId: DEFAULT_MIMO_VOICE_ID,
   httpTtsEngines: [] as HttpTtsEngineRecord[],
   httpTtsEngineId: '',
   autoCacheEnabled: true,
@@ -783,6 +788,8 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set, get) => 
 
   setEdgeVoiceId: (edgeVoiceId) => set({ edgeVoiceId }),
 
+  setMimoVoiceId: (voiceId) => set({ mimoVoiceId: normalizeMimoVoiceId(voiceId) }),
+
   setHttpTtsEngineId: (httpTtsEngineId) => set({ httpTtsEngineId }),
 
   addHttpTtsEngine: (draft) =>
@@ -1065,6 +1072,7 @@ useReaderSettingsStore.subscribe((state, previous) => {
     state.speechEngine === previous.speechEngine &&
     state.speechVoiceId === previous.speechVoiceId &&
     state.edgeVoiceId === previous.edgeVoiceId &&
+    state.mimoVoiceId === previous.mimoVoiceId &&
     state.httpTtsEngines === previous.httpTtsEngines &&
     state.httpTtsEngineId === previous.httpTtsEngineId &&
     state.autoCacheEnabled === previous.autoCacheEnabled &&
@@ -1123,6 +1131,7 @@ useReaderSettingsStore.subscribe((state, previous) => {
     speechEngine: state.speechEngine,
     speechVoiceId: state.speechVoiceId,
     edgeVoiceId: state.edgeVoiceId,
+    mimoVoiceId: state.mimoVoiceId,
     httpTtsEngines: state.httpTtsEngines,
     httpTtsEngineId: state.httpTtsEngineId,
     autoCacheEnabled: state.autoCacheEnabled,
