@@ -64,14 +64,16 @@ export function ReaderCatalogList({
   const last = layout[layout.length - 1];
   const ruler = computeTocScrollRuler(last ? last.offset + last.length : 0, viewport);
 
+  // 仅在改变搜索词或排序时回到顶部，后台追加章节时保留用户正在浏览的位置。
+  useEffect(() => {
+    if (!query) return;
+    positioned.current = null;
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [query, descending]);
+
   // 打开目录、切回目录或清空搜索时定位。手动折叠分卷时不抢走滚动位置。
   useEffect(() => {
-    if (query) {
-      positioned.current = null;
-      list.current?.scrollToOffset({ offset: 0, animated: false });
-      return;
-    }
-    if (!viewport || positioned.current === chapterIndex) return;
+    if (query || !viewport || positioned.current === chapterIndex) return;
     const index = visible.findIndex((item) => item.chapterIndex === chapterIndex);
     if (index < 0) return;
     const frame = requestAnimationFrame(() => {

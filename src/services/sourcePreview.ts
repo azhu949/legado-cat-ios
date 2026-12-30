@@ -186,7 +186,9 @@ export interface SourcePreviewOptions {
   /** 仅预览页订阅，已解析的展示字段无需等待目录和分页。 */
   onDetail?: (detail: SourceBookSummary) => void;
   /** 已处理的目录条目数，尚未去重、排序或格式化。 */
-  onCatalogProgress?: (processed: number) => void;
+  onCatalogProgress?: (processed: number, partial?: PartialCatalog) => void;
+  /** 仅在首次开书和浏览目录时提供尚未排序的临时列表。 */
+  includePartialCatalog?: boolean;
   /** 外部取消信号，用于批量测源停止时中止在途请求 */
   signal?: AbortSignal;
   /** 批量任务停止检查，返回 true 时不再发起后续请求 */
@@ -202,6 +204,8 @@ export interface SourcePreviewOptions {
    * 省略时按 true 处理，刷新书籍信息时传 false。
    */
   canReName?: boolean;
+  /** 补取旧书详情时，不能把 JS 书源沿用的本地字段当成接口返回值。 */
+  sourceFieldsOnly?: boolean;
   /** 跳过 coverDecodeJs 封面下载与解密，用于刷新、测源等不需要新封面的场景 */
   skipCoverDecode?: boolean;
   /** 同一预览页的详情、目录和重试共用一张已解密的封面。 */
@@ -232,6 +236,15 @@ export interface SourceCatalogPreview extends SourceDetailPreview {
   requestUrl: string;
   /** 本次解析实际使用的书籍地址：preUpdateJs 的 reGetBook 可能把它换成搜索到的新地址 */
   finalBookUrl: string;
+}
+
+/** 临时目录不能作为完整目录传给加架或刷新流程。 */
+export interface PartialCatalog extends SourceDetailPreview {
+  chapters: SourceChapter[];
+  finalBookUrl: string;
+  reverse: boolean;
+  /** 正文分页需要下一章地址作为停止条件。完整目录已确定末章时无需再等。 */
+  needsNextChapter?: boolean;
 }
 
 /** 预览与首次阅读都要能从停滞的书源恢复。即使脚本未及时退出，取消也要释放目录队列。 */
@@ -302,6 +315,22 @@ async function loadSourcePreview(
     : undefined;
   let requestUrl = bookUrl;
   let preview: PreviewRuntime | null = null;
+  let progressTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastProgressAt: number | null = null;
+  let pendingProgress: (() => void) | null = null;
+  const publishPendingProgress = () => {
+    if (progressTimer !== null) {
+      clearTimeout(progressTimer);
+      progressTimer = null;
+    }
+
+    const next = pendingProgress;
+    pendingProgress = null;
+    if (!next) return;
+
+    lastProgressAt = Date.now();
+    next();
+  };
 
   try {
     preview = await loadPreviewRuntime(sourceId, options, hooks.onSourceAction);
@@ -326,6 +355,7 @@ async function loadSourcePreview(
     if (isJsSource(config)) {
       const info = await runJsSourceBookInfo(runtime, initialBook, {
         canReName: options.canReName,
+        sourceFieldsOnly: options.sourceFieldsOnly,
         hooks,
       });
 
@@ -356,6 +386,20 @@ async function loadSourcePreview(
       const chapters = await runJsSourceChapters(runtime, info.book, hooks);
 
       throwIfCancelled(options);
+
+      // JS 源的 getChapters 一次性返回数组。数组到达后立即通知首次阅读，正文可以与后续落库并行。
+      options.onCatalogProgress?.(
+        chapters.length,
+        options.includePartialCatalog
+          ? {
+              chapters: chapters.slice(),
+              detail: info.detail,
+              finalBookUrl: bookUrl,
+              bookKind: info.bookKind,
+              reverse: false,
+            }
+          : undefined,
+      );
 
       const chapterCount = chapters.filter((chapter) => !chapter.isVolume).length;
 
@@ -647,17 +691,37 @@ async function loadSourcePreview(
       preUpdateRun !== null && preUpdateRun.baseUrl === tocUrl && preUpdateRun.input === tocHtml
         ? { body: preUpdateRun.output }
         : null;
-    let lastProgressAt = 0;
+    const reverse = !!config.ruleToc.chapterList?.trim().startsWith('-');
+    const needsNextChapter = !!config.ruleContent.nextContentUrl?.trim();
+    const scheduleProgress = (processed: number, snapshot: () => SourceChapter[]) => {
+      // 第一章立即通知。后续只在实际发布时复制列表，避免长目录逐章复制占用正文加载时间。
+      pendingProgress = () =>
+        options.onCatalogProgress?.(
+          processed,
+          options.includePartialCatalog
+            ? {
+                chapters: snapshot(),
+                detail,
+                finalBookUrl: currentBookUrl,
+                bookKind,
+                reverse,
+                needsNextChapter,
+              }
+            : undefined,
+        );
+      const delay = lastProgressAt === null ? 0 : 200 - (Date.now() - lastProgressAt);
+      if (delay <= 0) {
+        publishPendingProgress();
+      } else if (progressTimer === null) {
+        progressTimer = setTimeout(publishPendingProgress, delay);
+      }
+    };
     const chapters = await parseCatalog(tocHtml, config, tocUrl, tocContext, {
       firstPageUrl: tocPageUrl,
       onChapterParsed: options.onCatalogProgress
-        ? (index, chapter, fallback) => {
+        ? (index, chapter, fallback, snapshot) => {
             collector?.onChapterParsed(index, chapter, fallback);
-            const now = Date.now();
-            if (now - lastProgressAt >= 200) {
-              lastProgressAt = now;
-              options.onCatalogProgress?.(index + 1);
-            }
+            scheduleProgress(index + 1, snapshot);
           }
         : collector?.onChapterParsed,
       fromBookInfo: true,
@@ -666,6 +730,7 @@ async function loadSourcePreview(
       requestContent: (url, requestOptions) =>
         requestRuntimeSourceContent(runtime, url, requestOptions, hooks),
     });
+    publishPendingProgress();
     throwIfCancelled(options);
     const chapterCount = chapters.filter((chapter) => !chapter.isVolume).length;
 
@@ -688,6 +753,8 @@ async function loadSourcePreview(
       bookKind,
     };
   } catch (error) {
+    // 目录解析中途失败时仍把最近一批已解析章节交给首次阅读页。
+    publishPendingProgress();
     if (error instanceof AppError && error.code === 'CANCELLED') {
       throw error;
     }
@@ -703,6 +770,11 @@ async function loadSourcePreview(
 
     throw error instanceof AppError ? error : new AppError('UNKNOWN', message, error);
   } finally {
+    if (progressTimer !== null) {
+      clearTimeout(progressTimer);
+      progressTimer = null;
+    }
+    pendingProgress = null;
     if (preview) {
       await flushSourceRuntime(preview.runtime).catch(() => undefined);
     }

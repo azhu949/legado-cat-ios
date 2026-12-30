@@ -33,6 +33,7 @@ import {
   readChapterExtras,
 } from '@/services/chapterExtras';
 import { ensureOnlineBookCatalog, fetchOnlineChapter } from '@/services/onlineBook';
+import { PendingReaderCatalog } from '@/services/readerCatalog';
 import { resolveRssChapterBody } from '@/services/rss';
 import { findRssSourceByUrl } from '@/services/rssSources';
 import {
@@ -106,6 +107,9 @@ export async function loadBookDetail(bookId: string): Promise<BookDetailData> {
 }
 
 export interface ReaderSession extends BookDetailData {
+  /** 仅首次解析目录期间存在。倒序源尚未拿到真正的第一章，可以先手动选章。 */
+  pendingCatalog?: PendingReaderCatalog;
+  reversePending?: boolean;
   /** 打开阅读器时应定位到的章节序号 */
   initialChapterIndex: number;
   /** 分页模式下打开时定位到的页码 */
@@ -115,14 +119,48 @@ export interface ReaderSession extends BookDetailData {
 }
 
 /** 阅读器启动数据：在书籍详情基础上补齐合法的起始章节 */
-export async function loadReaderSession(bookId: string): Promise<ReaderSession> {
+export async function loadReaderSession(
+  bookId: string,
+  onCatalogProgress?: (message: string) => void,
+  onPartialSession?: (session: ReaderSession) => void,
+): Promise<ReaderSession> {
   let detail = await loadBookDetail(resolveShelfBookId(bookId));
   // 预览加架或备份恢复后可能只有书籍信息。已有目录的书（包括离线阅读）不发网络请求。
   if (detail.book.format === 'online' && detail.chapters.length === 0) {
-    const targetId = await ensureOnlineBookCatalog(bookId);
-    detail = await loadBookDetail(targetId);
-    if (detail.chapters.length === 0) {
-      throw new AppError('TOC_EMPTY', '目录加载失败，请重试或换源。');
+    const initial = detail;
+    const pending = onPartialSession ? new PendingReaderCatalog(initial.book.id) : null;
+    try {
+      const targetId = await ensureOnlineBookCatalog(bookId, undefined, (message, partial) => {
+        onCatalogProgress?.(message);
+        if (!pending || !onPartialSession || partial?.bookKind !== 'text') return;
+        const chapters = pending.snapshot(partial);
+        if (!chapters.length) return;
+        onPartialSession({
+          ...initial,
+          book: {
+            ...initial.book,
+            originUrl: partial.finalBookUrl || initial.book.originUrl,
+            tocUrl: partial.detail.tocUrl ?? initial.book.tocUrl,
+            totalChapters: chapters.length,
+          },
+          chapters,
+          pendingCatalog: pending,
+          reversePending: partial.reverse,
+          initialChapterIndex: initial.progress?.chapterIndex ?? 0,
+          initialParagraphIndex: initial.progress?.paragraphIndex ?? 0,
+          initialScrollRatio: initial.progress?.scrollRatio ?? 0,
+        });
+      });
+      onCatalogProgress?.('正在读取章节列表');
+      detail = await loadBookDetail(targetId);
+      if (detail.chapters.length === 0) {
+        throw new AppError('TOC_EMPTY', '目录加载失败，请重试或换源。');
+      }
+      // 换址合并后不能用试读的正文或进度覆盖原书。
+      pending?.settle(targetId === initial.book.id ? detail.chapters : null);
+    } catch (error) {
+      pending?.settle(null);
+      throw error;
     }
   }
   const lastIndex = Math.max(detail.chapters.length - 1, 0);
@@ -140,6 +178,7 @@ export async function loadReaderSession(bookId: string): Promise<ReaderSession> 
 export interface LoadChapterInput {
   book: Book;
   chapter: Chapter;
+  pendingCatalog?: PendingReaderCatalog;
   /** 跳过本地缓存重新向书源请求，仅对在线书籍有效 */
   forceRefresh?: boolean;
   /** 目录脚本触发的刷新可能跨越换源或离开阅读页，过期后不再写入原章节 ID。 */
@@ -155,7 +194,9 @@ export async function loadChapterContent(input: LoadChapterInput): Promise<strin
     const requestActive = input.isCurrent ?? (() => true);
     if (!requestActive()) return null;
     const repositories = createRepositories(await getDatabase());
-    const record = await repositories.chapters.getContentState(input.chapter.id);
+    const record = input.pendingCatalog
+      ? null
+      : await repositories.chapters.getContentState(input.chapter.id);
     if (!requestActive()) return null;
     const cached = record?.content ?? null;
 
@@ -206,11 +247,14 @@ export async function loadChapterContent(input: LoadChapterInput): Promise<strin
       return cached;
     }
 
+    const nextChapterUrl = input.pendingCatalog?.nextUrl(input.chapter);
+    if (nextChapterUrl === null) return null;
     let fetched;
     try {
       fetched = await fetchOnlineChapter(input.book.sourceId, input.chapter.url, {
         book: input.book,
         chapter: input.chapter,
+        nextChapterUrl,
         onSourceAction: input.onSourceAction,
         isCurrent: requestActive,
       });
@@ -235,6 +279,23 @@ export async function loadChapterContent(input: LoadChapterInput): Promise<strin
     // 回落的章节地址和空正文不写入缓存。提交成功后才更新阅读会话。
     if (!fetched.contentFromEmptyRule && fetched.content.trim()) {
       const patch = planChapterContentPatch(input.chapter, fetched);
+      if (input.pendingCatalog) {
+        // 不阻塞正文展示。目录完成后再验证 URL，已删除、已换源和手改过的章节不覆盖。
+        void input.pendingCatalog
+          .resolve(input.chapter, nextChapterUrl)
+          .then(async (target) => {
+            if (!target) return;
+            const saved = await chapters.saveContent(target.chapter.id, fetched.content, {
+              expectedUrl: input.chapter.url ?? undefined,
+              chapterPatch: patch,
+              themeFingerprint: fetched.themeFingerprint,
+            });
+            if (saved) scheduleChapterCacheLimitCleanup({ protectChapterIds: [target.chapter.id] });
+          })
+          .catch((error) => logger.warn('首次阅读正文缓存写入失败', error));
+        if (Object.keys(patch).length) input.onChapterUpdate?.(patch);
+        return fetched.content;
+      }
       const saved = await chapters.saveContent(input.chapter.id, fetched.content, {
         expectedUrl: input.chapter.url,
         chapterPatch: patch,
@@ -430,6 +491,8 @@ export async function applyCatalogChapterUpdates(
 }
 
 export interface SaveProgressInput {
+  pendingCatalog?: PendingReaderCatalog;
+  pendingChapter?: Chapter;
   bookId: string;
   chapterId: string;
   chapterIndex: number;
@@ -467,6 +530,25 @@ function waitBeforeProgressRetry(ms: number): Promise<void> {
 
 /** 保存阅读进度，同时更新最近阅读时间与阅读历史 */
 export function saveReadingProgress(input: SaveProgressInput): Promise<void> {
+  // 不让慢目录阻塞其他书的进度队列。解析完成后使用实际章序和总章数计算进度。
+  if (input.pendingCatalog && input.pendingChapter) {
+    const { pendingCatalog, pendingChapter, ...position } = input;
+    // 目录完成前先让失焦、换源和退出流程继续。实际章节序号确定后再排入同一进度队列。
+    void pendingCatalog
+      .resolve(pendingChapter)
+      .then((target) => {
+        if (!target) return;
+        return saveReadingProgress({
+          ...position,
+          chapterId: target.chapter.id,
+          chapterIndex: target.chapter.index,
+          chapterTitle: target.chapter.title,
+          totalChapters: target.total,
+        });
+      })
+      .catch(() => undefined);
+    return Promise.resolve();
+  }
   const task = readingProgressQueue.then(() => saveReadingProgressInternal(input));
 
   readingProgressQueue = task.then(
@@ -491,6 +573,9 @@ async function saveReadingProgressInternal(input: SaveProgressInput): Promise<vo
         await db.withExclusiveTransactionAsync(async (tx) => {
           const repositories = createRepositories(tx);
 
+          // 退出试读时可能还有排队的进度写入，书籍已删除就不再写入进度和历史。
+          if (!(await repositories.books.touchRead(input.bookId, now))) return;
+
           await repositories.progress.save({
             bookId: input.bookId,
             chapterId: input.chapterId,
@@ -501,8 +586,6 @@ async function saveReadingProgressInternal(input: SaveProgressInput): Promise<vo
             scrollRatio,
             updatedAt: now,
           });
-
-          await repositories.books.touchRead(input.bookId, now);
 
           // 每本书保留一条阅读历史：更新最近章节与时间，并累加本次前台阅读时长
           await repositories.history.record({

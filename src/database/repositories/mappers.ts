@@ -32,6 +32,10 @@ export interface BookRow {
   origin_url: string | null;
   source_type: number | null;
   kind: string | null;
+  intro_edited: number | null;
+  source_summary: string | null;
+  serial_status: string | null;
+  source_update_time: string | null;
   toc_url: string | null;
   format: string;
   status: string;
@@ -40,6 +44,7 @@ export interface BookRow {
   new_chapter_count: number;
   word_count: number | null;
   is_favorite: number;
+  is_temporary: number;
   created_at: number;
   updated_at: number;
   last_read_at: number | null;
@@ -109,9 +114,9 @@ export interface ReadingProgressRow {
 
 const bookSelectColumns = `
   id, title, author, cover_url, intro, source_id, group_id, local_path, origin_url, source_type,
-  kind, toc_url,
+  kind, intro_edited, source_summary, serial_status, source_update_time, toc_url,
   format, status, total_chapters, latest_chapter_title, new_chapter_count, word_count, is_favorite,
-  created_at, updated_at, last_read_at
+  is_temporary, created_at, updated_at, last_read_at
 `;
 
 export const BOOK_COLUMNS = bookSelectColumns;
@@ -119,8 +124,9 @@ export const BOOK_COLUMNS = bookSelectColumns;
 /** 联表查询使用的带别名列，字段名仍与 BookRow 保持一致 */
 export const BOOK_COLUMNS_ALIASED = `
   b.id, b.title, b.author, b.cover_url, b.intro, b.source_id, b.group_id, b.local_path,
-  b.origin_url, b.source_type, b.kind, b.toc_url, b.format, b.status, b.total_chapters,
-  b.latest_chapter_title, b.new_chapter_count, b.word_count, b.is_favorite, b.created_at,
+  b.origin_url, b.source_type, b.kind, b.intro_edited, b.source_summary, b.serial_status, b.source_update_time,
+  b.toc_url, b.format, b.status, b.total_chapters,
+  b.latest_chapter_title, b.new_chapter_count, b.word_count, b.is_favorite, b.is_temporary, b.created_at,
   b.updated_at, b.last_read_at
 `;
 
@@ -144,6 +150,10 @@ export function mapBookRow(row: BookRow): Book {
     originUrl: row.origin_url,
     sourceType: row.source_type ?? null,
     kind: row.kind ?? null,
+    introEdited: row.intro_edited == null ? null : row.intro_edited === 1,
+    sourceSummary: row.source_summary ?? null,
+    serialStatus: row.serial_status ?? null,
+    sourceUpdateTime: row.source_update_time ?? null,
     tocUrl: row.toc_url ?? null,
     format: row.format as Book['format'],
     status: row.status as Book['status'],
@@ -152,6 +162,7 @@ export function mapBookRow(row: BookRow): Book {
     newChapterCount: row.new_chapter_count,
     wordCount: row.word_count,
     isFavorite: row.is_favorite === 1,
+    isTemporary: row.is_temporary === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastReadAt: row.last_read_at,
@@ -171,6 +182,10 @@ export function mapBookToParams(book: Book): SqlParams {
     book.originUrl,
     book.sourceType ?? null,
     book.kind ?? null,
+    book.introEdited == null ? null : Number(book.introEdited),
+    book.sourceSummary ?? null,
+    book.serialStatus ?? null,
+    book.sourceUpdateTime ?? null,
     book.tocUrl ?? null,
     book.format,
     book.status,
@@ -179,6 +194,7 @@ export function mapBookToParams(book: Book): SqlParams {
     book.newChapterCount,
     book.wordCount,
     book.isFavorite ? 1 : 0,
+    book.isTemporary ? 1 : 0,
     book.createdAt,
     book.updatedAt,
     book.lastReadAt,

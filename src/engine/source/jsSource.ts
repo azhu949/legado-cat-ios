@@ -2,6 +2,7 @@ import { AppError } from '@/utils/errors';
 
 import { resolveRuleUrl } from '../network/url';
 import type { SourceBookDetail, SourceChapter } from './legadoBook';
+import { detailIntroduction, detailLabel } from './legadoDetailFields';
 import {
   legadoBookTypeOf as jsSourceBookTypeOf,
   parseSourceHeaders,
@@ -698,7 +699,8 @@ export function mergeJsBookInfo(
     parsedName: returnedName || null,
     author,
     parsedAuthor: returnedAuthor || null,
-    intro,
+    ...detailIntroduction(intro, info?.sourceSummary ?? info?.abstract),
+    serialStatus: detailLabel(info?.serialStatus ?? info?.bookStatus) ?? null,
     kind,
     lastChapter,
     updateTime,

@@ -39,7 +39,7 @@ export async function loadBookGroups(): Promise<BookGroupWithCount[]> {
     const rows = await db.getAllAsync<BookGroupCountRow>(
       `SELECT g.id, g.name, g.sort_order, g.created_at, g.updated_at, COUNT(b.id) AS book_count
        FROM book_groups g
-       LEFT JOIN books b ON b.group_id = g.id
+       LEFT JOIN books b ON b.group_id = g.id AND b.is_temporary = 0
        GROUP BY g.id
        ORDER BY g.sort_order ASC, g.name ASC`,
     );

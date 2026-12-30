@@ -75,63 +75,58 @@ function mapChapterRow(row: ChapterRow): Chapter {
   };
 }
 
-/**
- * 写入一章目录（可选正文）。导出给换源等需要跨表原子写入的场景复用，
- * 保证章节 id 生成规则只有一处实现。
- */
-export async function insertChapter(
-  db: SqlDatabase,
-  input: {
-    bookId: string;
-    index: number;
-    title: string;
-    url: string | null;
-    volume: string | null;
-    chapterUpdatedAt: string | null;
-    content: string | null;
-    now: number;
-    /** 目录阶段携带的章节扩展字段；缺省不写入 */
-    imgUrl?: string | null;
-    reviewImg?: string | null;
-    tocLevel?: number;
-    tocHeadings?: string[];
-    resourceUrl?: string | null;
-    variables?: string | null;
-    start?: number | null;
-    end?: number | null;
-  },
-): Promise<void> {
-  const id = `${input.bookId}-c${input.index + 1}`;
+interface ChapterInsert extends ChapterInput {
+  bookId: string;
+  index: number;
+  now: number;
+  reviewImg?: string | null;
+}
 
+// 50 章 × 18 列，每条语句控制在 999 个绑定参数以内，避免长目录逐章跨原生桥写入。
+const CHAPTER_BATCH_SIZE = 50;
+
+export function chapterId(input: Pick<ChapterInsert, 'bookId' | 'index'>) {
+  return `${input.bookId}-c${input.index + 1}`;
+}
+
+async function insertChapterRows(db: SqlDatabase, rows: readonly ChapterInsert[]) {
+  const values = rows.flatMap((input) => [
+    chapterId(input),
+    input.bookId,
+    input.index,
+    input.title,
+    input.url ?? null,
+    input.volume ?? null,
+    input.chapterUpdatedAt ?? null,
+    input.imgUrl ?? null,
+    input.reviewImg ?? null,
+    input.tocLevel ?? 0,
+    input.tocHeadings?.length ? JSON.stringify(input.tocHeadings) : null,
+    input.variables ?? null,
+    input.resourceUrl ?? null,
+    input.start ?? null,
+    input.end ?? null,
+    input.content !== null ? 1 : 0,
+    input.now,
+    input.now,
+  ]);
+  const placeholders = rows.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   await db.runAsync(
     `INSERT INTO chapters (
       id, book_id, chapter_index, title, url, volume, chapter_updated_at,
       img_url, review_img, toc_level, toc_headings, variables, resource_url, start_pos, end_pos,
       is_cached, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      id,
-      input.bookId,
-      input.index,
-      input.title,
-      input.url,
-      input.volume,
-      input.chapterUpdatedAt,
-      input.imgUrl ?? null,
-      input.reviewImg ?? null,
-      input.tocLevel ?? 0,
-      input.tocHeadings?.length ? JSON.stringify(input.tocHeadings) : null,
-      input.variables ?? null,
-      input.resourceUrl ?? null,
-      input.start ?? null,
-      input.end ?? null,
-      input.content !== null ? 1 : 0,
-      input.now,
-      input.now,
-    ],
+    ) VALUES ${placeholders.join(', ')}`,
+    values,
   );
+}
+
+/** 写入一章目录和可选的正文，供换源等跨表事务复用。 */
+export async function insertChapter(db: SqlDatabase, input: ChapterInsert): Promise<void> {
+  await insertChapterRows(db, [input]);
 
   if (input.content !== null) {
+    const id = chapterId(input);
     // byte_size 按 UTF-8 字节数记录（content.length 是字符数，中文正文会低估约三倍）
     await db.runAsync(
       `INSERT INTO chapter_contents (chapter_id, content, byte_size, cached_at)
@@ -189,6 +184,7 @@ export async function replaceChaptersInTransaction(
   );
   await db.runAsync('DELETE FROM chapters WHERE book_id = ?', [bookId]);
 
+  const pending: ChapterInsert[] = [];
   for (let index = 0; index < chapters.length; index += 1) {
     const chapter = chapters[index];
 
@@ -196,32 +192,36 @@ export async function replaceChaptersInTransaction(
       continue;
     }
 
-    const id = `${bookId}-c${index + 1}`;
-    const preserved = preservedById.get(id);
     const review = reviews.get(index);
+    const input = {
+      ...chapter,
+      bookId,
+      index,
+      now,
+      reviewImg: review?.title === chapter.title ? review.review_img : null,
+    };
+    const id = chapterId(input);
+    const preserved = preservedById.get(id);
     const sameChapter =
       preserved !== undefined &&
       normalizeChapterTitle(preserved.title) === normalizeChapterTitle(chapter.title) &&
       (preserved.url ?? null) === (chapter.url ?? null);
 
-    await insertChapter(db, {
-      bookId,
-      index,
-      title: chapter.title,
-      url: chapter.url ?? null,
-      volume: chapter.volume ?? null,
-      chapterUpdatedAt: chapter.chapterUpdatedAt ?? null,
-      content: chapter.content,
-      now,
-      imgUrl: chapter.imgUrl ?? null,
-      tocLevel: chapter.tocLevel,
-      tocHeadings: chapter.tocHeadings,
-      reviewImg: review?.title === chapter.title ? review.review_img : null,
-      resourceUrl: chapter.resourceUrl ?? null,
-      variables: chapter.variables ?? null,
-      start: chapter.start ?? null,
-      end: chapter.end ?? null,
-    });
+    // 带正文或需回填手改内容的章节沿用单章写入，确保先有目录记录再写正文。
+    if (input.content === null && !sameChapter) {
+      pending.push(input);
+      if (pending.length === CHAPTER_BATCH_SIZE) {
+        await insertChapterRows(db, pending);
+        pending.length = 0;
+      }
+      inserted += 1;
+      continue;
+    }
+    if (pending.length) {
+      await insertChapterRows(db, pending);
+      pending.length = 0;
+    }
+    await insertChapter(db, input);
 
     if (sameChapter && preserved) {
       await db.runAsync(
@@ -240,6 +240,7 @@ export async function replaceChaptersInTransaction(
     inserted += 1;
   }
 
+  if (pending.length) await insertChapterRows(db, pending);
   return inserted;
 }
 

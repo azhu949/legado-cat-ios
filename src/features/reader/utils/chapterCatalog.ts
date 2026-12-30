@@ -17,7 +17,10 @@ const NUMBERED_TITLE =
 
 /** 只增加展示行。章节始终以原数组序号跳转，折叠和搜索都不重排正文。 */
 export function buildCatalogItems(
-  chapters: readonly Chapter[],
+  chapters: readonly Pick<
+    Chapter,
+    'id' | 'title' | 'volume' | 'chapterUpdatedAt' | 'isCached' | 'tocLevel' | 'tocHeadings'
+  >[],
   showOnlineVolumes = true,
 ): CatalogListItem[] {
   const items: CatalogListItem[] = [];

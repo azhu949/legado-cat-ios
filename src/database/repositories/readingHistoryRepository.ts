@@ -27,7 +27,7 @@ export function createReadingHistoryRepository(db: SqlDatabase): ReadingHistoryR
                 b.title AS book_title, b.author AS book_author, b.cover_url AS book_cover_url,
                 b.format AS book_format, b.total_chapters
            FROM reading_history h
-           INNER JOIN books b ON b.id = h.book_id
+           INNER JOIN books b ON b.id = h.book_id AND b.is_temporary = 0
           WHERE h.id = (
             SELECT h2.id FROM reading_history h2
              WHERE h2.book_id = h.book_id

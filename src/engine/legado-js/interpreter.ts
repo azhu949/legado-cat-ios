@@ -6383,7 +6383,7 @@ function guardHostFunctions<T extends Record<string, unknown>>(
  * 脚本作用域管理。
  *
  * Hermes/RN 没有 vm context，脚本仍在宿主 globalThis 上执行；为了保持
- * 「每书源一个作用域、jsLib 按 md5 共享作用域」的隔离语义，这里用快照模拟：
+ * 「每书源一个作用域、相同 jsLib 共享作用域」的隔离语义，这里用快照模拟：
  * 执行前把对应作用域保存的全局键写回 globalThis，执行后把脚本新定义/修改的全局
  * 记入快照并从宿主全局清理（宿主原有的全局属性恢复原值）。
  * 所有执行都受 runExclusive 串行保护。
@@ -6419,7 +6419,7 @@ interface ScriptGlobalScope {
 const sourceScopes = new Map<string, ScriptGlobalScope>();
 const SOURCE_SCOPE_LIMIT = 8;
 
-/** jsLib 共享作用域按 md5(jsLib) 缓存，超出后淘汰最旧 jsLib */
+/** 目录逐章执行时复用同一份源码，直接以字符串为键，避免逐章编码、计算整个库的摘要。 */
 const libScopes = new Map<string, ScriptGlobalScope>();
 const LIB_SCOPE_LIMIT = 4;
 
@@ -7363,24 +7363,21 @@ function getSourceScope(key: string): ScriptGlobalScope {
 }
 
 /**
- * 取得或加载 jsLib 共享作用域（按 md5(jsLib) 缓存，同一 jsLib 只加载一次）。
+ * 取得或加载 jsLib 共享作用域，同一份源码只加载一次。
  *
  * 加载时宿主对象已经注入，jsLib 顶层可以直接使用 java/source；加载完成后
  * 记录它声明/修改的全局键，供后续执行按需恢复。
  */
 function ensureLibScope(lib: string, guard: ScriptRuntimeGuard): ScriptGlobalScope | null {
-  if (!lib.trim()) {
-    return null;
-  }
-
-  const key = md5Hex(lib);
-  const existing = libScopes.get(key);
+  const existing = libScopes.get(lib);
 
   if (existing) {
-    libScopes.delete(key);
-    libScopes.set(key, existing);
+    libScopes.delete(lib);
+    libScopes.set(lib, existing);
     return existing;
   }
+
+  if (!lib.trim()) return null;
 
   if (libScopes.size >= LIB_SCOPE_LIMIT) {
     const oldest = libScopes.keys().next();
@@ -7414,20 +7411,16 @@ function ensureLibScope(lib: string, guard: ScriptRuntimeGuard): ScriptGlobalSco
 
   captureScopeChanges(scope, before);
   commitBuiltinChanges(scope, roundStart);
-  libScopes.set(key, scope);
+  libScopes.set(lib, scope);
 
   return scope;
 }
 
 /** source.refreshJSLib：失效当前书源 jsLib 缓存，下一轮/下一次执行重新加载 */
 function invalidateLibScope(lib: string): void {
-  if (!lib.trim()) {
-    return;
-  }
-
   // 正在执行的脚本仍会用到本轮已挂载的 jsLib 全局，这里只删除缓存条目，
-  // 本轮结束时统一清理全局键，下一次执行按 md5 重新加载。
-  libScopes.delete(md5Hex(lib));
+  // 本轮结束时统一清理全局键，下一次执行重新加载。
+  libScopes.delete(lib);
 }
 
 /** 未提交的轮次只回滚脚本缓存，仍向宿主交付本轮的 Cookie 和会话变量。 */
@@ -7672,9 +7665,9 @@ function executeInScriptScope(
 
     guard.check();
 
-    // jsLib 共享作用域：存在时先按 md5 缓存加载/激活，再叠加书源自身作用域；
+    // jsLib 共享作用域：先加载或激活缓存，再叠加书源自身作用域；
     // jsLib 顶层执行时只看到宿主桥接对象与已缓存的其它全局。
-    if (source?.input.lib.trim()) {
+    if (source?.input.lib) {
       activeLibScope = ensureLibScope(source.input.lib, guard);
 
       if (activeLibScope) {

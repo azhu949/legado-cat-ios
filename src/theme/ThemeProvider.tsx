@@ -7,6 +7,9 @@ import type { ColorSchemeName } from './colors';
 
 const AppThemeContext = createContext<AppTheme | null>(null);
 
+/** 为独立配色的页面提供局部主题，不改变应用外观设置。 */
+export const AppThemeScope = AppThemeContext.Provider;
+
 interface AppThemeProviderProps {
   children: ReactNode;
 }

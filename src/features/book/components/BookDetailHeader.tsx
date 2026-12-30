@@ -17,7 +17,14 @@ export function BookDetailHeader({ onBack, right }: BookDetailHeaderProps) {
   return (
     <View style={[styles.row, { minHeight: theme.layout.minTouchTarget }]}>
       <SourceNavButton symbol="chevron.left" label="返回" onPress={onBack} />
-      <AppText variant="headline" accessibilityRole="header" style={styles.title}>
+      <AppText
+        variant="headline"
+        accessibilityRole="header"
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        pointerEvents="none"
+        style={styles.title}
+      >
         书籍详情
       </AppText>
       <View style={styles.right}>{right}</View>
@@ -27,6 +34,7 @@ export function BookDetailHeader({ onBack, right }: BookDetailHeaderProps) {
 
 const styles = StyleSheet.create({
   row: {
+    marginHorizontal: 8,
     position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
@@ -34,9 +42,10 @@ const styles = StyleSheet.create({
   },
   title: {
     position: 'absolute',
-    right: 44,
-    left: 44,
+    right: 90,
+    left: 90,
     textAlign: 'center',
+    letterSpacing: 1,
   },
   right: {
     minWidth: 44,

@@ -82,7 +82,6 @@ export interface AutoGroupApplyResult {
 
 interface AutoGroupCountsRow {
   total: number;
-  ungrouped: number;
   grouped: number;
 }
 
@@ -378,16 +377,14 @@ export async function loadAutoGroupPlan(options: AutoGroupRuleFlags): Promise<Au
     const repositories = createRepositories(db);
     const [counts, rows, groups] = await Promise.all([
       db.getFirstAsync<AutoGroupCountsRow>(
-        `SELECT
-           (SELECT COUNT(*) FROM books) AS total,
-           (SELECT COUNT(*) FROM books WHERE group_id IS NULL) AS ungrouped,
-           (SELECT COUNT(*) FROM books WHERE group_id IS NOT NULL) AS grouped`,
+        `SELECT COUNT(*) AS total, COUNT(group_id) AS grouped
+         FROM books WHERE is_temporary = 0`,
       ),
       db.getAllAsync<AutoGroupBookRow>(
         `SELECT b.id, b.title, b.format, b.source_id, b.word_count, s.name AS source_name
          FROM books b
          LEFT JOIN book_sources s ON s.id = b.source_id
-         WHERE b.group_id IS NULL
+         WHERE b.group_id IS NULL AND b.is_temporary = 0
          ORDER BY b.title COLLATE NOCASE ASC, b.id ASC`,
       ),
       repositories.groups.list(),

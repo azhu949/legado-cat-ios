@@ -1,6 +1,7 @@
 import type { Book, BookStatus, BookWithProgress } from '@/domain';
 import type { SqlDatabase, SqlParams } from '../sqlite';
 import {
+  BOOK_COLUMNS,
   BOOK_COLUMNS_ALIASED,
   mapBookRow,
   mapBookToParams,
@@ -36,7 +37,8 @@ interface BookFilters {
 }
 
 function buildFilters(query: BookQuery): BookFilters {
-  const clauses: string[] = [];
+  // 临时阅读会话只供阅读器使用，不能出现在书架列表或书架统计中。
+  const clauses: string[] = ['b.is_temporary = 0'];
   const params: SqlParams = [];
 
   if (query.keyword) {
@@ -68,7 +70,7 @@ function buildFilters(query: BookQuery): BookFilters {
   }
 
   return {
-    where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
+    where: `WHERE ${clauses.join(' AND ')}`,
     params,
   };
 }
@@ -157,7 +159,7 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
     async getByOrigin(sourceId: string, originUrl: string): Promise<Book | null> {
       const row = await db.getFirstAsync<BookRow>(
         `SELECT ${BOOK_COLUMNS_ALIASED} FROM books b
-         WHERE b.source_id = ? AND b.origin_url = ?
+         WHERE b.source_id = ? AND b.origin_url = ? AND b.is_temporary = 0
          LIMIT 1`,
         [sourceId, originUrl],
       );
@@ -193,14 +195,39 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
       ]);
     },
 
+    async fillSourceDetails(book: Book) {
+      const result = await db.runAsync(
+        `UPDATE books
+         SET intro = ?, intro_edited = ?, source_summary = ?, serial_status = ?, source_update_time = ?,
+             kind = ?, word_count = ?, latest_chapter_title = ?
+         WHERE id = ? AND format = 'online' AND source_id = ? AND origin_url = ?
+           AND intro_edited IS NULL AND updated_at = ?`,
+        [
+          book.intro,
+          Number(book.introEdited),
+          book.sourceSummary ?? null,
+          book.serialStatus ?? null,
+          book.sourceUpdateTime ?? null,
+          book.kind ?? null,
+          book.wordCount,
+          book.latestChapterTitle,
+          book.id,
+          book.sourceId,
+          book.originUrl,
+          book.updatedAt,
+        ],
+      );
+      return result.changes > 0;
+    },
+
     async save(book: Book): Promise<void> {
       await db.runAsync(
         `INSERT INTO books (
           id, title, author, cover_url, intro, source_id, group_id, local_path, origin_url, source_type,
-          kind, toc_url,
+          kind, intro_edited, source_summary, serial_status, source_update_time, toc_url,
           format, status, total_chapters, latest_chapter_title, new_chapter_count, word_count,
-          is_favorite, created_at, updated_at, last_read_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          is_favorite, is_temporary, created_at, updated_at, last_read_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           author = excluded.author,
@@ -212,6 +239,10 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
           origin_url = excluded.origin_url,
           source_type = excluded.source_type,
           kind = excluded.kind,
+          intro_edited = excluded.intro_edited,
+          source_summary = excluded.source_summary,
+          serial_status = excluded.serial_status,
+          source_update_time = excluded.source_update_time,
           toc_url = excluded.toc_url,
           format = excluded.format,
           status = excluded.status,
@@ -220,6 +251,7 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
           new_chapter_count = excluded.new_chapter_count,
           word_count = excluded.word_count,
           is_favorite = excluded.is_favorite,
+          is_temporary = excluded.is_temporary,
           updated_at = excluded.updated_at,
           last_read_at = excluded.last_read_at`,
         mapBookToParams(book),
@@ -236,9 +268,14 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
              title = COALESCE(?, title),
              author = COALESCE(?, author),
              cover_url = COALESCE(?, cover_url),
-             intro = COALESCE(?, intro),
+             intro = CASE WHEN intro_edited = 1 THEN intro ELSE COALESCE(?, intro) END,
+             intro_edited = COALESCE(intro_edited, ?),
              source_type = COALESCE(?, source_type),
              kind = COALESCE(?, kind),
+             source_summary = CASE WHEN (intro_edited IS NOT 1 OR source_summary IS NOT NULL) AND ?
+                                   THEN ? ELSE source_summary END,
+             serial_status = COALESCE(?, serial_status),
+             source_update_time = COALESCE(?, source_update_time),
              toc_url = COALESCE(?, toc_url),
              updated_at = ?
          WHERE id = ?`,
@@ -251,8 +288,13 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
           info.author ?? null,
           info.coverUrl ?? null,
           info.intro ?? null,
+          info.introEdited == null ? null : Number(info.introEdited),
           info.sourceType ?? null,
           info.kind ?? null,
+          Number(info.sourceSummary !== undefined),
+          info.sourceSummary ?? null,
+          info.serialStatus ?? null,
+          info.sourceUpdateTime ?? null,
           info.tocUrl ?? null,
           Date.now(),
           bookId,
@@ -302,9 +344,21 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
     async updateInfo(bookId: string, info: BookInfoPatch, updatedAt: number): Promise<void> {
       await db.runAsync(
         `UPDATE books
-         SET title = ?, author = ?, cover_url = ?, intro = ?, updated_at = ?
+         SET title = ?, author = ?, cover_url = ?,
+             intro_edited = CASE WHEN intro IS ? THEN intro_edited ELSE 1 END,
+             source_summary = CASE WHEN intro IS ? THEN source_summary ELSE NULL END,
+             intro = ?, updated_at = ?
          WHERE id = ?`,
-        [info.title, info.author, info.coverUrl, info.intro, updatedAt, bookId],
+        [
+          info.title,
+          info.author,
+          info.coverUrl,
+          info.intro,
+          info.intro,
+          info.intro,
+          updatedAt,
+          bookId,
+        ],
       );
     },
 
@@ -342,9 +396,9 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
       return changes;
     },
 
-    async touchRead(bookId: string, at: number): Promise<void> {
+    async touchRead(bookId: string, at: number): Promise<boolean> {
       // 完结与弃书是用户手动标记，阅读时保留；只有未读状态自动转为在读
-      await db.runAsync(
+      const result = await db.runAsync(
         `UPDATE books
          SET last_read_at = ?,
              status = CASE WHEN status IN ('finished', 'abandoned') THEN status ELSE 'reading' END,
@@ -352,6 +406,16 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
          WHERE id = ?`,
         [at, at, bookId],
       );
+      return result.changes > 0;
+    },
+
+    async promoteTemporary(bookId: string): Promise<Book | null> {
+      // 首次目录加载以时间戳判断摘要是否被编辑过。仅加架不应阻止补全或合并摘要。
+      const row = await db.getFirstAsync<BookRow>(
+        `UPDATE books SET is_temporary = 0 WHERE id = ? AND is_temporary = 1 RETURNING ${BOOK_COLUMNS}`,
+        [bookId],
+      );
+      return row ? mapBookRow(row) : null;
     },
 
     async remove(id: string): Promise<void> {
@@ -359,7 +423,9 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
     },
 
     async count(): Promise<number> {
-      const row = await db.getFirstAsync<{ count: number }>('SELECT COUNT(*) AS count FROM books');
+      const row = await db.getFirstAsync<{ count: number }>(
+        'SELECT COUNT(*) AS count FROM books WHERE is_temporary = 0',
+      );
       return row?.count ?? 0;
     },
   };

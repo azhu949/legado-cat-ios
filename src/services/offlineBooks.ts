@@ -122,6 +122,7 @@ export async function loadOfflineBooks(): Promise<OfflineBooksData> {
          LEFT JOIN chapters c ON c.book_id = b.id
          LEFT JOIN chapter_contents cc ON cc.chapter_id = c.id
         WHERE b.format = 'online'
+          AND b.is_temporary = 0
           AND b.source_id IS NOT NULL
           AND TRIM(b.source_id) <> ''
         GROUP BY b.id

@@ -2,6 +2,7 @@ import { initializeDatabase, type DatabaseInitResult } from '@/database';
 import { toAppError } from '@/utils/errors';
 import { logger } from '@/utils/logger';
 
+import { discardTemporaryBooks } from './bookshelf';
 import { removeLegacySampleData } from './sampleData';
 
 /**
@@ -12,6 +13,13 @@ export async function bootstrapDatabase(): Promise<DatabaseInitResult> {
   try {
     logger.info('开始初始化本地数据库');
     const result = await initializeDatabase();
+
+    // 进程中途退出时阅读器没有机会确认，启动时回收上次遗留的试读数据。
+    try {
+      await discardTemporaryBooks('all');
+    } catch (cleanupError) {
+      logger.error('清理试读记录失败', cleanupError);
+    }
 
     try {
       const removed = await removeLegacySampleData();

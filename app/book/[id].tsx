@@ -24,25 +24,33 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ActionSheet, type ActionSheetOption } from '@/components/ui/ActionSheet';
 import { AppText } from '@/components/ui/AppText';
-import { Card } from '@/components/ui/Card';
 import { ProgressBar } from '@/components/ui/ProgressBar';
-import { Screen } from '@/components/ui/Screen';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
 import { Spinner } from '@/components/ui/Spinner';
-import type { Book, BookStatus, ReadingProgress } from '@/domain';
+import type { Book, BookStatus, Chapter, ReadingProgress } from '@/domain';
 import type { LegadoJsAction } from '@/engine/legado-js/types';
-import { splitBookKind } from '@/engine/source/legadoBookFields';
+import type { SourceChapter } from '@/engine/source/legadoBook';
+import { displayBookKind, splitBookKind } from '@/engine/source/legadoBookFields';
 import { BookDetailActionBar } from '@/features/book/components/BookDetailActionBar';
-import { BookDetailHeader } from '@/features/book/components/BookDetailHeader';
+import { BookCatalog } from '@/features/book/components/BookCatalog';
+import { BookDetailLayout, BookDetailTheme } from '@/features/book/components/BookDetailLayout';
+import { BookSourceRow } from '@/features/book/components/BookSourceRow';
 import { BookDetailHero } from '@/features/book/components/BookDetailHero';
 import { BookInfoEditModal } from '@/features/book/components/BookInfoEditModal';
 import { BookIntroduction } from '@/features/book/components/BookIntroduction';
+import { ChapterPreview, findPreviewChapterIndex } from '@/features/book/components/ChapterPreview';
 import { RelatedBooks } from '@/features/book/components/RelatedBooks';
 import { BookstoreSearchField } from '@/features/bookstore/components/BookstoreSearchField';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
-import { deleteBook, loadBookOverview, setBookFavorite, setBookStatus } from '@/services/bookshelf';
-import { loadLocalBookDetails, type LocalBookDetails } from '@/services/localBooks';
+import {
+  deleteBook,
+  loadBookOverview,
+  loadShelfChapters,
+  setBookFavorite,
+  setBookStatus,
+} from '@/services/bookshelf';
+import { loadLocalBookDetails, type LocalBookFileMeta } from '@/services/localBooks';
 import { replaceLocalBookFile } from '@/services/localBookReplace';
 import {
   isBookOffline,
@@ -51,10 +59,13 @@ import {
 } from '@/services/offlineBooks';
 import {
   buildOnlineBookContext,
+  ensureOnlineBookCatalog,
+  fillLegacyBookDetails,
   formatRelocationNotice,
   refreshOnlineBook,
 } from '@/services/onlineBook';
 import { exportBookFile } from '@/services/bookExport';
+import type { PartialCatalog } from '@/services/sourcePreview';
 import { convertRssSourceToBook } from '@/services/rssToBook';
 import { findRssSourceByUrl } from '@/services/rssSources';
 import {
@@ -99,9 +110,9 @@ interface BookOverviewState {
   progress: ReadingProgress | null;
 }
 
-interface LocalDetailsState {
+interface ShelfDetailsState {
   bookId: string;
-  data: LocalBookDetails | null;
+  data: { chapters: Chapter[]; file: LocalBookFileMeta | null } | null;
 }
 
 interface OfflineInfoState {
@@ -110,8 +121,6 @@ interface OfflineInfoState {
 }
 
 type CatalogSortOrder = 'asc' | 'desc';
-
-const LOCAL_CATALOG_PREVIEW_COUNT = 8;
 
 const CATALOG_SORT_OPTIONS: readonly SegmentOption<CatalogSortOrder>[] = [
   { value: 'asc', label: '正序' },
@@ -292,6 +301,14 @@ function BookDetailMoreMenu({
  * 以及书名、作者、封面、简介的编辑能力。
  */
 export default function BookDetailScreen() {
+  return (
+    <BookDetailTheme>
+      <ShelfBookDetail />
+    </BookDetailTheme>
+  );
+}
+
+function ShelfBookDetail() {
   const theme = useAppTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -307,7 +324,7 @@ export default function BookDetailScreen() {
   const cancelOfflineBook = useOfflineBooksStore((state) => state.cancelBook);
 
   const [overview, setOverview] = useState<BookOverviewState | null>(null);
-  const [localDetails, setLocalDetails] = useState<LocalDetailsState | null>(null);
+  const [shelfDetails, setShelfDetails] = useState<ShelfDetailsState | null>(null);
   const [offlineInfo, setOfflineInfo] = useState<OfflineInfoState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
@@ -322,30 +339,29 @@ export default function BookDetailScreen() {
   /** 书源开启 customButton 时的来源 id；用于决定是否显示「书源按钮」入口 */
   const [customButtonSourceId, setCustomButtonSourceId] = useState<string | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [partialCatalog, setPartialCatalog] = useState<PartialCatalog | null>(null);
+  const [readingPartial, setReadingPartial] = useState<SourceChapter | null>(null);
+  const [catalogNotice, setCatalogNotice] = useState('');
   const [collapsedBranches, setCollapsedBranches] = useState<Set<string>>(() => new Set());
   const [catalogKeyword, setCatalogKeyword] = useState('');
   const [catalogSort, setCatalogSort] = useState<CatalogSortOrder>('asc');
   /** 删除成功后不再重新读取已不存在的书籍 */
   const removedRef = useRef(false);
 
-  const loadLocalInfo = useCallback(
+  const loadShelfInfo = useCallback(
     async (targetBook: Book, isActive: () => boolean = () => true): Promise<void> => {
-      if (targetBook.format !== 'txt' && targetBook.format !== 'epub') {
-        if (isActive()) {
-          setLocalDetails({ bookId: targetBook.id, data: null });
-        }
-        return;
-      }
-
       try {
-        const details = await loadLocalBookDetails(targetBook);
+        const details =
+          targetBook.format === 'txt' || targetBook.format === 'epub'
+            ? await loadLocalBookDetails(targetBook)
+            : { chapters: await loadShelfChapters(targetBook.id), file: null };
 
         if (isActive()) {
-          setLocalDetails({ bookId: targetBook.id, data: details });
+          setShelfDetails({ bookId: targetBook.id, data: details });
         }
       } catch {
         if (isActive()) {
-          setLocalDetails({ bookId: targetBook.id, data: null });
+          setShelfDetails({ bookId: targetBook.id, data: null });
         }
       }
     },
@@ -380,8 +396,8 @@ export default function BookDetailScreen() {
     const data = await loadBookOverview(bookId);
     setOverview({ bookId, book: data.book, progress: data.progress });
     setError(null);
-    await Promise.all([loadLocalInfo(data.book), loadOfflineInfo(data.book)]);
-  }, [bookId, loadLocalInfo, loadOfflineInfo]);
+    await Promise.all([loadShelfInfo(data.book), loadOfflineInfo(data.book)]);
+  }, [bookId, loadShelfInfo, loadOfflineInfo]);
 
   useFocusEffect(
     useCallback(() => {
@@ -390,6 +406,7 @@ export default function BookDetailScreen() {
       }
 
       let active = true;
+      const controller = new AbortController();
       setError(null);
 
       loadBookOverview(bookId)
@@ -399,8 +416,33 @@ export default function BookDetailScreen() {
           }
 
           setOverview({ bookId, book: data.book, progress: data.progress });
-          void loadLocalInfo(data.book, () => active);
+          void loadShelfInfo(data.book, () => active);
           void loadOfflineInfo(data.book, () => active);
+          void fillLegacyBookDetails(data.book, controller)
+            .then((updated) => {
+              if (!active || !updated) return;
+              setOverview((previous) => {
+                const current = previous?.book;
+                if (
+                  !previous ||
+                  !current ||
+                  current.id !== updated.id ||
+                  current.sourceId !== updated.sourceId ||
+                  current.originUrl !== updated.originUrl ||
+                  current.updatedAt !== updated.updatedAt ||
+                  current.introEdited != null
+                )
+                  return previous;
+                // 收藏和阅读状态可能已在界面上更新，保留用户刚刚的操作。
+                return {
+                  ...previous,
+                  book: { ...updated, isFavorite: current.isFavorite, status: current.status },
+                };
+              });
+            })
+            .catch(() => {
+              // 无网络或书源不可用时仍展示本地内容，下次打开再尝试。
+            });
         })
         .catch((loadError) => {
           if (active) {
@@ -410,8 +452,9 @@ export default function BookDetailScreen() {
 
       return () => {
         active = false;
+        controller.abort();
       };
-    }, [bookId, bootstrapStatus, loadLocalInfo, loadOfflineInfo, missingParams]),
+    }, [bookId, bootstrapStatus, loadShelfInfo, loadOfflineInfo, missingParams]),
   );
 
   const data = overview?.bookId === bookId ? overview : null;
@@ -421,14 +464,14 @@ export default function BookDetailScreen() {
   const isOnlineBook = book?.format === 'online' && Boolean(book.sourceId);
   const offlineInfoLoaded = offlineInfo?.bookId === bookId;
   const offlineStats = offlineInfoLoaded ? (offlineInfo?.stats ?? null) : null;
-  const totalChapters = offlineStats?.totalChapters ?? book?.totalChapters ?? 0;
-  const needsCatalog = isOnlineBook && totalChapters === 0;
   const isRssBook = book?.format === 'rss';
   const isTxtBook = book?.format === 'txt';
-  const localDetailsLoaded = localDetails?.bookId === bookId;
-  const localData = localDetailsLoaded ? localDetails.data : null;
-  const localFile = localData?.file ?? null;
-  const localChapters = localData?.chapters ?? [];
+  const shelfDetailsLoaded = shelfDetails?.bookId === bookId;
+  const shelfData = shelfDetailsLoaded ? shelfDetails.data : null;
+  const localFile = shelfData?.file ?? null;
+  const chapters = shelfData?.chapters;
+  const totalChapters = chapters?.length ?? offlineStats?.totalChapters ?? book?.totalChapters ?? 0;
+  const needsCatalog = isOnlineBook && totalChapters === 0;
   const offlineBookReady = book !== null && book.format === 'online' && Boolean(book.sourceId);
   const onlineSourceId = book?.format === 'online' ? (book.sourceId ?? null) : null;
   const relatedBook = useMemo(
@@ -436,7 +479,10 @@ export default function BookDetailScreen() {
     [book],
   );
   const customButtonAvailable = onlineSourceId !== null && customButtonSourceId === onlineSourceId;
-  const kindLabels = useMemo(() => splitBookKind(book?.kind), [book?.kind]);
+  const kindLabels = useMemo(
+    () => splitBookKind(displayBookKind(book?.kind, book?.serialStatus, book?.sourceUpdateTime)),
+    [book?.kind, book?.serialStatus, book?.sourceUpdateTime],
+  );
 
   // 书源开启 customButton 时在详情页提供「书源按钮」入口
   useEffect(() => {
@@ -481,10 +527,23 @@ export default function BookDetailScreen() {
       active = false;
     };
   }, [offlineRevision, offlineBookReady, book, missingParams, bootstrapStatus, loadOfflineInfo]);
-  const catalogEntries = useMemo(
-    () => buildCatalogItems(localData?.chapters ?? [], false),
-    [localData],
+  const partialChapters = useMemo(
+    () => partialCatalog?.chapters.filter((chapter) => !chapter.isVolume) ?? [],
+    [partialCatalog],
   );
+  const catalogEntries = useMemo(() => {
+    if (!catalogOpen) return [];
+    if (!needsCatalog) return buildCatalogItems(chapters ?? [], !isLocalBook);
+    return buildCatalogItems(
+      partialChapters.map((chapter, index) => ({
+        id: 'pending-' + index,
+        title: chapter.name,
+        volume: chapter.volume ?? null,
+        chapterUpdatedAt: chapter.updateTime ?? null,
+        isCached: false,
+      })),
+    );
+  }, [catalogOpen, chapters, isLocalBook, needsCatalog, partialChapters]);
   const catalogKeywordText = catalogKeyword.trim().toLowerCase();
   const flatCatalog = !!catalogKeywordText || catalogSort === 'desc';
   const visibleCatalogEntries = useMemo(
@@ -656,6 +715,38 @@ export default function BookDetailScreen() {
     setCatalogSort('asc');
     setCollapsedBranches(new Set());
     setCatalogOpen(true);
+  };
+
+  // 首次打开立即展示抽屉，复用预览页或阅读器的请求；中途退出不取消已加架的目录。
+  useEffect(() => {
+    if (!catalogOpen || !needsCatalog) return;
+    let active = true;
+    void ensureOnlineBookCatalog(bookId, undefined, (message, partial) => {
+      if (!active || removedRef.current) return;
+      setCatalogNotice(message);
+      setPartialCatalog(partial ?? null);
+    })
+      .then(async (id) => {
+        if (!active || removedRef.current || id !== bookId) return;
+        await reload();
+      })
+      .catch((reason) => {
+        if (!active) return;
+        setCatalogOpen(false);
+        setPartialCatalog(null);
+        setReadingPartial(null);
+        Alert.alert('目录加载失败', getErrorMessage(reason));
+      });
+    return () => {
+      active = false;
+    };
+  }, [bookId, catalogOpen, needsCatalog, reload]);
+
+  const closeCatalog = () => {
+    setCatalogOpen(false);
+    setCatalogNotice('');
+    setPartialCatalog(null);
+    setReadingPartial(null);
   };
 
   const openSwitchSource = () => {
@@ -999,7 +1090,7 @@ export default function BookDetailScreen() {
   const readChapter = progress
     ? Math.min(progress.chapterIndex + 1, Math.max(totalChapters, 1))
     : 0;
-  const localLoadingLabel = localDetailsLoaded ? '未知' : '读取中';
+  const localLoadingLabel = shelfDetailsLoaded ? '未知' : '读取中';
   const fileNameLabel = localFile?.fileName ?? localLoadingLabel;
   const fileSizeLabel = localFile
     ? localFile.fileSize !== null
@@ -1007,9 +1098,25 @@ export default function BookDetailScreen() {
       : '未知'
     : localLoadingLabel;
   const encodingLabel = localFile ? (localFile.encoding ?? '未知') : localLoadingLabel;
-  const catalogCount = localData ? localData.chapters.length : totalChapters;
-  const previewChapters = localChapters.slice(0, LOCAL_CATALOG_PREVIEW_COUNT);
-  const hasMoreChapters = localChapters.length > LOCAL_CATALOG_PREVIEW_COUNT;
+  const latest = chapters?.[totalChapters - 1];
+  const catalogFailed = shelfDetailsLoaded && !shelfData;
+  const catalogLabel = !shelfDetailsLoaded
+    ? '读取中…'
+    : catalogFailed
+      ? '重试目录'
+      : needsCatalog
+        ? updateBusy
+          ? '正在加载目录'
+          : '加载目录'
+        : undefined;
+  const openCatalog =
+    !book || !shelfDetailsLoaded
+      ? undefined
+      : catalogFailed
+        ? () => void loadShelfInfo(book)
+        : needsCatalog || totalChapters
+          ? openFullCatalog
+          : undefined;
 
   const offlinePending = offlineStats?.pendingChapters ?? 0;
   const offlineComplete = offlineStats !== null && isBookOffline(offlineStats);
@@ -1087,8 +1194,27 @@ export default function BookDetailScreen() {
           : () => void handleStartOffline();
 
   return (
-    <Screen scroll>
-      <BookDetailHeader
+    <>
+      <BookDetailLayout
+        actions={
+          book ? (
+            <BookDetailActionBar
+              label={progress ? '继续阅读' : '开始阅读'}
+              onRead={openReader}
+              secondary={
+                openCatalog || catalogLabel
+                  ? {
+                      kind: 'catalog',
+                      label: catalogLabel ?? '目录',
+                      onPress: () => openCatalog?.(),
+                      disabled: !openCatalog,
+                      busy: !shelfDetailsLoaded || (needsCatalog && updateBusy),
+                    }
+                  : undefined
+              }
+            />
+          ) : null
+        }
         onBack={goBack}
         right={
           book ? (
@@ -1128,213 +1254,176 @@ export default function BookDetailScreen() {
             </View>
           ) : null
         }
-      />
-
-      {missingParams ? (
-        <SourceEmptyState
-          symbol="exclamationmark.triangle"
-          title="缺少书籍参数"
-          description="请从书架选择一本书籍"
-        />
-      ) : error && !book ? (
-        <SourceEmptyState
-          symbol="exclamationmark.triangle"
-          title="书籍加载失败"
-          description={error}
-          actionLabel="重试"
-          onAction={() => void reload().catch(() => undefined)}
-        />
-      ) : !book ? (
-        <View style={[styles.loading, { paddingVertical: theme.spacing.huge }]}>
-          <Spinner />
-          <AppText variant="footnote" color="secondaryLabel">
-            正在读取书籍信息
-          </AppText>
-        </View>
-      ) : (
-        <>
-          <BookDetailHero
-            title={book.title}
-            author={book.author}
-            coverUrl={book.coverUrl}
-            toneKey={book.originUrl ?? book.id}
-            tags={[
-              { label: STATUS_LABELS[book.status] },
-              { label: FORMAT_LABELS[book.format] },
-              ...(isLocalBook && localFile?.encoding ? [{ label: localFile.encoding }] : []),
-              ...kindLabels.map((label) => ({
-                label,
-                onPress: () => void handleBookLabelPress(label),
-                onLongPress: () => handleBookLabelLongPress(label),
-              })),
-            ]}
-            chapterCount={needsCatalog ? null : totalChapters}
-            wordCount={book.wordCount ? formatCount(book.wordCount) : null}
-            latestChapter={book.latestChapterTitle}
-            notice={book.newChapterCount > 0 ? `有新 ${book.newChapterCount} 章` : null}
-            onTitlePress={() =>
-              dispatchBookCallback(SOURCE_CALLBACK_EVENTS.clickBookName, book.title)
-            }
-            onTitleLongPress={() =>
-              dispatchBookCallback(SOURCE_CALLBACK_EVENTS.longClickBookName, book.title)
-            }
-            onAuthorPress={() =>
-              dispatchBookCallback(SOURCE_CALLBACK_EVENTS.clickAuthor, book.author ?? null)
-            }
-            onAuthorLongPress={() =>
-              dispatchBookCallback(SOURCE_CALLBACK_EVENTS.longClickAuthor, book.author ?? null)
-            }
+      >
+        {missingParams ? (
+          <SourceEmptyState
+            symbol="exclamationmark.triangle"
+            title="缺少书籍参数"
+            description="请从书架选择一本书籍"
           />
-
-          <BookDetailActionBar
-            primaryLabel={progress ? '继续阅读' : '开始阅读'}
-            primarySymbol="book.fill"
-            onPrimary={openReader}
-            secondaryLabel={needsCatalog ? (updateBusy ? '正在加载目录' : '加载目录') : '目录'}
-            secondarySymbol="list.bullet"
-            secondaryDisabled={needsCatalog && updateBusy}
-            onSecondary={
-              isLocalBook ? openFullCatalog : needsCatalog ? handleCheckUpdates : undefined
-            }
+        ) : error && !book ? (
+          <SourceEmptyState
+            symbol="exclamationmark.triangle"
+            title="书籍加载失败"
+            description={error}
+            actionLabel="重试"
+            onAction={() => void reload().catch(() => undefined)}
           />
-
-          {isLocalBook ? (
-            <Card style={{ marginTop: theme.spacing.md }}>
-              <AppText variant="footnote" color="secondaryLabel">
-                本地文件
-              </AppText>
-
-              <View style={{ marginTop: theme.spacing.sm, gap: theme.spacing.sm }}>
-                <LocalInfoRow label="原始文件名" value={fileNameLabel} />
-                <LocalInfoRow label="文件大小" value={fileSizeLabel} />
-                {book.format === 'txt' ? (
-                  <LocalInfoRow label="文本编码" value={encodingLabel} />
-                ) : (
-                  <LocalInfoRow label="文件格式" value="EPUB" />
-                )}
-              </View>
-
-              {localFile && !localFile.fileAvailable ? (
-                <AppText variant="caption1" color="warning" style={{ marginTop: theme.spacing.sm }}>
-                  保存的原始文件已丢失，已导入的正文仍可阅读，但无法重新分章或导出。
-                </AppText>
-              ) : null}
-            </Card>
-          ) : null}
-
-          <Card style={{ marginTop: theme.spacing.md }}>
-            <View style={styles.progressHeader}>
-              <AppText variant="footnote" color="secondaryLabel">
-                阅读进度
-              </AppText>
-
-              <AppText variant="footnote" color="accent">
-                {formatPercent(progress?.percent ?? 0)}
-              </AppText>
-            </View>
-
-            <View style={{ marginTop: theme.spacing.sm }}>
-              <ProgressBar ratio={progress?.percent ?? 0} height={5} />
-            </View>
-
-            <AppText
-              variant="caption1"
-              color="tertiaryLabel"
-              style={{ marginTop: theme.spacing.sm }}
-            >
-              {progress
-                ? `读至第 ${readChapter} 章 · ${formatRelativeTime(progress.updatedAt)}`
-                : '还没有阅读记录'}
+        ) : !book ? (
+          <View style={[styles.loading, { paddingVertical: theme.spacing.huge }]}>
+            <Spinner />
+            <AppText variant="footnote" color="secondaryLabel">
+              正在读取书籍信息
             </AppText>
-          </Card>
+          </View>
+        ) : (
+          <>
+            <BookDetailHero
+              title={book.title}
+              author={book.author}
+              coverUrl={book.coverUrl}
+              toneKey={book.originUrl ?? book.id}
+              kind={isOnlineBook ? null : book.kind}
+              tags={
+                isOnlineBook
+                  ? kindLabels.map((label) => ({
+                      label,
+                      onPress: () => void handleBookLabelPress(label),
+                      onLongPress: () => handleBookLabelLongPress(label),
+                    }))
+                  : []
+              }
+              serialStatus={book.serialStatus}
+              status={[
+                book.serialStatus
+                  ? '阅读状态：' + STATUS_LABELS[book.status]
+                  : STATUS_LABELS[book.status],
+                FORMAT_LABELS[book.format],
+                localFile?.encoding,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              chapterCount={needsCatalog ? null : totalChapters}
+              wordCount={book.wordCount ? formatCount(book.wordCount) : null}
+              notice={book.newChapterCount > 0 ? `有新 ${book.newChapterCount} 章` : null}
+              onTitlePress={
+                isOnlineBook
+                  ? () => dispatchBookCallback(SOURCE_CALLBACK_EVENTS.clickBookName, book.title)
+                  : undefined
+              }
+              onTitleLongPress={
+                isOnlineBook
+                  ? () => dispatchBookCallback(SOURCE_CALLBACK_EVENTS.longClickBookName, book.title)
+                  : undefined
+              }
+              onAuthorPress={
+                isOnlineBook
+                  ? () =>
+                      dispatchBookCallback(SOURCE_CALLBACK_EVENTS.clickAuthor, book.author ?? null)
+                  : undefined
+              }
+              onAuthorLongPress={
+                isOnlineBook
+                  ? () =>
+                      dispatchBookCallback(
+                        SOURCE_CALLBACK_EVENTS.longClickAuthor,
+                        book.author ?? null,
+                      )
+                  : undefined
+              }
+            />
 
-          {isLocalBook ? (
-            <View style={{ marginTop: theme.layout.sectionGap }}>
-              <View style={styles.sectionHeader}>
-                <AppText variant="title3">目录</AppText>
+            {book.format === 'online' ? (
+              <BookSourceRow
+                sourceId={onlineSourceId}
+                bookUrl={book.originUrl}
+                onSwitch={isOnlineBook ? openSwitchSource : undefined}
+              />
+            ) : null}
+
+            <BookIntroduction
+              key={book.id}
+              sourceId={onlineSourceId}
+              intro={book.intro}
+              localIntro={book.introEdited === true}
+              sourceSummary={book.sourceSummary}
+            >
+              <BookCatalog
+                count={needsCatalog ? null : totalChapters}
+                action={catalogLabel}
+                onOpen={openCatalog}
+                latest={isLocalBook ? null : latest?.title.trim() || book.latestChapterTitle}
+                updateTime={
+                  isLocalBook ? null : latest?.chapterUpdatedAt?.trim() || book.sourceUpdateTime
+                }
+                onLatest={
+                  !isLocalBook && latest ? () => openReaderAtChapter(totalChapters - 1) : undefined
+                }
+                first={chapters?.[0]?.title}
+                onFirst={chapters?.length ? () => openReaderAtChapter(0) : undefined}
+              />
+            </BookIntroduction>
+
+            {isLocalBook ? (
+              <View style={[styles.section, { borderColor: theme.colors.separator }]}>
                 <AppText variant="footnote" color="secondaryLabel">
-                  共 {catalogCount} 章
+                  本地文件
+                </AppText>
+
+                <View style={{ marginTop: theme.spacing.sm, gap: theme.spacing.sm }}>
+                  <LocalInfoRow label="原始文件名" value={fileNameLabel} />
+                  <LocalInfoRow label="文件大小" value={fileSizeLabel} />
+                  {book.format === 'txt' ? (
+                    <LocalInfoRow label="文本编码" value={encodingLabel} />
+                  ) : (
+                    <LocalInfoRow label="文件格式" value="EPUB" />
+                  )}
+                </View>
+
+                {localFile && !localFile.fileAvailable ? (
+                  <AppText
+                    variant="caption1"
+                    color="warning"
+                    style={{ marginTop: theme.spacing.sm }}
+                  >
+                    保存的原始文件已丢失，已导入的正文仍可阅读，但无法重新分章或导出。
+                  </AppText>
+                ) : null}
+              </View>
+            ) : null}
+
+            <View style={[styles.section, { borderColor: theme.colors.separator }]}>
+              <View style={styles.progressHeader}>
+                <AppText variant="footnote" color="secondaryLabel">
+                  阅读进度
+                </AppText>
+
+                <AppText variant="footnote" color="accent">
+                  {formatPercent(progress?.percent ?? 0)}
                 </AppText>
               </View>
 
-              <Card padded={false} style={{ marginTop: theme.spacing.md }}>
-                {localChapters.length === 0 ? (
-                  <View style={{ padding: theme.layout.cardPadding }}>
-                    <AppText variant="footnote" color="tertiaryLabel">
-                      {localDetailsLoaded ? '这本书还没有可用章节' : '正在读取目录'}
-                    </AppText>
-                  </View>
-                ) : (
-                  previewChapters.map((chapter, index) => (
-                    <Pressable
-                      key={chapter.id}
-                      onPress={() => openReaderAtChapter(index)}
-                      accessibilityRole="button"
-                      accessibilityLabel={`打开 ${chapter.title}`}
-                      style={({ pressed }) => [
-                        styles.catalogRow,
-                        {
-                          paddingHorizontal: theme.layout.cardPadding,
-                          paddingLeft:
-                            theme.layout.cardPadding + Math.min(5, chapter.tocLevel ?? 0) * 14,
-                          borderBottomWidth:
-                            index === previewChapters.length - 1 && !hasMoreChapters
-                              ? 0
-                              : StyleSheet.hairlineWidth,
-                          borderBottomColor: theme.colors.separator,
-                          backgroundColor: pressed ? theme.colors.fill : 'transparent',
-                        },
-                      ]}
-                    >
-                      <AppText variant="body" numberOfLines={1} style={styles.catalogRowTitle}>
-                        {chapter.title}
-                      </AppText>
-                      <SymbolView
-                        name="chevron.right"
-                        size={16}
-                        weight="semibold"
-                        tintColor={theme.colors.tertiaryLabel}
-                      />
-                    </Pressable>
-                  ))
-                )}
+              <View style={{ marginTop: theme.spacing.sm }}>
+                <ProgressBar ratio={progress?.percent ?? 0} height={5} />
+              </View>
 
-                {hasMoreChapters ? (
-                  <Pressable
-                    onPress={openFullCatalog}
-                    accessibilityRole="button"
-                    accessibilityLabel="查看全部目录"
-                    style={({ pressed }) => [
-                      styles.catalogRow,
-                      {
-                        paddingHorizontal: theme.layout.cardPadding,
-                        backgroundColor: pressed ? theme.colors.fill : 'transparent',
-                      },
-                    ]}
-                  >
-                    <AppText variant="body" color="accent" style={styles.catalogRowTitle}>
-                      查看全部目录
-                    </AppText>
-                    <SymbolView
-                      name="chevron.right"
-                      size={16}
-                      weight="semibold"
-                      tintColor={theme.colors.tertiaryLabel}
-                    />
-                  </Pressable>
-                ) : null}
-              </Card>
+              <AppText
+                variant="caption1"
+                color="tertiaryLabel"
+                style={{ marginTop: theme.spacing.sm }}
+              >
+                {progress
+                  ? `读至第 ${readChapter} 章 · ${formatRelativeTime(progress.updatedAt)}`
+                  : '还没有阅读记录'}
+              </AppText>
             </View>
-          ) : null}
 
-          <BookIntroduction sourceId={onlineSourceId} intro={book.intro} variant="footnote" />
-
-          {onlineSourceId && relatedBook ? (
-            <RelatedBooks sourceId={onlineSourceId} book={relatedBook} />
-          ) : null}
-        </>
-      )}
-
+            {onlineSourceId && relatedBook ? (
+              <RelatedBooks sourceId={onlineSourceId} book={relatedBook} />
+            ) : null}
+          </>
+        )}
+      </BookDetailLayout>
       <ActionSheet<BookStatus>
         visible={statusSheetOpen}
         title="阅读状态"
@@ -1357,7 +1446,7 @@ export default function BookDetailScreen() {
         visible={catalogOpen}
         animationType="slide"
         presentationStyle="pageSheet"
-        onRequestClose={() => setCatalogOpen(false)}
+        onRequestClose={readingPartial ? () => setReadingPartial(null) : closeCatalog}
       >
         <View style={[styles.modalRoot, { backgroundColor: theme.colors.background }]}>
           <View
@@ -1370,9 +1459,9 @@ export default function BookDetailScreen() {
             ]}
           >
             <View style={styles.modalHeaderText}>
-              <AppText variant="headline">全部目录</AppText>
+              <AppText variant="headline">{needsCatalog ? '目录' : '全部目录'}</AppText>
               <AppText variant="footnote" color="secondaryLabel">
-                {catalogCount > 0 ? `共 ${catalogCount} 章` : '暂无章节'}
+                {needsCatalog ? catalogNotice || '正在加载目录' : `共 ${totalChapters} 章`}
               </AppText>
             </View>
 
@@ -1382,7 +1471,7 @@ export default function BookDetailScreen() {
               size={17}
               weight="semibold"
               tintColor={theme.colors.label}
-              onPress={() => setCatalogOpen(false)}
+              onPress={closeCatalog}
               boxSize={36}
             />
           </View>
@@ -1408,16 +1497,19 @@ export default function BookDetailScreen() {
             />
 
             <AppText variant="footnote" color="secondaryLabel">
-              {catalogKeywordText
-                ? `匹配 ${visibleCatalogEntries.length} 章 / 共 ${catalogCount} 章`
-                : `共 ${catalogCount} 章`}
+              {catalogKeywordText ? `匹配 ${visibleCatalogEntries.length} 章 / ` : ''}
+              {needsCatalog ? `已解析 ${partialChapters.length} 章` : `共 ${totalChapters} 章`}
             </AppText>
           </View>
 
           {visibleCatalogEntries.length === 0 ? (
             <View style={[styles.catalogEmpty, { paddingHorizontal: theme.spacing.xl }]}>
               <AppText variant="subheadline" color="secondaryLabel">
-                {catalogKeywordText ? '没有匹配的章节' : '这本书还没有可用章节'}
+                {catalogKeywordText
+                  ? '没有匹配的章节'
+                  : needsCatalog
+                    ? '正在获取章节…'
+                    : '这本书还没有可用章节'}
               </AppText>
               {catalogKeywordText ? (
                 <AppText variant="footnote" color="tertiaryLabel" style={{ textAlign: 'center' }}>
@@ -1462,7 +1554,11 @@ export default function BookDetailScreen() {
                     ) : null}
                     {readerIndex !== null ? (
                       <Pressable
-                        onPress={() => openReaderAtChapter(readerIndex)}
+                        disabled={needsCatalog && partialCatalog?.bookKind !== 'text'}
+                        onPress={() => {
+                          if (needsCatalog) setReadingPartial(partialChapters[readerIndex]);
+                          else openReaderAtChapter(readerIndex);
+                        }}
                         accessibilityRole="button"
                         accessibilityLabel={`打开 ${item.title}`}
                         style={({ pressed }) => ({
@@ -1490,9 +1586,23 @@ export default function BookDetailScreen() {
               }}
             />
           )}
+          {readingPartial && partialCatalog && onlineSourceId ? (
+            <ChapterPreview
+              inline
+              sourceId={onlineSourceId}
+              bookUrl={partialCatalog.finalBookUrl}
+              bookType={book?.sourceType ?? null}
+              catalog={partialCatalog}
+              chapters={partialChapters}
+              index={findPreviewChapterIndex(partialChapters, readingPartial)}
+              parsing={needsCatalog}
+              onSelect={(index) => setReadingPartial(partialChapters[index])}
+              onClose={() => setReadingPartial(null)}
+            />
+          ) : null}
         </View>
       </Modal>
-    </Screen>
+    </>
   );
 }
 
@@ -1520,11 +1630,7 @@ const styles = StyleSheet.create({
     flex: 1,
     textAlign: 'right',
   },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-  },
+  section: { marginTop: 16, paddingTop: 20, borderTopWidth: StyleSheet.hairlineWidth },
   catalogRow: {
     minHeight: 50,
     flexDirection: 'row',

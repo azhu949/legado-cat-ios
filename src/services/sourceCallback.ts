@@ -121,6 +121,7 @@ function buildCallbackBookContext(
     coverUrl: book.coverUrl,
     intro: book.intro,
     latestChapterTitle: book.latestChapterTitle,
+    updateTime: book.sourceUpdateTime,
     totalChapterNum: book.totalChapters,
     wordCount: book.wordCount,
     durChapterIndex: chapter?.index,

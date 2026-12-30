@@ -31,7 +31,7 @@ export function createBookmarkRepository(db: SqlDatabase): BookmarkRepository {
                 books.cover_url AS book_cover_url,
                 chapters.title AS chapter_title
          FROM bookmarks
-         JOIN books ON books.id = bookmarks.book_id
+         JOIN books ON books.id = bookmarks.book_id AND books.is_temporary = 0
          LEFT JOIN chapters
            ON chapters.book_id = bookmarks.book_id
           AND chapters.chapter_index = bookmarks.chapter_index

@@ -6,6 +6,7 @@ import {
   useFocusEffect,
   useIsFocused,
   useLocalSearchParams,
+  usePreventRemove,
   usePreventZoomTransitionDismissal,
   useRouter,
 } from 'expo-router';
@@ -154,7 +155,7 @@ import {
   PLAYBACK_HEADER_ERROR,
 } from '@/features/reader/utils/videoSource';
 import { addChapterBookmark, loadBookmarks, removeBookmark } from '@/services/bookmarks';
-import { setBookFavorite } from '@/services/bookshelf';
+import { discardTemporaryBooks, promoteTemporaryBook, setBookFavorite } from '@/services/bookshelf';
 import {
   canEditChapterContent,
   isChapterContentEdited,
@@ -190,6 +191,7 @@ import {
   saveReadingProgress,
   type ReaderSession,
 } from '@/services/reader';
+import { matchReaderChapter } from '@/services/readerCatalog';
 import {
   searchCachedChapterContents,
   type BookSearchResult,
@@ -417,8 +419,48 @@ function resolveReaderMode(
   return autoMode === 'cover' ? 'cover' : 'slide';
 }
 
+/** 临时序号可能在目录去重或反转后指向另一章，不能再用旧 ID 回填预读缓存。 */
+function chapterStillMatches(
+  original: ReaderSession,
+  latest: ReaderSession | null,
+  chapter: Chapter,
+) {
+  if (!original.pendingCatalog) return true;
+  return (
+    latest?.book.id === original.book.id &&
+    latest.book.sourceId === original.book.sourceId &&
+    matchReaderChapter(latest.chapters, chapter)?.id === chapter.id
+  );
+}
+
+/** 翻章或朗读等待正文时，倒序目录可能在前面补章。按章节身份核对出发章和目标章。 */
+function resolveChapterSwitch(
+  original: ReaderSession,
+  latest: ReaderSession | null,
+  origin: number,
+  activeIndex: number,
+  next = origin,
+) {
+  if (
+    !latest ||
+    latest.book.id !== original.book.id ||
+    latest.book.sourceId !== original.book.sourceId
+  ) {
+    return;
+  }
+  const chapter = original.chapters[next];
+  if (original.pendingCatalog) {
+    const from = matchReaderChapter(latest.chapters, original.chapters[origin]);
+    if (from?.index !== activeIndex) return;
+    return next === origin ? from : matchReaderChapter(latest.chapters, chapter);
+  }
+  if (activeIndex === origin && latest.chapters[next]?.id === chapter.id) {
+    return latest.chapters[next];
+  }
+}
+
 export default function ReaderScreen() {
-  const params = useLocalSearchParams<{ id: string; chapter?: string }>();
+  const params = useLocalSearchParams<{ id: string; chapter?: string; temporary?: string }>();
   const bookId = useShelfBookId(typeof params.id === 'string' ? params.id : '');
   const requestedChapter = Number.parseInt(
     typeof params.chapter === 'string' ? params.chapter : '',
@@ -427,13 +469,25 @@ export default function ReaderScreen() {
 
   return (
     <>
-      <ReaderContent bookId={bookId} requestedChapter={requestedChapter} />
+      <ReaderContent
+        bookId={bookId}
+        requestedChapter={requestedChapter}
+        openingTemporary={params.temporary === '1' && bookId === params.id}
+      />
       <BookOpening bookId={bookId} />
     </>
   );
 }
 
-function ReaderContent({ bookId, requestedChapter }: { bookId: string; requestedChapter: number }) {
+function ReaderContent({
+  bookId,
+  requestedChapter,
+  openingTemporary,
+}: {
+  bookId: string;
+  requestedChapter: number;
+  openingTemporary: boolean;
+}) {
   const theme = useAppTheme();
   const router = useRouter();
   const isFocused = useIsFocused();
@@ -581,6 +635,21 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     error: string | null;
   } | null>(null);
   const [sessionToken, setSessionToken] = useState(0);
+  const [openingNotice, setOpeningNotice] = useState<{
+    bookId: string;
+    sessionToken: number;
+    message: string;
+  } | null>(null);
+  const [waitingCatalog, setWaitingCatalog] = useState<{
+    data: ReaderSession;
+    sessionToken: number;
+    select: (index: number) => void;
+  } | null>(null);
+  const [catalogLoadError, setCatalogLoadError] = useState<{
+    bookId: string;
+    sessionToken: number;
+    message: string;
+  } | null>(null);
   const [contentToken, setContentToken] = useState(0);
   const [backgroundImageState, setBackgroundImageState] = useState<{
     uri: string;
@@ -807,6 +876,8 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   /** 歌词与弹幕面板读取视频真实进度：面板打开期间由面板自身轮询，不再提升到阅读页状态 */
   const readExtrasVideoTime = useCallback(() => videoPlayerRef.current?.getCurrentTime() ?? 0, []);
   const sessionRef = useRef<ReaderSession | null>(null);
+  const temporaryLeaveRef = useRef<'prompt' | 'keep' | 'discard' | null>(null);
+  const [finishedTemporaryId, setFinishedTemporaryId] = useState<string | null>(null);
   // 同步锁覆盖目录请求、章节写回和由目录发起的正文刷新，防止脚本互相重入。
   const catalogRefreshRef = useRef<symbol | null>(null);
   const invalidateCatalogRefresh = useCallback(() => {
@@ -961,6 +1032,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   /** 保存当前进度并结算本次前台阅读时长 */
   const persistReadingProgress = useCallback(
     (pauseTimer: boolean) => {
+      if (temporaryLeaveRef.current === 'discard') return;
       if (!isSceneFocusedRef.current || pendingSourceSwitchRef.current) return;
       const current = sessionRef.current;
       const chapter = current?.chapters[chapterIndexRef.current];
@@ -980,6 +1052,8 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         chapterTitle: chapter.title,
         chapterIndex: chapterIndexRef.current,
         totalChapters: current.chapters.length,
+        pendingCatalog: current.pendingCatalog,
+        pendingChapter: chapter,
         ...getReadingPosition(),
         readingSeconds,
       }).catch(() => undefined);
@@ -1127,64 +1201,121 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     abortImageAction();
 
     let active = true;
+    let hasPartialCatalog = false;
 
-    loadReaderSession(bookId)
-      .then((data) => {
-        if (!active || data.book.id !== bookId) {
+    const showSession = (data: ReaderSession, selectedIndex?: number) => {
+      if (!active || data.book.id !== bookId) return;
+      if (data.pendingCatalog) hasPartialCatalog = true;
+      setSessionError(null);
+      // 目录失败后仍可手选已加载的章节，保留目录中的重试入口。
+      if (selectedIndex === undefined) setCatalogLoadError(null);
+      const previous = sessionRef.current;
+      const currentIndex = chapterIndexRef.current;
+      if (
+        previous?.pendingCatalog &&
+        previous.book.id === bookId &&
+        previous.book.sourceId === data.book.sourceId &&
+        !pendingSourceSwitchRef.current
+      ) {
+        // 解析进度只扩充目录。完成时按章节身份对齐，保留用户当前页和已切换的章节。
+        const selected = previous.chapters[currentIndex];
+        const target = selected && matchReaderChapter(data.chapters, selected);
+        if (!target && data.pendingCatalog) return;
+        if (target) {
+          // 临时章节 ID 按序号生成。去重或倒序后，即使当前章没移动，邻章也可能已变。
+          if (!data.pendingCatalog || target !== selected) chapterCacheRef.current.clear();
+          if (target.index !== currentIndex) {
+            chapterIndexRef.current = target.index;
+            setChapterIndex(target.index);
+          }
+          if (target.id !== selected.id) {
+            setWebStartPage(pageIndexRef.current);
+            setWebStartRatio(scrollRatioRef.current);
+            setChapterContent((content) =>
+              content?.chapterId === selected.id ? { ...content, chapterId: target.id } : null,
+            );
+          }
+          sessionRef.current = data;
+          setSessionState({ bookId, data });
           return;
         }
+        setChapterContent(null);
+      }
 
-        const lastIndex = Math.max(data.chapters.length - 1, 0);
-        const switched = pendingSourceSwitchRef.current === 'reloading';
-        const initialChapterIndex = switched
-          ? data.initialChapterIndex
-          : Number.isFinite(requestedChapter)
-            ? clamp(requestedChapter, 0, lastIndex)
-            : data.initialChapterIndex;
+      const switched = pendingSourceSwitchRef.current === 'reloading';
+      const hasRequestedChapter = Number.isFinite(requestedChapter) && !switched;
+      const targetIndex =
+        selectedIndex ?? (hasRequestedChapter ? requestedChapter : data.initialChapterIndex);
+      // 进度和路由中的序号针对去重后的完整目录。只有用户主动选章才按临时条目定位。
+      if (
+        data.pendingCatalog &&
+        selectedIndex === undefined &&
+        (data.reversePending || data.progress || hasRequestedChapter)
+      ) {
+        setWaitingCatalog({ data, sessionToken, select: (index) => showSession(data, index) });
+        return;
+      }
+      setWaitingCatalog(null);
+      const lastIndex = Math.max(data.chapters.length - 1, 0);
+      const initialChapterIndex = clamp(targetIndex, 0, lastIndex);
 
-        // 上次可能在自动滚动中直接退出，分页布局也能按比例恢复。
-        const resumeScrollRatio =
-          initialChapterIndex === data.initialChapterIndex ? data.initialScrollRatio : 0;
+      // 上次可能在自动滚动中直接退出，分页布局也能按比例恢复。
+      const resume = !data.pendingCatalog && initialChapterIndex === data.initialChapterIndex;
+      const resumeScrollRatio = resume ? data.initialScrollRatio : 0;
 
-        sessionRef.current = data;
-        chapterIndexRef.current = initialChapterIndex;
-        setWebStartPage(data.initialParagraphIndex ?? 0);
-        setWebStartRatio(resumeScrollRatio);
-        setScrollAtTop(resumeScrollRatio === 0);
-        scrollRatioRef.current = resumeScrollRatio;
-        scrollPercentRef.current = Math.round(resumeScrollRatio * 100);
-        setScrollPercent(scrollPercentRef.current);
-        setSessionState({ bookId, data });
-        setChapterIndex(initialChapterIndex);
-        if (switched) setSourceSwitchPhase(null);
-        resumeReadingTimer();
+      sessionRef.current = data;
+      chapterIndexRef.current = initialChapterIndex;
+      setWebStartPage(resume ? data.initialParagraphIndex : 0);
+      setWebStartRatio(resumeScrollRatio);
+      setScrollAtTop(resumeScrollRatio === 0);
+      scrollRatioRef.current = resumeScrollRatio;
+      scrollPercentRef.current = Math.round(resumeScrollRatio * 100);
+      setScrollPercent(scrollPercentRef.current);
+      setSessionState({ bookId, data });
+      setChapterIndex(initialChapterIndex);
+      if (switched) setSourceSwitchPhase(null);
+      resumeReadingTimer();
 
-        if (
-          data.book.format === 'online' &&
-          data.book.sourceId &&
-          startReadBookRef.current !== data.book.id
-        ) {
-          startReadBookRef.current = data.book.id;
-          void dispatchSourceCallback({
-            sourceId: data.book.sourceId,
-            event: SOURCE_CALLBACK_EVENTS.startRead,
-            book: data.book,
-            chapter: data.chapters[initialChapterIndex] ?? null,
-          });
-        }
+      if (
+        data.book.format === 'online' &&
+        data.book.sourceId &&
+        startReadBookRef.current !== data.book.id
+      ) {
+        startReadBookRef.current = data.book.id;
+        void dispatchSourceCallback({
+          sourceId: data.book.sourceId,
+          event: SOURCE_CALLBACK_EVENTS.startRead,
+          book: data.book,
+          chapter: data.chapters[initialChapterIndex] ?? null,
+        });
+      }
 
-        if (switched) {
-          chapterCacheRef.current.clear();
-          setChapterContent(null);
-          setContentToken((token) => token + 1);
-        }
-      })
+      if (switched) {
+        chapterCacheRef.current.clear();
+        setChapterContent(null);
+        setContentToken((token) => token + 1);
+      }
+    };
+
+    loadReaderSession(
+      bookId,
+      (message) => {
+        if (active) setOpeningNotice({ bookId, sessionToken, message });
+      },
+      showSession,
+    )
+      .then((data) => showSession(data))
       .catch((loadError) => {
-        if (!active) {
-          return;
+        if (!active) return;
+        const message = getErrorMessage(loadError);
+        if (
+          hasPartialCatalog ||
+          (sessionRef.current?.book.id === bookId && sessionRef.current.pendingCatalog)
+        ) {
+          setCatalogLoadError({ bookId, sessionToken, message });
+        } else {
+          setSessionError({ bookId, message });
         }
-
-        setSessionError({ bookId, message: getErrorMessage(loadError) });
       });
 
     return () => {
@@ -1357,11 +1488,24 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   // 直接给出错误提示，否则正文分支永远停在加载指示器上。
   const sessionChapterEmpty = session !== null && session.chapters.length === 0;
   const loadErrorMessage = bookId
-    ? (sessionErrorMessage ??
-      (sessionChapterEmpty ? '这本书还没有章节，可能是订阅源没有解析到文章' : null))
+    ? !session
+      ? sessionErrorMessage
+      : sessionChapterEmpty
+        ? '这本书还没有章节，可能是订阅源没有解析到文章'
+        : null
     : '缺少书籍参数';
   const status: AsyncStatus =
     !bookId || loadErrorMessage ? 'error' : session ? 'success' : 'loading';
+  const activeWaitingCatalog =
+    waitingCatalog &&
+    waitingCatalog.sessionToken === sessionToken &&
+    waitingCatalog.data.book.id === bookId
+      ? waitingCatalog
+      : null;
+  const activeCatalogLoadError =
+    catalogLoadError?.bookId === bookId && catalogLoadError.sessionToken === sessionToken
+      ? catalogLoadError.message
+      : null;
 
   const currentChapter = session?.chapters[chapterIndex] ?? null;
   /** 书籍类型位掩码（Legado BookType：video 4 / text 8 / audio 32 / image 64 / webFile 128，缺口 76 已落库） */
@@ -1485,7 +1629,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   // 视频类型书籍由正文区内的 ChapterVideoPlayer 直接播放（缺口 83），不再弹一次性提示
   // 进入或切换章节时读取该章的划线
   useEffect(() => {
-    const chapterId = currentChapter?.id ?? null;
+    const chapterId = session?.pendingCatalog ? null : currentChapter?.id;
 
     if (!chapterId) {
       return;
@@ -1506,7 +1650,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     return () => {
       active = false;
     };
-  }, [currentChapter]);
+  }, [currentChapter, session?.pendingCatalog]);
 
   // 打开目录时刷新全书划线，保证列表与数据库一致
   useEffect(() => {
@@ -1536,7 +1680,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
   const bookmarks = bookmarkState?.bookId === bookId ? bookmarkState.items : [];
   const currentBookmark =
-    currentChapter === null
+    currentChapter === null || session?.pendingCatalog
       ? null
       : (bookmarks.find(
           (bookmark) =>
@@ -1546,10 +1690,10 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   /** 当前章的划线；换章瞬间仍显示上一章数据时按空处理，避免画到错误位置 */
   const highlights = useMemo(
     () =>
-      highlightState && highlightState.chapterId === (currentChapter?.id ?? null)
+      !session?.pendingCatalog && highlightState && highlightState.chapterId === currentChapter?.id
         ? highlightState.items
         : [],
-    [currentChapter?.id, highlightState],
+    [currentChapter?.id, highlightState, session?.pendingCatalog],
   );
 
   /** 全书划线，供目录里的「划线」列表展示 */
@@ -1563,45 +1707,70 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     return map;
   }, [session]);
 
+  const contentChapterId = currentChapter?.id ?? null;
+  const contentChapterUrl = currentChapter?.url ?? null;
+  const loadedContentChapterId = chapterContent?.chapterId ?? null;
+
   useEffect(() => {
-    if (switchingSource || changingChapterTheme || !currentChapter || !session?.book) {
+    if (switchingSource || changingChapterTheme || !contentChapterId || !sessionRef.current) {
       return;
     }
 
     // 预加载已经写入同一章的正文时不再重复请求
-    if (chapterContent?.chapterId === currentChapter.id) {
+    if (loadedContentChapterId === contentChapterId) {
       return;
     }
 
-    const book = session.book;
+    const current = sessionRef.current;
+    const chapter = current.chapters[chapterIndexRef.current];
+    if (
+      !chapter ||
+      chapter.id !== contentChapterId ||
+      chapter.url !== contentChapterUrl ||
+      current.book.id !== bookId
+    ) {
+      return;
+    }
+
+    const book = current.book;
+    const pendingCatalog = current.pendingCatalog;
     let active = true;
+    const isCurrent = () =>
+      active &&
+      !pendingSourceSwitchRef.current &&
+      sessionRef.current?.book.id === book.id &&
+      sessionRef.current?.book.sourceId === book.sourceId &&
+      sessionRef.current?.chapters[chapterIndexRef.current]?.id === chapter.id &&
+      sessionRef.current?.chapters[chapterIndexRef.current]?.url === chapter.url &&
+      chapterStillMatches(current, sessionRef.current, chapter) &&
+      isCurrentChapterTheme(sessionTheme);
 
     loadChapterContent({
       book,
-      chapter: currentChapter,
-      isCurrent: () =>
-        active && !pendingSourceSwitchRef.current && isCurrentChapterTheme(sessionTheme),
-      onChapterUpdate: (patch) => applyChapterUpdateToSession(currentChapter.id, patch),
-      onSourceAction: (action) => dispatchReaderSourceActionRef.current(action, currentChapter.id),
+      chapter,
+      pendingCatalog,
+      isCurrent,
+      onChapterUpdate: (patch) => applyChapterUpdateToSession(chapter.id, patch),
+      onSourceAction: (action) => dispatchReaderSourceActionRef.current(action, chapter.id),
     })
       .then((text) => {
-        if (!active) {
+        if (!isCurrent()) {
           return;
         }
 
         setChapterContent({
-          chapterId: currentChapter.id,
+          chapterId: chapter.id,
           text,
           error: text === null ? '本章正文尚未缓存' : null,
         });
       })
       .catch((loadError) => {
-        if (!active) {
+        if (!isCurrent()) {
           return;
         }
 
         setChapterContent({
-          chapterId: currentChapter.id,
+          chapterId: chapter.id,
           text: null,
           error: getErrorMessage(loadError),
         });
@@ -1611,13 +1780,14 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
       active = false;
     };
   }, [
-    changingChapterTheme,
-    sessionTheme,
-    chapterContent,
-    currentChapter,
-    contentToken,
     applyChapterUpdateToSession,
-    session,
+    bookId,
+    changingChapterTheme,
+    contentChapterId,
+    contentChapterUrl,
+    contentToken,
+    loadedContentChapterId,
+    sessionTheme,
     switchingSource,
   ]);
 
@@ -1635,7 +1805,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
     const book = session.book;
     const index = chapterIndexRef.current;
-    const isCurrent = () =>
+    const isSessionCurrent = () =>
       sessionRef.current?.book.sourceId === book.sourceId &&
       sessionRef.current?.book.id === book.id &&
       !pendingSourceSwitchRef.current &&
@@ -1656,9 +1826,12 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
           return;
         }
 
+        const isCurrent = () =>
+          isSessionCurrent() && chapterStillMatches(session, sessionRef.current, chapter);
         void loadChapterContent({
           book,
           chapter,
+          pendingCatalog: session.pendingCatalog,
           isCurrent,
           onChapterUpdate: (patch) => applyChapterUpdateToSession(chapter.id, patch),
         })
@@ -1968,6 +2141,16 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         }
 
         let text: string | null = null;
+        const resolveTarget = () => {
+          if (!isCurrentChapterTheme(current.chapterThemeFingerprint)) return;
+          return resolveChapterSwitch(
+            current,
+            sessionRef.current,
+            baselineIndex,
+            chapterIndexRef.current,
+            nextIndex,
+          );
+        };
 
         try {
           const cached = chapterCacheRef.current.get(chapter.id);
@@ -1976,31 +2159,32 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
               ? await loadChapterContent({
                   book: current.book,
                   chapter,
-                  isCurrent: () => isCurrentChapterTheme(current.chapterThemeFingerprint),
-                  onChapterUpdate: (patch) => applyChapterUpdateToSession(chapter.id, patch),
-                  onSourceAction: (action) =>
-                    dispatchReaderSourceActionRef.current(action, chapter.id),
+                  pendingCatalog: current.pendingCatalog,
+                  isCurrent: () => !!resolveTarget(),
+                  onChapterUpdate: (patch) => {
+                    const target = resolveTarget();
+                    if (target) applyChapterUpdateToSession(target.id, patch);
+                  },
+                  onSourceAction: (action) => {
+                    const target = resolveTarget();
+                    if (target) dispatchReaderSourceActionRef.current(action, target.id);
+                  },
                 })
               : cached;
-          if (!isCurrentChapterTheme(current.chapterThemeFingerprint)) return null;
-          chapterCacheRef.current.set(
-            chapter.id,
-            current.chapterThemeFingerprint ? undefined : text,
-          );
         } catch {
           return null;
         }
 
         // 加载期间用户自己换了章：放弃续读，避免覆盖当前正文
-        if (!valid() || chapterIndexRef.current !== baselineIndex) {
+        const latest = sessionRef.current;
+        const target = resolveTarget();
+        if (!valid() || !latest || !target || text === null) {
           return null;
         }
+        const targetIndex = current.pendingCatalog ? target.index : nextIndex;
+        chapterCacheRef.current.set(target.id, latest.chapterThemeFingerprint ? undefined : text);
 
-        if (text === null) {
-          return null;
-        }
-
-        const nextFormatted = formatChapterContent(chapter.title, text, {
+        const nextFormatted = formatChapterContent(target.title, text, {
           chineseTypography,
           bookName: current.book.title,
         });
@@ -2013,7 +2197,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
         speechPageModeRef.current = false;
         clearSpeechLayout();
-        setChapterContent({ chapterId: chapter.id, text, error: null });
+        setChapterContent({ chapterId: target.id, text, error: null });
         setWebStartPage(0);
         setWebStartRatio(0);
         setScrollAtTop(true);
@@ -2022,15 +2206,17 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         setScrollPercent(0);
         // 朗读自动续读换章时中止仍在运行的图片点击脚本
         abortImageAction();
-        chapterIndexRef.current = nextIndex;
-        setChapterIndex(nextIndex);
+        chapterIndexRef.current = targetIndex;
+        setChapterIndex(targetIndex);
 
         void saveReadingProgress({
-          bookId: current.book.id,
-          chapterId: chapter.id,
-          chapterTitle: chapter.title,
-          chapterIndex: nextIndex,
-          totalChapters: current.chapters.length,
+          bookId: latest.book.id,
+          chapterId: target.id,
+          chapterTitle: target.title,
+          chapterIndex: targetIndex,
+          totalChapters: latest.chapters.length,
+          pendingCatalog: latest.pendingCatalog,
+          pendingChapter: target,
           paragraphIndex: 0,
           scrollRatio: 0,
           readingSeconds: takeReadingSeconds(false),
@@ -2041,7 +2227,15 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
             const layout = await waitForSpeechLayout();
 
             // 等排版期间用户又换了章，放弃这次续读
-            if (!valid() || chapterIndexRef.current !== nextIndex) {
+            if (
+              !valid() ||
+              !resolveChapterSwitch(
+                latest,
+                sessionRef.current,
+                targetIndex,
+                chapterIndexRef.current,
+              )
+            ) {
               return null;
             }
 
@@ -2358,14 +2552,22 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
       const speechEpoch = speechEpochRef.current;
       speechPageModeRef.current = false;
       const origin = chapterIndexRef.current;
-      const isCurrent = () =>
-        chapterLoadingRef.current === request &&
-        chapterIndexRef.current === origin &&
-        sessionRef.current?.book.id === current.book.id &&
-        sessionRef.current.book.sourceId === current.book.sourceId &&
-        sessionRef.current.chapters[next]?.id === chapter.id &&
-        !pendingSourceSwitchRef.current &&
-        isCurrentChapterTheme(current.chapterThemeFingerprint);
+      const resolveTarget = () => {
+        if (
+          chapterLoadingRef.current !== request ||
+          pendingSourceSwitchRef.current ||
+          !isCurrentChapterTheme(current.chapterThemeFingerprint)
+        ) {
+          return;
+        }
+        return resolveChapterSwitch(
+          current,
+          sessionRef.current,
+          origin,
+          chapterIndexRef.current,
+          next,
+        );
+      };
 
       // 先在旧章节仍显示时取回新章节正文，正文与章节序号一起更新，
       // 避免切章时先卸载正文再重新排版造成的闪屏
@@ -2379,10 +2581,16 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
             ? await loadChapterContent({
                 book: current.book,
                 chapter,
-                isCurrent,
-                onChapterUpdate: (patch) => applyChapterUpdateToSession(chapter.id, patch),
-                onSourceAction: (action) =>
-                  dispatchReaderSourceActionRef.current(action, chapter.id),
+                pendingCatalog: current.pendingCatalog,
+                isCurrent: () => !!resolveTarget(),
+                onChapterUpdate: (patch) => {
+                  const target = resolveTarget();
+                  if (target) applyChapterUpdateToSession(target.id, patch);
+                },
+                onSourceAction: (action) => {
+                  const target = resolveTarget();
+                  if (target) dispatchReaderSourceActionRef.current(action, target.id);
+                },
               })
             : cached;
         error = text === null ? '本章正文尚未缓存' : null;
@@ -2390,9 +2598,10 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         error = getErrorMessage(loadError);
       }
 
-      const valid = isCurrent();
+      const target = resolveTarget();
+      const latest = sessionRef.current;
       if (chapterLoadingRef.current === request) chapterLoadingRef.current = null;
-      if (!valid) {
+      if (!target || !latest) {
         if (speechEpochRef.current === speechEpoch) setManualTtsSwitching(false);
         return false;
       }
@@ -2404,7 +2613,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         return false;
       }
       if (text !== null) {
-        chapterCacheRef.current.set(chapter.id, current.chapterThemeFingerprint ? undefined : text);
+        chapterCacheRef.current.set(target.id, latest.chapterThemeFingerprint ? undefined : text);
       }
       // 刚进入阅读器的章节可能还不在预读缓存中，保留它以便立刻反向翻回。
       if (
@@ -2412,10 +2621,11 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         activeContent?.text != null &&
         activeContent.chapterId === current.chapters[origin]?.id
       ) {
-        chapterCacheRef.current.set(activeContent.chapterId, activeContent.text);
+        const previous = latest.chapters[chapterIndexRef.current];
+        if (previous) chapterCacheRef.current.set(previous.id, activeContent.text);
       }
       clearSpeechLayout();
-      setChapterContent({ chapterId: chapter.id, text, error });
+      setChapterContent({ chapterId: target.id, text, error });
 
       if (text === null && !playbackFallback) {
         setVideoAutoPlay(false);
@@ -2433,15 +2643,18 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
       const nextScrollPercent = targetPage === 'last' ? 100 : 0;
       scrollPercentRef.current = nextScrollPercent;
       setScrollPercent(nextScrollPercent);
-      chapterIndexRef.current = next;
-      setChapterIndex(next);
+      const targetIndex = current.pendingCatalog ? target.index : next;
+      chapterIndexRef.current = targetIndex;
+      setChapterIndex(targetIndex);
 
       void saveReadingProgress({
-        bookId: current.book.id,
-        chapterId: chapter.id,
-        chapterTitle: chapter.title,
-        chapterIndex: next,
-        totalChapters: current.chapters.length,
+        bookId: latest.book.id,
+        chapterId: target.id,
+        chapterTitle: target.title,
+        chapterIndex: targetIndex,
+        totalChapters: latest.chapters.length,
+        pendingCatalog: latest.pendingCatalog,
+        pendingChapter: target,
         paragraphIndex: 0,
         scrollRatio: targetPage === 'last' ? 1 : 0,
         readingSeconds: takeReadingSeconds(false),
@@ -2700,6 +2913,11 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     if (!session || !currentChapter || bookmarkBusy) {
       return;
     }
+    // 自定义点击区域也能添加书签，不能只禁用工具栏按钮。
+    if (session.pendingCatalog) {
+      Alert.alert('目录尚未加载完成', '目录加载完成后即可使用书签。');
+      return;
+    }
 
     setBookmarkBusy(true);
 
@@ -2820,14 +3038,55 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     [bookId],
   );
 
-  const goBack = () => {
+  const goBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
       return;
     }
 
     router.replace('/(tabs)/bookshelf');
-  };
+  }, [router]);
+
+  // 目录还在加载或加载失败时也要拦截返回。若摘要已合并到书架，改用实际书籍状态。
+  const temporary = session ? !!session.book.isTemporary : openingTemporary;
+  usePreventRemove(temporary && finishedTemporaryId !== bookId, ({ repeat }) => {
+    if (temporaryLeaveRef.current) return;
+    temporaryLeaveRef.current = 'prompt';
+    setCatalogOpen(false);
+    stopSpeech();
+    setAutoReadState('off');
+
+    const finish = async (choice: 'keep' | 'discard') => {
+      if (temporaryLeaveRef.current !== 'prompt') return;
+      temporaryLeaveRef.current = choice;
+      try {
+        if (choice === 'keep') {
+          await promoteTemporaryBook(bookId);
+        } else {
+          await discardTemporaryBooks({ bookId });
+        }
+      } catch (error) {
+        temporaryLeaveRef.current = null;
+        Alert.alert(choice === 'keep' ? '加入书架失败' : '退出阅读失败', getErrorMessage(error));
+        return;
+      }
+
+      setFinishedTemporaryId(bookId);
+      repeat();
+    };
+
+    Alert.alert('加入书架', '这本书尚未加入书架。加入后才能保留阅读进度和缓存。', [
+      {
+        text: '继续阅读',
+        style: 'cancel',
+        onPress: () => {
+          temporaryLeaveRef.current = null;
+        },
+      },
+      { text: '暂不加入', onPress: () => void finish('discard') },
+      { text: '加入书架', onPress: () => void finish('keep') },
+    ]);
+  });
 
   const reloadContent = useCallback(() => {
     setChapterContent(null);
@@ -2843,16 +3102,17 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   const refreshChapter = useCallback(
     async (requestActive: () => boolean = () => true) => {
       const current = sessionRef.current;
-      const isCurrent = () =>
-        requestActive() &&
-        !pendingSourceSwitchRef.current &&
-        sessionRef.current?.book.sourceId === current?.book.sourceId &&
-        isCurrentChapterTheme(current?.chapterThemeFingerprint);
       const chapter = current?.chapters[chapterIndexRef.current];
 
       if (!current || !chapter || chapterLoadingRef.current) {
         return;
       }
+      const isCurrent = () =>
+        requestActive() &&
+        !pendingSourceSwitchRef.current &&
+        sessionRef.current?.book.sourceId === current.book.sourceId &&
+        chapterStillMatches(current, sessionRef.current, chapter) &&
+        isCurrentChapterTheme(current.chapterThemeFingerprint);
 
       try {
         if (
@@ -2885,6 +3145,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         const text = await loadChapterContent({
           book: current.book,
           chapter,
+          pendingCatalog: current.pendingCatalog,
           forceRefresh: true,
           isCurrent,
           onChapterUpdate: (patch) => applyChapterUpdateToSession(chapter.id, patch),
@@ -3074,7 +3335,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
   /** 从数据库重新读取会话，刷新目录里的缓存状态 */
   const refreshSessionFromDatabase = useCallback(async () => {
-    if (!bookId || pendingSourceSwitchRef.current) {
+    if (!bookId || pendingSourceSwitchRef.current || sessionRef.current?.pendingCatalog) {
       return;
     }
 
@@ -3088,6 +3349,14 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
     sessionRef.current = data;
     setSessionState({ bookId, data });
+  }, [bookId]);
+
+  const retryCatalogLoad = useCallback(() => {
+    if (!bookId) return;
+    setSessionError(null);
+    setCatalogLoadError(null);
+    setWaitingCatalog(null);
+    setSessionToken((token) => token + 1);
   }, [bookId]);
 
   /** 两种刷新都抓取详情和目录，等目录成功落库后再处理本轮脚本动作。 */
@@ -3104,7 +3373,8 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         cacheBusy ||
         catalogRefreshRef.current ||
         !isSceneFocusedRef.current ||
-        pendingSourceSwitchRef.current
+        pendingSourceSwitchRef.current ||
+        current.pendingCatalog
       ) {
         return;
       }
@@ -3472,7 +3742,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
   /** 清除本书全部正文缓存，下次阅读时重新下载 */
   const handleClearContentCache = useCallback(async () => {
-    if (!bookId || catalogBusy || cacheBusy) {
+    if (!bookId || catalogBusy || cacheBusy || sessionRef.current?.pendingCatalog) {
       return;
     }
 
@@ -3503,7 +3773,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
   /** 缓存本书全部未缓存章节 */
   const handleCacheAll = useCallback(async () => {
-    if (!bookId || cacheBusy || catalogBusy) {
+    if (!bookId || cacheBusy || catalogBusy || sessionRef.current?.pendingCatalog) {
       return;
     }
 
@@ -3755,7 +4025,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
   /** 打开新建划线面板：颜色、样式与备注在面板中选择 */
   const handleOpenCreateHighlight = useCallback(() => {
-    if (!selection || !currentChapter || selection.parts.length === 0) {
+    if (session?.pendingCatalog || !selection || !currentChapter || selection.parts.length === 0) {
       return;
     }
 
@@ -3767,7 +4037,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
       chapterIndex,
       chapterTitle: currentChapter.title,
     });
-  }, [chapterIndex, currentChapter, selection]);
+  }, [chapterIndex, currentChapter, selection, session?.pendingCatalog]);
 
   /** 从选区命中的已有划线打开编辑面板，保留原始锚点避免改写定位 */
   const handleOpenSelectionHighlightEditor = useCallback(
@@ -4414,7 +4684,9 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     setCatalogMenuOpen(false);
     setCollapsedBranches(new Set());
     setCatalogOpen(true);
-    void refreshSessionFromDatabase().catch(() => undefined);
+    if (!sessionRef.current?.pendingCatalog) {
+      void refreshSessionFromDatabase().catch(() => undefined);
+    }
   }, [refreshSessionFromDatabase, setCatalogOpen]);
 
   /** 点击区域配置为章节、书签、目录、搜索或朗读动作时在这里执行 */
@@ -4619,6 +4891,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
       switchingSource ||
       changingChapterTheme ||
       !isOnlineBook ||
+      session?.pendingCatalog ||
       !autoCacheEnabled ||
       cacheBusy
     ) {
@@ -4816,13 +5089,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
           }}
         >
           {bookId ? (
-            <Pressable
-              onPress={() => {
-                setSessionError(null);
-                setSessionToken((token) => token + 1);
-              }}
-              hitSlop={8}
-            >
+            <Pressable onPress={retryCatalogLoad} hitSlop={8}>
               <AppText style={{ color: theme.colors.accent, fontSize: 16 }}>重试</AppText>
             </Pressable>
           ) : null}
@@ -4835,6 +5102,76 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     );
   }
 
+  if (!session && activeWaitingCatalog) {
+    const waiting = activeWaitingCatalog.data;
+    const waitingColors = { ...panelColors, secondary: withReaderColorAlpha(palette.text, 0.8) };
+    const waitingMessage = waiting.reversePending
+      ? `目录顺序还在确定，已加载 ${waiting.chapters.length} 章`
+      : `目录还在解析，已加载 ${waiting.chapters.length} 章`;
+
+    return (
+      <View style={[styles.root, { backgroundColor: palette.background }]}>
+        <Stack.Screen options={screenOptions} />
+        {isExpoGo ? null : <StatusBar hidden={statusBarHidden} />}
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
+          <View
+            style={[
+              styles.modalHeader,
+              {
+                borderBottomColor: palette.separator,
+                paddingHorizontal: theme.layout.cardPadding,
+              },
+            ]}
+          >
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <AppText
+                numberOfLines={1}
+                style={{ color: palette.text, fontSize: 17, fontWeight: '600' }}
+              >
+                {waiting.book.title}
+              </AppText>
+              <AppText numberOfLines={1} style={{ color: palette.mutedText, fontSize: 12 }}>
+                {waiting.book.author || '未知作者'}
+              </AppText>
+            </View>
+            <Pressable onPress={goBack} hitSlop={8} accessibilityRole="button">
+              <AppText style={{ color: theme.colors.accent, fontSize: 16 }}>返回</AppText>
+            </Pressable>
+          </View>
+          <View style={{ paddingHorizontal: theme.layout.cardPadding, paddingVertical: 12 }}>
+            {activeCatalogLoadError ? (
+              <AppText style={{ color: theme.colors.danger, fontSize: 13 }}>
+                目录解析失败，已加载的章节仍可阅读
+              </AppText>
+            ) : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <ActivityIndicator size="small" color={waitingColors.secondary} />
+                <AppText style={{ color: waitingColors.secondary, fontSize: 13 }}>
+                  {waitingMessage}
+                </AppText>
+              </View>
+            )}
+            {activeCatalogLoadError ? (
+              <Pressable onPress={retryCatalogLoad} hitSlop={8} style={{ marginTop: 8 }}>
+                <AppText style={{ color: theme.colors.accent, fontSize: 14 }}>重试目录</AppText>
+              </Pressable>
+            ) : null}
+          </View>
+          <ReaderCatalogList
+            colors={waitingColors}
+            chapters={waiting.chapters}
+            chapterIndex={-1}
+            keyword={catalogKeyword}
+            onChangeKeyword={setCatalogKeyword}
+            collapsed={collapsedBranches}
+            onChangeCollapsed={setCollapsedBranches}
+            onSelect={activeWaitingCatalog.select}
+          />
+        </View>
+      </View>
+    );
+  }
+
   if (!session) {
     return (
       <View style={[styles.centered, { backgroundColor: palette.background }]}>
@@ -4842,8 +5179,13 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         {isExpoGo ? null : <StatusBar hidden={statusBarHidden} />}
         <ActivityIndicator color={palette.mutedText} />
         <AppText style={{ color: palette.mutedText, marginTop: theme.spacing.sm }}>
-          正在打开书籍
+          {openingNotice?.bookId === bookId && openingNotice.sessionToken === sessionToken
+            ? openingNotice.message
+            : '正在打开书籍'}
         </AppText>
+        <Pressable accessibilityRole="button" onPress={goBack} hitSlop={8}>
+          <AppText style={{ color: palette.text, marginTop: theme.spacing.xl }}>返回</AppText>
+        </Pressable>
       </View>
     );
   }
@@ -5421,10 +5763,13 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
               ) : (
                 <Pressable
                   onPress={handleOpenCreateHighlight}
+                  disabled={!!session.pendingCatalog}
                   hitSlop={6}
-                  style={styles.selectionAction}
+                  style={[styles.selectionAction, session.pendingCatalog && { opacity: 0.45 }]}
                   accessibilityRole="button"
-                  accessibilityLabel="为选中文字划线"
+                  accessibilityLabel={
+                    session.pendingCatalog ? '目录加载完成后可划线' : '为选中文字划线'
+                  }
                 >
                   <Highlighter size={18} color={palette.text} strokeWidth={2} />
                   <AppText style={{ color: palette.text, fontSize: 12 }}>划线</AppText>
@@ -5721,7 +6066,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
                           color={currentBookmark ? theme.colors.accent : palette.text}
                           label={currentBookmark ? '移除本章书签' : '为本章添加书签'}
                           selected={Boolean(currentBookmark)}
-                          disabled={bookmarkBusy || !currentChapter}
+                          disabled={bookmarkBusy || !currentChapter || !!session.pendingCatalog}
                           onPress={() => {
                             void handleToggleBookmark();
                           }}
@@ -5881,14 +6226,40 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
                 highlights:
                   highlightListState?.bookId === bookId ? highlightList.length : undefined,
               }}
-              busy={catalogBusy || cacheBusy}
+              busy={Boolean(session.pendingCatalog) || catalogBusy || cacheBusy}
               menuOpen={catalogMenuOpen}
               onToggleMenu={
-                isOnlineBook || isTxtBook ? () => setCatalogMenuOpen((open) => !open) : undefined
+                (isOnlineBook || isTxtBook) && !session.pendingCatalog
+                  ? () => setCatalogMenuOpen((open) => !open)
+                  : undefined
               }
               onClose={closeCatalog}
               onChangeTab={setCatalogTab}
             />
+
+            {session.pendingCatalog || activeCatalogLoadError ? (
+              <View style={{ paddingHorizontal: theme.layout.cardPadding, paddingVertical: 10 }}>
+                {activeCatalogLoadError ? (
+                  <>
+                    <AppText style={{ color: theme.colors.danger, fontSize: 13 }}>
+                      目录解析失败：{activeCatalogLoadError}
+                    </AppText>
+                    <Pressable onPress={retryCatalogLoad} hitSlop={8} style={{ marginTop: 8 }}>
+                      <AppText style={{ color: theme.colors.accent, fontSize: 14 }}>
+                        重试目录
+                      </AppText>
+                    </Pressable>
+                  </>
+                ) : (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <ActivityIndicator size="small" color={catalogColors.secondary} />
+                    <AppText style={{ color: catalogColors.secondary, fontSize: 13 }}>
+                      目录还在解析，已加载 {totalChapters} 章，正文可以继续阅读
+                    </AppText>
+                  </View>
+                )}
+              </View>
+            ) : null}
 
             {catalogTab === 'catalog' ? (
               <ReaderCatalogList
@@ -5904,6 +6275,12 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
                   void goToChapter(index, 0);
                 }}
               />
+            ) : session.pendingCatalog ? (
+              <View style={styles.bookmarkEmpty}>
+                <AppText style={{ color: palette.mutedText, fontSize: 14 }}>
+                  目录加载完成后即可使用书签和划线
+                </AppText>
+              </View>
             ) : catalogTab === 'bookmarks' ? (
               bookmarks.length === 0 ? (
                 <View

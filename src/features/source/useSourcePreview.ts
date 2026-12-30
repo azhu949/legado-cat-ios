@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { SourceBookSummary } from '@/engine/source/legadoBook';
+import type { PreviewCatalogTask } from '@/services/onlineBook';
 import {
   loadSourceCatalog,
   loadSourceDetail,
   runPreviewRequest,
   type DecodedSourceCover,
+  type PartialCatalog,
   type SourceCatalogPreview,
   type SourceDetailPreview,
   type SourcePreviewOptions,
@@ -17,7 +19,8 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
   const [summary, setSummary] = useState<SourceBookSummary | null>(null);
   const [preview, setPreview] = useState<SourceDetailPreview | null>(null);
   const [catalog, setCatalog] = useState<SourceCatalogPreview | null>(null);
-  const [catalogTask, setCatalogTask] = useState<Promise<SourceCatalogPreview> | null>(null);
+  const [partial, setPartial] = useState<PartialCatalog | null>(null);
+  const [catalogTask, setCatalogTask] = useState<PreviewCatalogTask | null>(null);
   const [notice, setNotice] = useState<string | null>('正在加载详情');
   const [error, setError] = useState<string | null>(null);
   const [stage, setStage] = useState<'详情' | '目录'>('详情');
@@ -30,6 +33,8 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
 
     const controller = new AbortController();
     request.current = controller;
+    let reportToShelf: SourcePreviewOptions['onCatalogProgress'];
+    let latest: PartialCatalog | undefined;
     const options = (signal: AbortSignal, progress: () => void): SourcePreviewOptions => ({
       book: { type: bookType },
       coverCache,
@@ -40,9 +45,15 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
         if (stage === '详情') setSummary(detail);
         progress();
       },
-      onCatalogProgress: (processed) => {
+      includePartialCatalog: true,
+      onCatalogProgress: (processed, snapshot) => {
         if (signal.aborted) return;
-        setNotice(`正在解析目录，已处理 ${processed} 条`);
+        latest = snapshot;
+        if (request.current === controller) {
+          if (snapshot) setPartial(snapshot);
+          setNotice(`正在解析目录，已处理 ${processed} 条`);
+        }
+        reportToShelf?.(processed, snapshot);
         progress();
       },
     });
@@ -58,20 +69,28 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
         loadSourceCatalog(sourceId, bookUrl, options(signal, progress)),
       );
       // 加架和打开阅读器可能发生在解析期间，直接复用这次请求。
-      setCatalogTask(task);
+      setCatalogTask({
+        sourceId,
+        bookUrl,
+        catalog: task,
+        retain: (report) => {
+          reportToShelf = report;
+          if (latest) report(latest.chapters.length, latest);
+        },
+      });
       const result = await task;
       if (result.bookKind !== 'file') {
         if (!result.chapters.some((chapter) => !chapter.isVolume)) {
           throw new AppError('TOC_EMPTY', '书源未返回可阅读的章节，请重试或换源。');
         }
-        if (!controller.signal.aborted) setCatalog(result);
+        if (!controller.signal.aborted && request.current === controller) setCatalog(result);
       }
       return result;
     };
 
     void load()
       .then((result) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || request.current !== controller) return;
         setSummary(result.detail);
         setPreview(result);
       })
@@ -83,19 +102,22 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
       })
       .finally(() => {
         if (request.current !== controller) return;
+        setPartial(null);
         setNotice(null);
         request.current = null;
       });
 
     return () => {
       request.current = null;
-      controller.abort();
+      // 空目录书籍已接手请求时，离开预览页不再中断它。显式停止仍由用户控制。
+      if (!reportToShelf) controller.abort();
     };
   }, [bookType, bookUrl, reloadToken, sourceId, stage]);
 
   const start = (next: '详情' | '目录') => {
     if (request.current) return;
     setStage(next);
+    setPartial(null);
     setCatalog(null);
     setCatalogTask(null);
     setError(null);
@@ -107,6 +129,7 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
     summary,
     preview,
     catalog,
+    partial,
     catalogTask,
     notice,
     error,

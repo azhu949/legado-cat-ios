@@ -244,7 +244,7 @@ export interface JsSourceBookInfoResult {
 export async function runJsSourceBookInfo(
   runtime: SourceRuntime,
   baseBook: Record<string, unknown>,
-  options: { canReName?: boolean; hooks?: JsSourceHooks } = {},
+  options: { canReName?: boolean; sourceFieldsOnly?: boolean; hooks?: JsSourceHooks } = {},
 ): Promise<JsSourceBookInfoResult> {
   const meta = await loadJsSourceMeta(runtime, options.hooks);
   const bookSourceType = resolveBookSourceType(runtime, meta);
@@ -264,7 +264,9 @@ export async function runJsSourceBookInfo(
   }
 
   const bookKind = bookKindForType(validateLegadoBookType(info?.type) ?? type, bookSourceType);
-  const detail = mergeJsBookInfo(initialBook, info, {
+  // 脚本仍收到完整上下文，仅在补取时去掉合并阶段的本地回退值。
+  const base = options.sourceFieldsOnly ? { bookUrl: baseBook.bookUrl, type } : initialBook;
+  const detail = mergeJsBookInfo(base, info, {
     canReName: options.canReName,
     bookKind,
     bookSourceType,

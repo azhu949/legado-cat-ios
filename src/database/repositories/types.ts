@@ -64,6 +64,8 @@ export interface BookRepository {
   /** 书源重新搜索到新书址后回写来源地址，不动目录与阅读进度 */
   updateOriginUrl(bookId: string, originUrl: string, updatedAt: number): Promise<void>;
   save(book: Book): Promise<void>;
+  /** 只为请求期间未发生变动的旧在线书补充详情，不改目录、阅读数据或排序时间。 */
+  fillSourceDetails(book: Book): Promise<boolean>;
   /** 目录同步后更新章节数量与最新章节，不整条读改写 */
   updateCatalogInfo(bookId: string, info: BookCatalogInfo): Promise<void>;
   /** 替换本地书文件：更新来源文件与目录统计，保留书名、作者、封面、分组与状态 */
@@ -78,8 +80,10 @@ export interface BookRepository {
   updateStatus(bookId: string, status: BookStatus, updatedAt: number): Promise<void>;
   /** 批量把书籍移动到分组，groupId 传 null 表示移回未分组 */
   updateGroup(bookIds: string[], groupId: string | null, updatedAt: number): Promise<number>;
-  /** 记录一次阅读：更新最近阅读时间，未读的书标记为在读 */
-  touchRead(bookId: string, at: number): Promise<void>;
+  /** 书籍已删除时返回 false，避免排队的进度写入留下孤立记录。 */
+  touchRead(bookId: string, at: number): Promise<boolean>;
+  /** 只返回本次实际转为正式书架记录的书籍。 */
+  promoteTemporary(bookId: string): Promise<Book | null>;
   remove(id: string): Promise<void>;
   count(): Promise<number>;
 }
@@ -248,6 +252,12 @@ export interface BookCatalogInfo {
   sourceType?: number | null;
   /** 书源详情解析的分类标签（逗号拼接），传 null/不传时保留原值 */
   kind?: string | null;
+  /** 随书源原文一起更新。不传时保留，显式 null 清除上次的独立正文。 */
+  sourceSummary?: string | null;
+  /** 首次确认旧书简介来源时，与原文和正文一起写入。 */
+  introEdited?: boolean | null;
+  serialStatus?: string | null;
+  sourceUpdateTime?: string | null;
   /** 书源详情解析的目录页地址，传 null/不传时保留原值 */
   tocUrl?: string | null;
 }

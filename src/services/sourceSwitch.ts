@@ -3,7 +3,7 @@ import type { Book } from '@/domain';
 import { base64Decode } from '@/engine/legado-js/encoding';
 import { hasRuleBookUrl } from '@/engine/source/legadoSearch';
 import { deleteBookCoverFile, materializeBookCover } from '@/services/bookCover';
-import { parseWordCount } from '@/services/onlineBook';
+import { parseWordCount, resolveOnlineIntro } from '@/services/onlineBook';
 import { loadSourceCatalog } from '@/services/sourcePreview';
 import {
   searchAcrossSources,
@@ -61,7 +61,7 @@ export function normalizeAuthor(value: string | null): string {
  * 聚合书源把详情地址编码成 `data:;base64,{book_id, sources, tab, url}`，
  * 其中 sources 就是渠道（如 svip_书旗、svip_万相书城）。普通书源是 http 地址，返回 null。
  */
-function resolveChannel(bookUrl: string | null): string | null {
+export function resolveChannel(bookUrl: string | null): string | null {
   if (!bookUrl) {
     return null;
   }
@@ -80,9 +80,10 @@ function resolveChannel(bookUrl: string | null): string | null {
     }
 
     const record = payload as Record<string, unknown>;
-    const channel = record.sources ?? record.source;
-
-    return typeof channel === 'string' && channel.trim().length > 0 ? channel.trim() : null;
+    for (const channel of [record.sources, record.source]) {
+      if (typeof channel === 'string' && channel.trim()) return channel.trim();
+    }
+    return null;
   } catch {
     return null;
   }
@@ -378,32 +379,39 @@ export async function switchBookSource(
     const now = Date.now();
     const chapterCount = chapters.length;
     const latestChapterTitle =
-      catalog.detail.lastChapter ?? chapters[chapters.length - 1]?.name ?? null;
+      chapters[chapters.length - 1]?.name.trim() || catalog.detail.lastChapter || null;
     const requestedCover = catalog.detail.coverUrl?.trim() || book.coverUrl;
     const coverUrl = (await materializeBookCover(bookId, requestedCover)) ?? book.coverUrl;
-    const nextBook: Book = {
-      ...book,
-      title: catalog.detail.name?.trim() || book.title,
-      author: catalog.detail.author ?? book.author,
-      coverUrl,
-      intro: catalog.detail.intro ?? book.intro,
-      sourceId: target.sourceId,
-      originUrl,
-      sourceType: catalog.detail.type ?? null,
-      kind: catalog.detail.kind ?? null,
-      tocUrl: catalog.detail.tocUrl ?? null,
-      totalChapters: chapterCount,
-      latestChapterTitle,
-      newChapterCount: 0,
-      wordCount: parseWordCount(catalog.detail.wordCount) ?? book.wordCount,
-      updatedAt: now,
-    };
-
+    let nextBook!: Book;
     let progressChapterIndex: number | null = null;
     let migratedBookmarks = 0;
     let orphanBookmarks = 0;
 
     await db.withTransactionAsync(async () => {
+      // 网络请求期间用户可能编辑了简介或更改了阅读状态。
+      const current = await repositories.books.getById(bookId);
+      if (!current || current.sourceId !== book.sourceId || current.originUrl !== book.originUrl) {
+        throw new AppError('CANCELLED', '书籍已删除或已换源，请重新打开。');
+      }
+      nextBook = {
+        ...current,
+        title: catalog.detail.name?.trim() || current.title,
+        author: catalog.detail.author ?? current.author,
+        coverUrl,
+        ...resolveOnlineIntro(current, catalog.detail, true),
+        serialStatus: catalog.detail.serialStatus ?? null,
+        sourceUpdateTime: catalog.detail.updateTime?.trim() || null,
+        sourceId: target.sourceId,
+        originUrl,
+        sourceType: catalog.detail.type ?? null,
+        kind: catalog.detail.kind ?? null,
+        tocUrl: catalog.detail.tocUrl ?? null,
+        totalChapters: chapterCount,
+        latestChapterTitle,
+        newChapterCount: 0,
+        wordCount: parseWordCount(catalog.detail.wordCount) ?? current.wordCount,
+        updatedAt: now,
+      };
       // 显式清理正文缓存，避免旧书源的正文残留到新目录
       await db.runAsync(
         'DELETE FROM chapter_contents WHERE chapter_id IN (SELECT id FROM chapters WHERE book_id = ?)',

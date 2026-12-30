@@ -22,6 +22,8 @@ export const bookSchema = z.object({
   author: z.string().nullable(),
   coverUrl: z.string().nullable(),
   intro: z.string().nullable(),
+  /** true 保留本地简介（含手动清空），false 跟随书源，null 为尚未核实的旧书。 */
+  introEdited: z.boolean().nullable().optional(),
   sourceId: z.string().nullable(),
   groupId: z.string().nullable(),
   localPath: z.string().nullable(),
@@ -31,6 +33,10 @@ export const bookSchema = z.object({
   sourceType: z.number().int().nonnegative().nullable().optional(),
   /** 书源详情解析出的分类标签（逗号拼接），旧数据 / 本地书为 null/undefined */
   kind: z.string().nullable().optional(),
+  /** 书源接口的正文、连载状态和更新时间。intro 仍保留完整的书源规则结果或本地编辑。 */
+  sourceSummary: z.string().nullable().optional(),
+  serialStatus: z.string().nullable().optional(),
+  sourceUpdateTime: z.string().nullable().optional(),
   /** 书源详情解析出的目录页地址（为空时回落书籍地址），旧数据 / 本地书为 null/undefined */
   tocUrl: z.string().nullable().optional(),
   format: bookFormatSchema,
@@ -41,6 +47,8 @@ export const bookSchema = z.object({
   newChapterCount: z.number().int().nonnegative(),
   wordCount: z.number().int().nonnegative().nullable(),
   isFavorite: z.boolean(),
+  /** 临时阅读会话使用的内部书籍记录，未确认加入书架时不在书架列表显示。 */
+  isTemporary: z.boolean().optional(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   lastReadAt: z.number().int().nonnegative().nullable(),

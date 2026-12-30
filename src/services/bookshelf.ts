@@ -4,8 +4,10 @@ import { createRepositories, getDatabase, type BookQuery, type Repositories } fr
 import type { Book, BookGroup, BookStatus, BookWithProgress, ReadingProgress } from '@/domain';
 import { AppError, toAppError } from '@/utils/errors';
 
+import { deleteBookCoverFile } from './bookCover';
 import {
   dispatchSourceCallbacks,
+  notifySourceCallback,
   SOURCE_CALLBACK_EVENTS,
   type SourceCallbackInput,
 } from './sourceCallback';
@@ -49,6 +51,45 @@ export async function setBookFavorite(bookId: string, favorite: boolean): Promis
   } catch (error) {
     throw toAppError(error, 'DATABASE_QUERY_FAILED', '更新收藏状态失败');
   }
+}
+
+/** 将阅读器里的临时书籍正式保留到书架，并补发加入书架回调。 */
+export async function promoteTemporaryBook(bookId: string): Promise<Book | null> {
+  try {
+    const promoted = await withRepositories(({ books }) => books.promoteTemporary(bookId));
+
+    if (promoted?.sourceId) {
+      notifySourceCallback({
+        sourceId: promoted.sourceId,
+        event: SOURCE_CALLBACK_EVENTS.addBookShelf,
+        book: promoted,
+      });
+    }
+
+    return promoted;
+  } catch (error) {
+    throw toAppError(error, 'DATABASE_QUERY_FAILED', '加入书架失败');
+  }
+}
+
+/** 仅删除仍处于试读状态的记录。外键级联清理目录、正文、进度、书签和历史。 */
+export async function discardTemporaryBooks(target: { bookId: string } | 'all'): Promise<void> {
+  try {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{ cover_url: string | null }>(
+      `DELETE FROM books WHERE is_temporary = 1${target === 'all' ? '' : ' AND id = ?'}
+       RETURNING cover_url`,
+      target === 'all' ? [] : [target.bookId],
+    );
+    for (const row of rows) await deleteBookCoverFile(row.cover_url);
+  } catch (error) {
+    throw toAppError(error, 'DATABASE_QUERY_FAILED', '清理试读记录失败');
+  }
+}
+
+/** 只读已保存的目录，不触发书源请求或加载正文、书签。 */
+export function loadShelfChapters(bookId: string) {
+  return withRepositories((repositories) => repositories.chapters.listByBook(bookId));
 }
 
 export interface BookOverview {
@@ -167,7 +208,9 @@ export async function deleteBooks(bookIds: string[]): Promise<void> {
       const books = await repositories.books.getByIds(ids);
 
       onlineBooks.push(
-        ...books.filter((book) => book.format === 'online' && Boolean(book.sourceId)),
+        ...books.filter(
+          (book) => book.format === 'online' && Boolean(book.sourceId) && !book.isTemporary,
+        ),
       );
     }
 

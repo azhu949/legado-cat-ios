@@ -46,7 +46,7 @@ export function createChapterHighlightRepository(db: SqlDatabase): ChapterHighli
                 books.cover_url AS book_cover_url,
                 chapters.title AS chapter_title
          FROM chapter_highlights
-         JOIN books ON books.id = chapter_highlights.book_id
+         JOIN books ON books.id = chapter_highlights.book_id AND books.is_temporary = 0
          LEFT JOIN chapters
            ON chapters.book_id = chapter_highlights.book_id
           AND chapters.chapter_index = chapter_highlights.chapter_index

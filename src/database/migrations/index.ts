@@ -1,5 +1,6 @@
 import { bookmarkStyleMigration } from './bookmark-style';
 import { bookKindTocMigration } from './book-kind-toc';
+import { bookIntroEditedMigration, bookSourceDetailsMigration } from './book-source-details';
 import { bookSourceMetaMigration } from './book-source-meta';
 import { bookSourceTypeMigration } from './book-source-type';
 import { chapterByteSizeMigration } from './data-byte-size';
@@ -14,6 +15,7 @@ import { highlightStyleNoteMigration } from './highlight-style-note';
 import { initialSchemaMigration } from './initial-schema';
 import { readingHistoryUniqueMigration } from './reading-history-unique';
 import { readingScrollRatioMigration } from './reading-scroll-ratio';
+import { temporaryBooksMigration } from './temporary-books';
 import type { Migration } from './types';
 
 /**
@@ -38,6 +40,9 @@ export const MIGRATIONS: readonly Migration[] = [
   chapterContentThemeMigration,
   chapterReviewImgMigration,
   chapterTocLevelMigration,
+  bookSourceDetailsMigration,
+  bookIntroEditedMigration,
+  temporaryBooksMigration,
 ];
 
 export function getLatestSchemaVersion(migrations: readonly Migration[] = MIGRATIONS): number {

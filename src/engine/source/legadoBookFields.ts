@@ -96,3 +96,21 @@ export function splitBookKind(value: string | null | undefined): string[] {
 
   return labels;
 }
+
+/** 分类规则可能同时返回状态和日期，仅隐藏已在别处展示的相同值。 */
+export function displayBookKind(
+  kind?: string | null,
+  status?: string | null,
+  time?: string | null,
+) {
+  if (!kind || (!status && !time)) return kind;
+  const otherFields = new Set([status, time, time?.split(/[ T]/)[0]]);
+  return joinBookKind(
+    splitBookKind(kind).map((label) =>
+      label
+        .split('·')
+        .filter((part) => !otherFields.has(part.trim()))
+        .join('·'),
+    ),
+  );
+}

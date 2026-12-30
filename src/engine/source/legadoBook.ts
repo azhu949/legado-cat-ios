@@ -54,11 +54,13 @@ import {
 } from './legadoImageParams';
 import { resolveMediaSourceText } from './legadoMediaSource';
 import {
+  displayBookKind,
   formatBookAuthor,
   formatBookName,
   joinBookKind,
   wordCountFormat,
 } from './legadoBookFields';
+import { detailIntroduction, detailLabel, readBookDetailFields } from './legadoDetailFields';
 
 /**
  * 详情、目录与正文规则解析。
@@ -75,9 +77,12 @@ export interface SourceBookDetail {
   /** 书源详情规则解析出的作者原值，不受 canReName 与本地已有作者影响 */
   parsedAuthor?: string | null;
   intro: string | null;
+  /** 详情接口的独立正文。intro 保留书源规则生成的完整内容。 */
+  sourceSummary?: string | null;
+  serialStatus?: string | null;
   kind: string | null;
   lastChapter: string | null;
-  /** ruleBookInfo.updateTime 原样文本 */
+  /** 优先保留 ruleBookInfo.updateTime 的结果，缺失时使用详情响应的时间文本。 */
   updateTime: string | null;
   coverUrl: string | null;
   wordCount: string | null;
@@ -494,7 +499,12 @@ export type SourceContentRequester = (
 
 export interface ParseCatalogOptions {
   /** 目录字段可能在地址解析前触发章节更新，用原始条目序号绑定解析出的真实章节。 */
-  onChapterParsed?: (itemIndex: number, chapter: SourceChapter, isUrlFallback: boolean) => void;
+  onChapterParsed?: (
+    itemIndex: number,
+    chapter: SourceChapter,
+    isUrlFallback: boolean,
+    snapshot: () => SourceChapter[],
+  ) => void;
   /** 自定义分页请求，默认用书源 header/charset 请求下一页 */
   fetchPage?: ContentPageFetcher;
   /** 自定义规则请求执行器，供默认分页请求使用 */
@@ -699,18 +709,30 @@ export async function parseBookDetail(
   const coverUrl = coverRaw ? resolveRuleUrl(baseUrl, coverRaw) || null : null;
   updateBook({ coverUrl });
 
+  const fields = readBookDetailFields(item, rules);
+  const statusKey = rules.serialStatus ? 'serialStatus' : 'status';
+  const statusRule = rules[statusKey];
+  const status = statusRule ? detailLabel(await field(statusKey, statusRule)) : undefined;
+  const serialStatus = status ?? fields.serialStatus ?? null;
+  const separateChapter = fields.mixedChapter && fields.updateTime && fields.chapterTitle;
+  const detailTime = updateTime ?? fields.updateTime ?? null;
+  const category =
+    fields.kind && !displayBookKind(kind, serialStatus, detailTime)
+      ? joinBookKind([fields.kind, kind ?? ''])
+      : kind;
   const summary: SourceBookSummary = {
     name,
     // 书源解析原值单独返回：刷新书籍信息时需要在 canReName=false 下比较解析值与本地值
     parsedName: parsedName?.trim() || null,
     author,
     parsedAuthor: parsedAuthor?.trim() || null,
-    intro,
-    kind,
-    lastChapter,
-    updateTime,
+    ...detailIntroduction(intro, fields.summary),
+    serialStatus,
+    kind: category,
+    lastChapter: separateChapter || lastChapter || fields.chapterTitle || null,
+    updateTime: detailTime,
     coverUrl,
-    wordCount,
+    wordCount: wordCount || wordCountFormat(fields.wordCount) || null,
     type: legadoBookTypeOf(config.bookSourceType ?? 0),
   };
 
@@ -950,9 +972,9 @@ export async function parseCatalog(
   const queue: CatalogPageTask[] = [
     { content: tocContent, baseUrl, pageUrl: firstPageUrl || baseUrl, followNext: true },
   ];
-  const chapters: SourceChapter[] = [];
-  /** 未取到章节地址、URL 回落目录页的章节：共享同一回落地址，不能参与按 URL 去重 */
-  const fallbackChapters = new Set<SourceChapter>();
+  // 临时目录和最终目录共用同一份去重结果，避免重叠页把当前章当成自己的下一章。
+  const chapters = new Map<string | SourceChapter, SourceChapter>();
+  const snapshot = () => Array.from(chapters.values());
   const bookUrl =
     typeof catalogContext.values?.book?.bookUrl === 'string'
       ? catalogContext.values.book.bookUrl
@@ -963,8 +985,9 @@ export async function parseCatalog(
   // 启动更新和界面共用 JS 线程。无网络等待时，连续 await 字段规则只会排入微任务，
   // 长目录可能直到整本解析完才响应点击。按耗时在两次规则执行之间让出事件循环。
   let lastYieldAt = Date.now();
-  const yieldForInput = async () => {
-    if (Date.now() - lastYieldAt >= CATALOG_YIELD_INTERVAL_MS) {
+  let firstReadable = true;
+  const yieldForInput = async (force = false) => {
+    if (force || Date.now() - lastYieldAt >= CATALOG_YIELD_INTERVAL_MS) {
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       lastYieldAt = Date.now();
     }
@@ -1098,14 +1121,20 @@ export async function parseCatalog(
         wordCount,
       };
 
-      if (isUrlFallback) {
-        fallbackChapters.add(chapter);
+      // 正序保留最后一次出现的位置和内容，倒序保留首次。分卷和回落到目录页的章节各自独立。
+      const key = isVolume || isUrlFallback || !url ? chapter : url;
+      if (!reverse || !chapters.has(key)) {
+        if (!reverse) chapters.delete(key);
+        chapters.set(key, chapter);
       }
-      if (!isVolume) {
-        options.onChapterParsed?.(itemIndex, chapter, isUrlFallback);
+      if (!isVolume && options.onChapterParsed) {
+        options.onChapterParsed(itemIndex, chapter, isUrlFallback, snapshot);
+        // 先让阅读器渲染并启动首章请求，再继续执行后续章节规则和目录分页请求。
+        if (firstReadable) {
+          firstReadable = false;
+          await yieldForInput(true);
+        }
       }
-
-      chapters.push(chapter);
     }
 
     pageIndex += 1;
@@ -1218,54 +1247,8 @@ export async function parseCatalog(
     }
   }
 
-  // 分页目录可能重叠：默认按原序反向去重（后出现的数据覆盖先出现的旧数据）；
-  // `-` 前缀的倒序目录按原序正向去重（保留首次出现）后整体反转。
-  // 回落章节共享目录页地址，按 URL 去重会把整页缺地址的章节压成一条，因此不参与去重。
-  const dedupeKey = (chapter: SourceChapter): string =>
-    !fallbackChapters.has(chapter) && !chapter.isVolume && chapter.url ? chapter.url : '';
-
-  const unique: SourceChapter[] = [];
-  const seenUrls = new Set<string>();
-
-  if (reverse) {
-    for (const chapter of chapters) {
-      const key = dedupeKey(chapter);
-
-      if (key) {
-        if (seenUrls.has(key)) {
-          continue;
-        }
-
-        seenUrls.add(key);
-      }
-
-      unique.push(chapter);
-    }
-
-    unique.reverse();
-  } else {
-    for (let index = chapters.length - 1; index >= 0; index -= 1) {
-      const chapter = chapters[index];
-
-      if (!chapter) {
-        continue;
-      }
-
-      const key = dedupeKey(chapter);
-
-      if (key) {
-        if (seenUrls.has(key)) {
-          continue;
-        }
-
-        seenUrls.add(key);
-      }
-
-      unique.push(chapter);
-    }
-
-    unique.reverse();
-  }
+  const unique = snapshot();
+  if (reverse) unique.reverse();
 
   // Legado BookChapterList：去重排序后按最终顺序写入章节序号（从 0 开始）
   unique.forEach((chapter, index) => {
