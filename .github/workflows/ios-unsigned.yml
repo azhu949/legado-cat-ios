@@ -125,14 +125,14 @@ jobs:
           rm -rf Payload
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          /usr/bin/zip -qry "ReadFlow-${VERSION}-unsigned.ipa" Payload
-          ls -lh "ReadFlow-${VERSION}-unsigned.ipa"
+          /usr/bin/zip -qry "LegadoCat-${VERSION}-unsigned.ipa" Payload
+          ls -lh "LegadoCat-${VERSION}-unsigned.ipa"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ReadFlow-unsigned-ipa-v${{ needs.version-check.outputs.version }}
-          path: ReadFlow-*-unsigned.ipa
+          name: LegadoCat-unsigned-ipa-v${{ needs.version-check.outputs.version }}
+          path: LegadoCat-*-unsigned.ipa
           retention-days: 14
 
       - name: Extract release notes from CHANGELOG.md
@@ -167,9 +167,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.version-check.outputs.version }}
-          name: ReadFlow v${{ needs.version-check.outputs.version }}
+          name: 阅读喵 · LegadoCat v${{ needs.version-check.outputs.version }}
           body_path: release-body.md
-          files: ReadFlow-*-unsigned.ipa
+          files: LegadoCat-*-unsigned.ipa
           fail_on_unmatched_files: true
           overwrite_files: true
           make_latest: true
@@ -179,8 +179,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.version-check.outputs.version }}
-          name: ReadFlow v${{ needs.version-check.outputs.version }}
-          files: ReadFlow-*-unsigned.ipa
+          name: 阅读喵 · LegadoCat v${{ needs.version-check.outputs.version }}
+          files: LegadoCat-*-unsigned.ipa
           generate_release_notes: true
           fail_on_unmatched_files: true
           overwrite_files: true

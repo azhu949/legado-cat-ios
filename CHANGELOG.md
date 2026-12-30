@@ -1,6 +1,6 @@
 # Changelog
 
-本文件记录 ReadFlow 的版本变更。GitHub Release 正文由 CI 从对应版本段落提取；
+本文件记录阅读喵（LegadoCat，原名 ReadFlow）的版本变更。GitHub Release 正文由 CI 从对应版本段落提取。
 段落标题使用 `## [x.y.z] - YYYY-MM-DD`，小节固定为新增功能、改进、问题修复。
 
 ## [0.1.19] - 2026-12-30

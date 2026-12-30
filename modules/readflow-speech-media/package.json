@@ -1,7 +1,8 @@
 {
   "name": "readflow-speech-media",
   "version": "1.0.0",
-  "description": "System media controls for ReadFlow narration",
+  "description": "System media controls for LegadoCat narration",
+  "homepage": "https://github.com/azhu949/legado-cat-ios",
   "private": true,
   "license": "MIT"
 }

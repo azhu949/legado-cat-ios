@@ -1,9 +1,9 @@
 {
   "name": "readflow-network",
   "version": "1.0.0",
-  "description": "iOS source networking with explicit DNS addresses and proxies for ReadFlow",
+  "description": "iOS source networking with explicit DNS addresses and proxies for LegadoCat",
   "license": "MIT",
-  "author": "ReadFlow",
-  "homepage": "https://github.com/azhu949/read-flow",
+  "author": "LegadoCat",
+  "homepage": "https://github.com/azhu949/legado-cat-ios",
   "private": true
 }

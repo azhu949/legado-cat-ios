@@ -23,6 +23,7 @@ import {
 import { ExplorePane } from '@/features/bookstore/ExplorePane';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { previewBookParams } from '@/features/source/previewBook';
+import { useStartupTabReady } from '@/hooks/useStartupSplash';
 import {
   loadSearchCache,
   mergeCachedSearchGroups,
@@ -130,6 +131,9 @@ export default function BookstoreScreen() {
   const searchTokenRef = useRef(0);
   const searchControllerRef = useRef<AbortController | null>(null);
 
+  const databaseReady = useAppStore((state) => state.bootstrapStatus === 'ready');
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  useStartupTabReady(historyLoaded);
   const searchHistory = useAppStore((state) => state.searchHistory);
   const setSearchHistory = useAppStore((state) => state.setSearchHistory);
   const addSearchHistory = useAppStore((state) => state.addSearchHistory);
@@ -143,19 +147,20 @@ export default function BookstoreScreen() {
   }, []);
 
   useEffect(() => {
+    if (!databaseReady) return;
     let active = true;
 
     void loadSearchHistory().then((history) => {
-      if (active && history.length > 0) {
-        setSearchHistory(history);
-      }
+      if (!active) return;
+      if (history.length > 0) setSearchHistory(history);
+      setHistoryLoaded(true);
     });
 
     return () => {
       active = false;
       invalidateSearch();
     };
-  }, [invalidateSearch, setSearchHistory]);
+  }, [databaseReady, invalidateSearch, setSearchHistory]);
 
   const runSearch = useCallback(
     async (value: string) => {

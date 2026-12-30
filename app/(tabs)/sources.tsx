@@ -32,6 +32,7 @@ import {
   SourcesSelectionToolbar,
 } from '@/features/source/components/SourcesSelectionToolbar';
 import { useSourcesData } from '@/features/sources/hooks/useSourcesData';
+import { useStartupTabReady } from '@/hooks/useStartupSplash';
 import {
   PRESERVE_LOCAL_SOURCE_STATE,
   SOURCE_FILE_MAX_BYTES,
@@ -117,6 +118,7 @@ export default function SourcesScreen() {
   const allSelected = sources.length > 0 && selectedSourceIds.length === sources.length;
   const hasFilters = keyword.trim().length > 0 || activeGroup !== SOURCE_GROUP_ALL;
   const isInitialLoading = status === 'idle' || (status === 'loading' && sources.length === 0);
+  useStartupTabReady(!isInitialLoading);
 
   const activeGroupName =
     activeGroup === SOURCE_GROUP_UNGROUPED ? '未分组' : groupNames.get(activeGroup);
@@ -419,7 +421,7 @@ export default function SourcesScreen() {
         return;
       }
 
-      const file = new File(Paths.cache, `readflow-sources-${Date.now()}.json`);
+      const file = new File(Paths.cache, `legadocat-sources-${Date.now()}.json`);
       file.create({ overwrite: true });
       await file.write(result.json);
 

@@ -14,7 +14,7 @@ Pod::Spec.new do |s|
     :ios => '16.4'
   }
   s.swift_version  = '5.9'
-  s.source         = { git: 'https://github.com/azhu949/read-flow.git' }
+  s.source         = { git: 'https://github.com/azhu949/legado-cat-ios.git' }
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'

@@ -18,7 +18,7 @@ export const RUNTIME_LOG_MAX_LINES = 500;
 export const RUNTIME_LOG_MAX_BYTES = 512 * 1024;
 
 const RUNTIME_LOG_LINE_MAX_CHARS = 4000;
-const prefix = '[ReadFlow]';
+const prefix = '[LegadoCat]';
 
 interface RuntimeLogLine {
   text: string;

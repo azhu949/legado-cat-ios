@@ -41,17 +41,17 @@ async function shareRuleJson(filePrefix: string, json: string): Promise<RuleExpo
 
 /** 导出替换净化规则（Legado 的 replaceRule.json 字段） */
 export function exportReplaceRules(rules: readonly ReplaceRule[]): Promise<RuleExportResult> {
-  return shareRuleJson('readflow-replace-rules', buildReplaceRulesJson(rules));
+  return shareRuleJson('legadocat-replace-rules', buildReplaceRulesJson(rules));
 }
 
 /** 导出 TXT 目录规则（Legado 的 txtTocRule.json 字段） */
 export function exportTxtTocRules(rules: readonly TxtTocRule[]): Promise<RuleExportResult> {
-  return shareRuleJson('readflow-txt-toc-rules', buildTxtTocRulesJson(rules));
+  return shareRuleJson('legadocat-txt-toc-rules', buildTxtTocRulesJson(rules));
 }
 
 /** 导出词典规则（Legado 的 dictRule.json 字段） */
 export function exportDictRules(rules: readonly DictRule[]): Promise<RuleExportResult> {
-  return shareRuleJson('readflow-dict-rules', buildDictRulesJson(rules));
+  return shareRuleJson('legadocat-dict-rules', buildDictRulesJson(rules));
 }
 
 /**
@@ -63,5 +63,5 @@ export function exportDictRules(rules: readonly DictRule[]): Promise<RuleExportR
 export function exportHighlightTagRules(
   rules: readonly HighlightTagRule[],
 ): Promise<RuleExportResult> {
-  return shareRuleJson('readflow-highlight-tag-rules', buildHighlightTagRulesJson(rules));
+  return shareRuleJson('legadocat-highlight-tag-rules', buildHighlightTagRulesJson(rules));
 }

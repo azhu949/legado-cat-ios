@@ -113,7 +113,7 @@ async function appendSettingsSection(lines: string[]): Promise<void> {
 export async function buildDiagnosticReport(): Promise<string> {
   const lines: string[] = [];
 
-  lines.push('ReadFlow 诊断报告');
+  lines.push('阅读喵 · LegadoCat 诊断报告');
   lines.push(`生成时间: ${formatDateTime(new Date())}`);
   lines.push('');
 
@@ -156,7 +156,7 @@ export async function exportDiagnosticReport(): Promise<DiagnosticExportResult> 
   }
 
   const report = await buildDiagnosticReport();
-  const file = new File(Paths.cache, `readflow-diagnostics-${Date.now()}.txt`);
+  const file = new File(Paths.cache, `legadocat-diagnostics-${Date.now()}.txt`);
 
   file.create({ overwrite: true });
   await file.write(report);

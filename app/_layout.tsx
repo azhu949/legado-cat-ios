@@ -23,6 +23,7 @@ import { AppUpdateDownload } from '@/features/profile/components/AppUpdateDownlo
 import { SourceEditButton } from '@/features/source/components/SourceEditButton';
 import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { useDatabaseBootstrap } from '@/hooks/useDatabaseBootstrap';
+import { useStartupSplash } from '@/hooks/useStartupSplash';
 import { lockPortraitOrientation } from '@/services/screenOrientation';
 import { AppThemeProvider, useAppTheme } from '@/theme';
 import { READER_BACK_GESTURE_WIDTH } from '@/theme/readerGestureThresholds';
@@ -69,6 +70,7 @@ function RootNavigator() {
   const { status, error, retry } = useDatabaseBootstrap();
   const pathname = usePathname();
   const isReaderRoute = pathname.startsWith('/reader/');
+  const splashVisible = useStartupSplash(status);
 
   // 应用默认竖屏；阅读页在聚焦时按设置自行切换方向，离开后这里重新锁回竖屏
   useEffect(() => {
@@ -78,14 +80,6 @@ function RootNavigator() {
 
     void lockPortraitOrientation();
   }, [isReaderRoute]);
-
-  useEffect(() => {
-    if (status === 'ready' || status === 'error') {
-      SplashScreen.hideAsync().catch(() => {
-        // 启动屏已隐藏时忽略
-      });
-    }
-  }, [status]);
 
   const navigationTheme = useMemo(() => {
     const baseTheme = theme.scheme === 'dark' ? DarkTheme : DefaultTheme;
@@ -161,8 +155,8 @@ function RootNavigator() {
           contentStyle: { backgroundColor: theme.colors.background },
         }}
       >
-        <Stack.Screen name="index" />
-        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="index" options={{ animation: 'none' }} />
+        <Stack.Screen name="(tabs)" options={splashVisible ? { animation: 'none' } : undefined} />
         <Stack.Screen name="book/[id]" />
         <Stack.Screen name="book/switch-source" />
         <Stack.Screen name="book/batch-switch-source" />

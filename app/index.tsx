@@ -1,7 +1,6 @@
-import { Redirect, type Href } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { Redirect } from 'expo-router';
 
-import { loadStartupSettings, startupHomeHref } from '@/services/startupSettings';
+import { getStartupSettings, startupHomeHref } from '@/services/startupSettings';
 import { useAppStore } from '@/stores/appStore';
 
 /**
@@ -13,35 +12,10 @@ import { useAppStore } from '@/stores/appStore';
  */
 export default function IndexRedirect() {
   const bootstrapStatus = useAppStore((state) => state.bootstrapStatus);
-  const [href, setHref] = useState<Href | null>(null);
-
-  useEffect(() => {
-    if (bootstrapStatus !== 'ready') {
-      return;
-    }
-
-    let active = true;
-
-    loadStartupSettings()
-      .then((settings) => {
-        if (active) {
-          setHref(startupHomeHref(settings.defaultHomePage));
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setHref('/(tabs)/bookshelf');
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [bootstrapStatus]);
-
-  if (!href) {
+  if (bootstrapStatus !== 'ready') {
     return null;
   }
 
-  return <Redirect href={href} />;
+  // 数据库初始化已经预读了启动设置，直接使用同一份结果。
+  return <Redirect href={startupHomeHref(getStartupSettings().defaultHomePage)} />;
 }

@@ -1,12 +1,12 @@
-<h1 align="center">ReadFlow</h1>
+<h1 align="center">阅读喵 · LegadoCat</h1>
 
 <p align="center">
-  为 iPhone 打造的开源阅读器，兼容 Legado（阅读）书源。<br />
+  为 iPhone 打造的开源 iOS 阅读器，兼容 Legado（开源阅读）书源和备份。<br />
   本地电子书、网络连载和 RSS 订阅，都能放进同一个书架。
 </p>
 
 <p align="center">
-  <a href="https://github.com/azhu949/read-flow/releases/latest"><strong>下载 iOS 版（未签名 IPA）</strong></a>
+  <a href="https://github.com/azhu949/legado-cat-ios/releases/latest"><strong>下载 iOS 版（未签名 IPA）</strong></a>
   &nbsp;·&nbsp; <a href="#开始阅读">开始阅读</a>
   &nbsp;·&nbsp; <a href="CHANGELOG.md">更新日志</a>
   &nbsp;·&nbsp; <a href="#本地开发">本地开发</a>
@@ -32,7 +32,9 @@
 
 ## 开始阅读
 
-从 [最新发布页](https://github.com/azhu949/read-flow/releases/latest) 的 **Assets** 下载 `ReadFlow-*-unsigned.ipa`。安装包未签名，需要用 AltStore 或 Sideloadly 等工具签名后安装到 iPhone。
+从 [最新发布页](https://github.com/azhu949/legado-cat-ios/releases/latest) 的 **Assets** 下载 `LegadoCat-*-unsigned.ipa`，用 AltStore 或 Sideloadly 签名后安装到 iPhone。
+
+阅读喵原名 ReadFlow。v0.1.19 及更早版本安装后仍显示旧名称。旧版应用内下载使用旧文件名，升级到阅读喵时请从发布页手动下载安装包。
 
 **只想读本地书？** 直接导入 TXT 或 EPUB 就能开读，无需配置书源。
 
@@ -62,7 +64,7 @@
 
 ## 应用更新
 
-在 **我的 → 系统设置 → 关于我们** 中可查看当前版本并手动检查更新。「更新提醒」默认开启，ReadFlow 会在启动时检查 GitHub 发布页，每个新版本只自动提醒一次。关闭提醒后仍可手动检查更新。
+在 **我的 → 系统设置 → 关于我们** 中可查看当前版本并手动检查更新。「更新提醒」默认开启，阅读喵会在启动时检查 GitHub 发布页，每个新版本只自动提醒一次。关闭提醒后仍可手动检查更新。
 
 ## 本地开发
 

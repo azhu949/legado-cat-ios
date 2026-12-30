@@ -7,12 +7,14 @@ import { createId } from '@/utils/id';
 import appConfig from '../../app.json';
 
 export const APP_VERSION = Constants.expoConfig?.version ?? appConfig.expo.version;
-const RELEASES_URL = 'https://github.com/azhu949/read-flow/releases';
+const REPOSITORY = 'azhu949/legado-cat-ios';
+export const GITHUB_URL = `https://github.com/${REPOSITORY}`;
+const RELEASES_URL = `${GITHUB_URL}/releases`;
 export const LATEST_RELEASE_URL = `${RELEASES_URL}/latest`;
 const TAG_PREFIX = `${RELEASES_URL}/tag/`;
 const DOWNLOAD_PREFIX = `${RELEASES_URL}/download/`;
-const RELEASE_API_PREFIX = 'https://api.github.com/repos/azhu949/read-flow/releases/tags/';
-const RAW_CHANGELOG_PREFIX = 'https://raw.githubusercontent.com/azhu949/read-flow';
+const RELEASE_API_PREFIX = `https://api.github.com/repos/${REPOSITORY}/releases/tags/`;
+const RAW_CHANGELOG_PREFIX = `https://raw.githubusercontent.com/${REPOSITORY}`;
 const FALLBACK_PROXY_PREFIX = 'https://gh-proxy.com/';
 const REMINDERS_KEY = 'preferences.appUpdateReminder';
 const LAST_NOTIFIED_KEY = 'appUpdate.lastNotifiedVersion';
@@ -60,7 +62,7 @@ export async function downloadAppUpdate(
   versionParts(version);
 
   const tag = `v${version}`;
-  const filename = `ReadFlow-${version}-unsigned.ipa`;
+  const filename = `LegadoCat-${version}-unsigned.ipa`;
   const destination = new File(Paths.cache, filename);
   const url = `${DOWNLOAD_PREFIX}${tag}/${filename}`;
   const checkCanceled = () => {

@@ -27,7 +27,7 @@ function DocumentContact({ title, contact }: { title: string; contact: string })
 
   const composeEmail = async () => {
     try {
-      const subject = encodeURIComponent(`ReadFlow · ${title}`);
+      const subject = encodeURIComponent(`阅读喵 · ${title}`);
       await Linking.openURL(`mailto:${CONTACT_EMAIL}?subject=${subject}`);
     } catch {
       Alert.alert('无法打开邮件应用', '请复制邮箱地址，使用其他邮件应用联系。');

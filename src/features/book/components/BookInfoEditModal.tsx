@@ -75,7 +75,7 @@ export function BookInfoEditModal({ bookId, book, onClose, onSaved }: BookInfoEd
       const result = await pickBookCoverFromLibrary(bookId);
 
       if (result.status === 'denied') {
-        Alert.alert('无法访问相册', '请在系统设置中允许 ReadFlow 访问照片后重试。');
+        Alert.alert('无法访问相册', '请在系统设置中允许阅读喵访问照片后重试。');
         return;
       }
 

@@ -15,6 +15,8 @@ export interface DatabaseInfo {
 export interface AppState {
   bootstrapStatus: BootstrapStatus;
   bootstrapError: string | null;
+  /** 原生启动屏只在冷启动期间显示。 */
+  splashHidden: boolean;
   /** 初始化完成后的数据库摘要，供设置页展示 */
   databaseInfo: DatabaseInfo | null;
   /** 书城搜索历史，持久化在 app_settings 中 */
@@ -31,6 +33,7 @@ export interface AppState {
 export const useAppStore = create<AppState>((set) => ({
   bootstrapStatus: 'idle',
   bootstrapError: null,
+  splashHidden: false,
   databaseInfo: null,
   searchHistory: [],
 

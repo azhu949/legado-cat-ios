@@ -32,7 +32,7 @@ interface SourceQrShareModalProps {
 /**
  * 书源二维码分享。
  *
- * 二维码内容就是当前书源的 Legado JSON 文本，ReadFlow 扫码页与 Legado 都能识别；
+ * 二维码内容就是当前书源的 Legado JSON 文本，阅读喵扫码页与 Legado 都能识别；
  * 单个二维码的字节上限约 2953 字节，超出时直接提示改用 JSON 文件导出。
  */
 export function SourceQrShareModal({
@@ -106,7 +106,7 @@ export function SourceQrShareModal({
       });
 
       const normalized = base64.includes(',') ? base64.slice(base64.lastIndexOf(',') + 1) : base64;
-      const file = new File(Paths.cache, `readflow-source-qr-${Date.now()}.png`);
+      const file = new File(Paths.cache, `legadocat-source-qr-${Date.now()}.png`);
       file.create({ overwrite: true });
       await file.write(base64DecodeToBytes(normalized));
 
@@ -220,7 +220,7 @@ export function SourceQrShareModal({
                 color="tertiaryLabel"
                 style={{ marginTop: theme.spacing.md, textAlign: 'center' }}
               >
-                用 ReadFlow 或 Legado 扫码导入，二维码内容为当前书源 JSON（{byteLength} 字节）
+                用阅读喵或 Legado 扫码导入，二维码内容为当前书源 JSON（{byteLength} 字节）
               </AppText>
             </>
           )}

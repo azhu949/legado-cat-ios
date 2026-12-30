@@ -149,7 +149,7 @@ export async function createReaderImageFile(input: ReaderImageInput): Promise<Re
   try {
     const { bytes, mimeType, extension } = await loadReaderImageBytes(input);
     const suffix = Math.random().toString(36).slice(2, 6);
-    const fileName = `readflow-image-${Date.now()}-${suffix}.${extension}`;
+    const fileName = `legadocat-image-${Date.now()}-${suffix}.${extension}`;
     const file = new File(Paths.cache, fileName);
 
     file.create({ overwrite: true });

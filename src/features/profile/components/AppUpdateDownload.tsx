@@ -48,7 +48,7 @@ export function AppUpdateDownload() {
     >
       <Card style={{ width: '100%', maxWidth: 360, gap: theme.spacing.lg }}>
         <AppText variant="headline" accessibilityRole="header">
-          {`ReadFlow v${version} IPA`}
+          {`阅读喵 v${version} IPA`}
         </AppText>
         {ratio !== null ? <ProgressBar ratio={ratio} /> : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm }}>

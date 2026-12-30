@@ -224,7 +224,7 @@ export async function exportBooksZip(bookIds: readonly string[]): Promise<BatchB
     const repositories = createRepositories(db);
     const usedNames = new Set<string>();
     const failed: BatchBookExportFailure[] = [];
-    const fileName = `readflow-books-${formatExportStamp(new Date())}.zip`;
+    const fileName = `legadocat-books-${formatExportStamp(new Date())}.zip`;
     const target = new File(Paths.cache, fileName);
 
     target.create({ overwrite: true });

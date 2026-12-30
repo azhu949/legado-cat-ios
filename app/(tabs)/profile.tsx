@@ -41,6 +41,8 @@ import {
   type ReadingQuote,
 } from '@/features/profile/dailyGreeting';
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
+import { useStartupTabReady } from '@/hooks/useStartupSplash';
+import { GITHUB_URL } from '@/services/appUpdate';
 import { loadReadingHistory, type ReadingHistoryEntry } from '@/services/readingHistory';
 import { useAppStore } from '@/stores/appStore';
 import { THEME_MODE_LABELS, useThemeStore, type ThemeMode } from '@/stores/themeStore';
@@ -62,7 +64,6 @@ const RECENT_COVER_WIDTH = 76;
 const RECENT_COVER_HEIGHT = 106;
 const GRID_COLUMNS = 4;
 const GRID_ICON_SIZE = 24;
-const GITHUB_URL = 'https://github.com/azhu949/read-flow';
 
 const THEME_ICONS: Record<ThemeMode, SymbolName> = {
   system: 'circle.lefthalf.filled',
@@ -81,6 +82,7 @@ export default function ProfileScreen() {
 
   const [recentBooks, setRecentBooks] = useState<ReadingHistoryEntry[] | null>(null);
   const [visit, setVisit] = useState<{ focusedAt: number; quote: ReadingQuote } | null>(null);
+  useStartupTabReady(visit !== null && recentBooks !== null);
 
   // 仅在进入页面时换一句，数据库就绪或阅读记录更新时保留当前语录。
   useFocusEffect(
@@ -194,7 +196,7 @@ export default function ProfileScreen() {
     {
       label: 'GitHub',
       symbol: 'github',
-      hint: '打开 ReadFlow 的 GitHub 项目页面',
+      hint: '打开阅读喵的 GitHub 项目页面',
       onPress: openGithub,
     },
   ];

@@ -40,6 +40,7 @@ import {
 } from '@/features/bookshelf/components/BookshelfSelectionToolbar';
 import { ContinueReadingCard } from '@/features/bookshelf/components/ContinueReadingCard';
 import { useBookshelfData } from '@/features/bookshelf/hooks/useBookshelfData';
+import { useStartupTabReady } from '@/hooks/useStartupSplash';
 import { moveBooksToGroup } from '@/services/bookGroups';
 import { deleteBooks, setBookFavorite } from '@/services/bookshelf';
 import {
@@ -133,6 +134,7 @@ export default function BookshelfScreen() {
   const hasFilters =
     keyword.trim().length > 0 || activeGroupId !== BOOKSHELF_GROUP_ALL || favoriteOnly;
   const isInitialLoading = status === 'idle' || (status === 'loading' && books.length === 0);
+  useStartupTabReady(!isInitialLoading);
 
   /** 最近读过的一本；书架没有筛选时放进顶部的继续阅读卡片，网格里照常保留 */
   const continueBook = useMemo(

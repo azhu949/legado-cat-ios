@@ -92,7 +92,7 @@ export default function AboutScreen() {
           }}
         />
         <AppText variant="title2" accessibilityRole="header">
-          ReadFlow
+          阅读喵 · LegadoCat
         </AppText>
         <AppText variant="subheadline" color="secondaryLabel" selectable>
           {`版本 v${APP_VERSION}`}

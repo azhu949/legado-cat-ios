@@ -82,7 +82,7 @@ async function downloadAndShareUpdate(version: string) {
     }
 
     await Sharing.shareAsync(file.uri, {
-      dialogTitle: `保存 ReadFlow v${version} IPA`,
+      dialogTitle: `保存阅读喵 v${version} IPA`,
       mimeType: 'application/octet-stream',
     });
   } catch (error) {
