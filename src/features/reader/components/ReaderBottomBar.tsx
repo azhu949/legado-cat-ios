@@ -116,7 +116,8 @@ export function ReaderToolbars({
 
   // 首次布局先把两栏放到各自的屏幕边缘，下一帧一起滑入。切换外观时不重播。
   const measured = topHeight > 0 && toolbarHeight > 0 && headerHeight > 0 && progressHeight > 0;
-  const [ready, setReady] = useState(reduceMotion);
+  // 减弱动态效果仅跳过入场动画，设置页仍需等首次测量完成。
+  const [ready, setReady] = useState(false);
   useLayoutEffect(() => {
     if (!measured || ready) return;
     const handle = requestAnimationFrame(() => setReady(true));
@@ -190,7 +191,14 @@ export function ReaderToolbars({
                     aria-hidden={!settingsVisible}
                     style={[sideInsets, { maxHeight: available }]}
                   >
-                    {showSettings || progressHeight > 0 ? (
+                    {/*
+                     * 首次打开工具栏时，SwiftUI 还没有给 RNHostView 一个稳定的宽度。
+                     * 如果这时就挂载设置页，首页的可换行按钮会按内容自然宽度测量，
+                     * 后续即使工具栏完成入场，也会继续沿用错误的三列布局。
+                     * 等首次测量完成后再挂载，设置页会在屏幕宽度内完成布局，
+                     * 同时避免首次入场动画与设置页的自然尺寸测量抢同一个布局事务。
+                     */}
+                    {ready ? (
                       <ReaderSettingsPanel
                         {...settings}
                         pages={pages}

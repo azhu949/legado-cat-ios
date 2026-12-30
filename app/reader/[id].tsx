@@ -110,6 +110,7 @@ import {
 import { ReplaceHitsPanel } from '@/features/reader/components/ReplaceHitsPanel';
 import { TtsBar } from '@/features/reader/components/TtsBar';
 import { TtsFullscreen } from '@/features/reader/components/TtsFullscreen';
+import { voiceInfo } from '@/features/reader/components/TtsVoice';
 import { EDGE_VOICES } from '@/features/reader/tts/edgeVoices';
 import { useMimoKeyStatus } from '@/features/reader/tts/mimoKey';
 import { MIMO_VOICES } from '@/features/reader/tts/mimoVoices';
@@ -233,6 +234,7 @@ import {
   resolveReadingHighlightColor,
   resolveEffectiveReaderTheme,
   resolveReaderPalette,
+  resolveTtsPalette,
   useAppTheme,
   withReaderColorAlpha,
 } from '@/theme';
@@ -470,6 +472,10 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   const bgmTracks = useReaderSettingsStore((state) => state.bgmTracks);
   const bgmTrackId = useReaderSettingsStore((state) => state.bgmTrackId);
   const speechEngine = useReaderSettingsStore((state) => state.speechEngine);
+  const preloadCount = useReaderSettingsStore((state) =>
+    state.speechEngine === 'system' ? 0 : state.speechPreload[state.speechEngine],
+  );
+  const setSpeechPreload = useReaderSettingsStore((state) => state.setSpeechPreload);
   const speechVoiceId = useReaderSettingsStore((state) => state.speechVoiceId);
   const edgeVoiceId = useReaderSettingsStore((state) => state.edgeVoiceId);
   const mimoVoiceId = useReaderSettingsStore((state) => state.mimoVoiceId);
@@ -540,6 +546,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     () => resolveReaderPalette(effectiveReaderTheme, { background: activeCustomBackground }),
     [activeCustomBackground, effectiveReaderTheme],
   );
+  const ttsPalette = useMemo(() => resolveTtsPalette(palette), [palette]);
   /** iOS 26 以下工具栏回退为毛玻璃，上面叠这层主题色遮罩 */
   const toolbarVeil = useMemo(
     () => buildReaderToolbarVeil(palette.background, 0.6),
@@ -2083,10 +2090,16 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     (speechEngine === 'http' && !httpTtsConfig?.url.trim()) ||
     (speechEngine === 'mimo' && mimoKey.status !== 'saved');
 
+  const openTtsPanel = useCallback((page: TtsPage = 'main') => {
+    setTtsPage(page);
+    setTtsOpen(true);
+  }, []);
+
   const tts = useReaderTts(speechRate, {
     paragraphs: ttsParagraphs,
     switching: manualTtsSwitching,
     engine: speechEngine,
+    preloadCount,
     voiceId: speechVoiceId,
     edgeVoiceId,
     mimoVoiceId,
@@ -2095,7 +2108,11 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     onParagraph: handleTtsParagraph,
     onQueueEnd: handleTtsQueueEnd,
     onError: (message) => {
-      Alert.alert('朗读不可用', message);
+      Alert.alert('朗读不可用', message, [
+        { text: '取消', style: 'cancel' },
+        { text: '切换引擎', onPress: () => openTtsPanel('voice') },
+        ...(speechEngine === 'system' ? [] : [{ text: '重试', onPress: () => resumeSpeech() }]),
+      ]);
     },
   });
   const {
@@ -2169,9 +2186,10 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     }
   }, [chapterAudioPlaying, chapterAudioToggle, stopSpeech, tts.active]);
 
-  // 朗读开始（含选区朗读、点击动作等入口）时暂停章节音频与视频，暂停保留进度
+  // 朗读和独立试听都要避开章节音频与视频，暂停保留进度。
+  const speechInUse = tts.active || tts.voicePreview.preview !== null;
   useEffect(() => {
-    if (!tts.active) {
+    if (!speechInUse) {
       return;
     }
 
@@ -2180,7 +2198,7 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     }
 
     videoPlayerRef.current?.pause();
-  }, [chapterAudioPlaying, chapterAudioToggle, tts.active]);
+  }, [chapterAudioPlaying, chapterAudioToggle, speechInUse]);
 
   const activeBgmTrack = bgmTracks.find((track) => track.id === bgmTrackId) ?? bgmTracks[0] ?? null;
   const handleBgmError = useCallback((message: string) => {
@@ -4292,11 +4310,6 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     tts.active,
   ]);
 
-  const openTtsPanel = useCallback((page: TtsPage = 'main') => {
-    setTtsPage(page);
-    setTtsOpen(true);
-  }, []);
-
   const handleTtsToggle = useCallback(() => {
     if (tts.active) {
       stopSpeech();
@@ -4839,10 +4852,6 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   const catalogColors = { ...panelColors, secondary: withReaderColorAlpha(palette.text, 0.8) };
   const bottomBarMaxHeight =
     windowHeight - insets.top - READER_GLASS_CONTROL_SIZE - TOP_BAR_FADE_HEIGHT;
-  const bottomToolbarActiveBackground = withReaderColorAlpha(
-    theme.colors.accent,
-    toolbarDark ? 0.24 : 0.12,
-  );
   const closeCatalog = () => {
     setCatalogMenuOpen(false);
     setEditingBookmark(null);
@@ -4850,13 +4859,11 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
     setCatalogOpen(false);
   };
 
-  const voiceLabel = {
-    system: speechVoiceId ? 'Li-mu' : '系统默认',
-    edge: EDGE_VOICES.find((item) => item.id === edgeVoiceId)?.name ?? 'Edge 在线',
-    mimo: needsEngineSetup
-      ? '未配置小米 MiMo'
-      : (MIMO_VOICES.find((item) => item.id === mimoVoiceId)?.name ?? '小米 MiMo'),
-    http: needsEngineSetup ? '未配置 HTTP 接口' : httpTtsConfig?.name || 'HTTP 接口',
+  const selectedVoice = {
+    system: { id: speechVoiceId, name: '' },
+    edge: EDGE_VOICES.find((item) => item.id === edgeVoiceId) ?? EDGE_VOICES[0],
+    mimo: MIMO_VOICES.find((item) => item.id === mimoVoiceId) ?? MIMO_VOICES[0],
+    http: { id: httpTtsConfig?.id ?? '', name: httpTtsConfig?.name || '未命名接口' },
   }[speechEngine];
 
   const renderReadingTool = (action: (typeof toolbarBottomActions)[number]) => {
@@ -4868,7 +4875,6 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
           color={palette.text}
           label="目录"
           onPress={openCatalog}
-          selectedBackgroundColor={bottomToolbarActiveBackground}
         />
       );
     }
@@ -4884,12 +4890,11 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         <ReaderToolbarButton
           key={action}
           symbol="speaker.wave.2.fill"
-          color={tts.active ? theme.colors.accent : palette.text}
+          color={palette.text}
           label="朗读"
           accessibilityHint={needsEngine ? '打开朗读设置' : '轻点打开播放页，长按打开朗读设置'}
           selected={tts.active}
           selectedColor={theme.colors.accent}
-          selectedBackgroundColor={bottomToolbarActiveBackground}
           disabled={ttsSwitching}
           onPress={() => {
             if (needsEngine) openTtsPanel('voice');
@@ -4925,7 +4930,6 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         color={palette.text}
         label={toolbarDark ? '白天' : '夜间'}
         accessibilityHint="切换阅读页的夜间或白天外观"
-        selectedBackgroundColor={bottomToolbarActiveBackground}
         onPress={toggleReaderTheme}
       />
     );
@@ -4947,7 +4951,6 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
             onPress={() => {
               setExtrasOpen(true);
             }}
-            selectedBackgroundColor={bottomToolbarActiveBackground}
           />
         ) : null}
 
@@ -4959,7 +4962,12 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
       <Stack.Screen options={screenOptions} />
-      {isExpoGo ? null : <StatusBar hidden={statusBarHidden} />}
+      {isExpoGo ? null : (
+        <StatusBar
+          hidden={statusBarHidden}
+          style={playerVisible ? (toolbarDark ? 'light' : 'dark') : 'auto'}
+        />
+      )}
 
       <View pointerEvents="box-none" style={styles.pageTurnSurface}>
         <View
@@ -6690,7 +6698,9 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
       {readerProgressAreaVisible && tts.active && !playerVisible && !selection && !ttsOpen ? (
         <TtsBar
           book={session.book}
-          palette={palette}
+          palette={ttsPalette}
+          timeline={tts.timeline}
+          paragraph={currentSpeechParagraph}
           left={insets.left + 14}
           bottom={Math.max(bottomBarHeight, insets.bottom + 96) + 10}
           paused={tts.paused}
@@ -6706,14 +6716,18 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
           chapters={session.chapters}
           chapterIndex={chapterIndex}
           chapterCount={session.chapters.length}
-          palette={palette}
+          palette={ttsPalette}
           paragraph={currentSpeechParagraph}
           paragraphs={ttsParagraphs}
           timeline={tts.timeline}
           rate={speechRate}
           paused={tts.paused}
           switching={ttsSwitching}
-          voice={voiceLabel}
+          voice={
+            needsEngineSetup
+              ? { name: '未配置', detail: speechEngine === 'mimo' ? '小米 MiMo' : 'HTTP 接口' }
+              : voiceInfo(speechEngine, selectedVoice.id, selectedVoice.name)
+          }
           sleepUntil={sleepUntil}
           musicEnabled={bgmEnabled && !!activeBgmTrack}
           onSettings={openTtsPanel}
@@ -6729,8 +6743,9 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
 
       <TtsPanel
         initialPage={ttsPage}
+        voicePreview={tts.voicePreview}
         visible={ttsOpen}
-        palette={palette}
+        palette={ttsPalette}
         bottomInset={insets.bottom}
         active={tts.active}
         engine={speechEngine}
@@ -6741,6 +6756,8 @@ function ReaderContent({ bookId, requestedChapter }: { bookId: string; requested
         httpTtsEngines={httpTtsEngines}
         httpTtsEngineId={httpTtsEngineId}
         rate={speechRate}
+        preloadCount={preloadCount}
+        onPreloadChange={setSpeechPreload}
         readAloudByPage={readAloudByPage}
         sleepMinutes={sleepMinutes}
         sleepUntil={sleepUntil}

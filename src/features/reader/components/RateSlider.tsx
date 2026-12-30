@@ -5,7 +5,7 @@
  * 触摸落在整条轨道上，滑块本身不接收事件，locationX 可以直接换算比例。
  */
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
 
 /** 默认滑块直径 */
@@ -21,6 +21,8 @@ interface RateSliderProps {
   step: number;
   accent: string;
   trackColor: string;
+  /** 自绘进度轨道，沿用滑块的触摸、预览、松手提交及读屏逻辑。 */
+  renderTrack?: (width: number, center: number) => ReactNode;
   /** 无障碍朗读标签，默认朗读语速 */
   accessibilityLabel?: string;
   /** 滑块直径，默认 14 */
@@ -51,6 +53,7 @@ export function RateSlider({
   step,
   accent,
   trackColor,
+  renderTrack,
   accessibilityLabel = '朗读语速',
   thumbSize = DEFAULT_THUMB_SIZE,
   thumbColor,
@@ -62,7 +65,7 @@ export function RateSlider({
   const widthRef = useRef(0);
   const latestRef = useRef(value);
   const thumbRadius = thumbSize / 2;
-  const trackHeight = Math.max(TRACK_MIN_HEIGHT, thumbSize + 4);
+  const trackHeight = renderTrack ? 44 : Math.max(TRACK_MIN_HEIGHT, thumbSize + 4);
   const railTop = (trackHeight - RAIL_HEIGHT) / 2;
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
@@ -128,29 +131,37 @@ export function RateSlider({
       onResponderRelease={handleRelease}
       onResponderTerminate={handleRelease}
     >
-      <View
-        style={[styles.rail, { top: railTop, backgroundColor: trackColor }]}
-        pointerEvents="none"
-      />
-      <View
-        style={[styles.fill, { top: railTop, backgroundColor: accent, width: center }]}
-        pointerEvents="none"
-      />
-      <View
-        style={[
-          styles.thumb,
-          {
-            top: (trackHeight - thumbSize) / 2,
-            left: center - thumbRadius,
-            width: thumbSize,
-            height: thumbSize,
-            borderRadius: thumbRadius,
-            backgroundColor: thumbColor ?? accent,
-          },
-          thumbShadowColor ? [styles.thumbShadow, { shadowColor: thumbShadowColor }] : null,
-        ]}
-        pointerEvents="none"
-      />
+      {renderTrack ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          {renderTrack(width, center)}
+        </View>
+      ) : (
+        <>
+          <View
+            style={[styles.rail, { top: railTop, backgroundColor: trackColor }]}
+            pointerEvents="none"
+          />
+          <View
+            style={[styles.fill, { top: railTop, backgroundColor: accent, width: center }]}
+            pointerEvents="none"
+          />
+          <View
+            style={[
+              styles.thumb,
+              {
+                top: (trackHeight - thumbSize) / 2,
+                left: center - thumbRadius,
+                width: thumbSize,
+                height: thumbSize,
+                borderRadius: thumbRadius,
+                backgroundColor: thumbColor ?? accent,
+              },
+              thumbShadowColor ? [styles.thumbShadow, { shadowColor: thumbShadowColor }] : null,
+            ]}
+            pointerEvents="none"
+          />
+        </>
+      )}
     </View>
   );
 }

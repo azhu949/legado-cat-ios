@@ -67,6 +67,15 @@ export const DEFAULT_AUTO_READ_MODE: PersistedAutoReadMode = 'follow';
 export const DEFAULT_READER_FONT_SIZE = 22;
 export const DEFAULT_READER_THEME: PersistedReaderTheme = 'sepia';
 
+export type SpeechPreload = Record<Exclude<PersistedSpeechEngine, 'system'>, number>;
+// 可能按量计费的引擎沿用原来预取一段的行为。
+export const DEFAULT_SPEECH_PRELOAD: SpeechPreload = { edge: 3, mimo: 1, http: 1 };
+export const SPEECH_PRELOAD_LIMIT = 5;
+
+export function normalizeSpeechPreload(engine: keyof SpeechPreload, count: unknown): number {
+  return Math.round(clampNumber(count, 0, SPEECH_PRELOAD_LIMIT, DEFAULT_SPEECH_PRELOAD[engine]));
+}
+
 /**
  * 阅读菜单的图片样式三档。
  * source：跟随书源（按 ruleContent.imageStyle 与图片参数渲染，行为与旧版本一致）；
@@ -144,6 +153,7 @@ export interface PersistedReaderSettings {
   /** 阅读菜单的图片样式：跟随书源 / 铺满 / 单图，只作用于在线书源正文 */
   imageStyle: PersistedReaderImageStyle;
   speechRate: number;
+  speechPreload: SpeechPreload;
   /** 分页模式下按页切分朗读，读完当前页自动翻页并停顿一下 */
   readAloudByPage: boolean;
   /** 朗读时循环播放背景音乐 */
@@ -482,6 +492,7 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
       customThemes.some((item) => item.id === value.activeCustomThemeId)
         ? value.activeCustomThemeId
         : customThemes[0].id;
+    const preload = (value.speechPreload ?? {}) as Record<string, unknown>;
     const httpTtsEngines = parseHttpTtsEngines(value);
     const httpTtsEngineId =
       typeof value.httpTtsEngineId === 'string' &&
@@ -531,6 +542,11 @@ export async function loadReaderSettings(): Promise<PersistedReaderSettings | nu
       // 旧记录没有该字段：回退跟随书源，不影响已有设置
       imageStyle: normalizeReaderImageStyle(value.imageStyle),
       speechRate: clampNumber(value.speechRate, 0.5, 2, 1),
+      speechPreload: {
+        edge: normalizeSpeechPreload('edge', preload.edge),
+        mimo: normalizeSpeechPreload('mimo', preload.mimo),
+        http: normalizeSpeechPreload('http', preload.http),
+      },
       readAloudByPage: value.readAloudByPage === true,
       bgmEnabled: value.bgmEnabled === true,
       bgmVolume:

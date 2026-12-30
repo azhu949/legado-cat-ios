@@ -4,8 +4,9 @@
  */
 
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet } from 'react-native';
+import { Info } from 'lucide-react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import {
@@ -22,10 +23,14 @@ import {
   useReaderSettingsPages,
 } from '@/features/reader/components/ReaderSettingsSheet';
 import { TtsBgmRow, TtsBgmSection } from '@/features/reader/components/TtsBgmSection';
+import { TtsVoiceRow, voiceInfo } from '@/features/reader/components/TtsVoice';
+import { TtsVoiceSheet } from '@/features/reader/components/TtsVoiceSheet';
 import { EDGE_VOICES } from '@/features/reader/tts/edgeVoices';
 import { HTTP_TTS_PLACEHOLDER_HINT } from '@/features/reader/tts/httpTts';
 import { MIMO_VOICES } from '@/features/reader/tts/mimoVoices';
-import { listReaderTtsVoices, type ReaderTtsVoice } from '@/features/reader/tts/useReaderTts';
+import { listReaderTtsVoices, type ReaderTtsVoice } from '@/features/reader/tts/systemVoices';
+import type { useReaderTts } from '@/features/reader/tts/useReaderTts';
+import { SPEECH_PRELOAD_LIMIT } from '@/services/preferences';
 import {
   SLEEP_TIMER_OPTIONS,
   SPEECH_ENGINE_LABELS,
@@ -38,6 +43,7 @@ import type { ReaderPalette } from '@/theme/readerTheme';
 
 export interface TtsPanelProps {
   initialPage?: TtsPage;
+  voicePreview: ReturnType<typeof useReaderTts>['voicePreview'];
   visible: boolean;
   palette: ReaderPalette;
   bottomInset: number;
@@ -50,6 +56,8 @@ export interface TtsPanelProps {
   httpTtsEngines: HttpTtsEngineRecord[];
   httpTtsEngineId: string;
   rate: number;
+  preloadCount: number;
+  onPreloadChange: (count: number) => void;
   readAloudByPage: boolean;
   sleepMinutes: number;
   sleepUntil: number | null;
@@ -87,6 +95,43 @@ function isKeptVoice(voice: ReaderTtsVoice): boolean {
 
 function formatRate(rate: number): string {
   return `${rate.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}x`;
+}
+
+function TtsPreload({
+  colors,
+  engine,
+  preloadCount,
+  onPreloadChange,
+}: Pick<TtsPanelProps, 'engine' | 'preloadCount' | 'onPreloadChange'> & {
+  colors: ReaderPanelColors;
+}) {
+  const [preview, setPreview] = useState<number | null>(null);
+  const count = preview ?? preloadCount;
+  return (
+    <SettingsGroup
+      colors={colors}
+      footer={
+        engine === 'edge'
+          ? '提前合成后续段落，减少段间等待。'
+          : '提前合成后续段落，减少段间等待。已合成的段落即使未播放也可能计费。'
+      }
+    >
+      <SettingsSliderRow
+        colors={colors}
+        label="预加载段落"
+        min={0}
+        max={SPEECH_PRELOAD_LIMIT}
+        step={1}
+        value={count}
+        valueText={count === 0 ? '关闭' : `${count} 段`}
+        onPreview={setPreview}
+        onCommit={(next) => {
+          setPreview(null);
+          onPreloadChange(next);
+        }}
+      />
+    </SettingsGroup>
+  );
 }
 
 /** 只在定时区域可见且计时中刷新，重新设置定时或返回首页时立即计算剩余时间。 */
@@ -136,6 +181,7 @@ function TtsSleepTimer({
 
 export function TtsPanel({
   initialPage = 'main',
+  voicePreview,
   visible,
   palette,
   bottomInset,
@@ -148,6 +194,8 @@ export function TtsPanel({
   httpTtsEngines,
   httpTtsEngineId,
   rate,
+  preloadCount,
+  onPreloadChange,
   readAloudByPage,
   sleepMinutes,
   sleepUntil,
@@ -163,10 +211,33 @@ export function TtsPanel({
   onSleepChange,
   onClose,
 }: TtsPanelProps) {
-  const colors = useReaderPanelColors(palette);
+  const colors = useReaderPanelColors(palette, 'tts');
   const { page, pushPage, navigation } = useReaderSettingsPages<TtsPage>(visible, initialPage);
   const [voices, setVoices] = useState<ReaderTtsVoice[] | null>(null);
   const [previewRate, setPreviewRate] = useState<number | null>(null);
+
+  const { preview, toggle, stop: stopPreview, cancel, switching } = voicePreview;
+  const manageAfterDismiss = useRef(false);
+  useEffect(() => {
+    if (!visible || page !== 'voice') stopPreview();
+  }, [page, stopPreview, visible]);
+
+  const changeEngine = (next: SpeechEngine) => {
+    if (switching || next === engine) return;
+    if (!active || next !== 'system') cancel();
+    onEngineChange(next);
+  };
+
+  const manageEngines = () => {
+    cancel();
+    if (initialPage === 'voice') {
+      // 等原生弹层完全退出再入栈，避免新页面被关闭动画遮挡。
+      manageAfterDismiss.current = true;
+      onClose();
+      return;
+    }
+    onManageEngines();
+  };
 
   // 只缓存加载完成的音色，读取期间关闭面板时，下次打开仍可重新读取。
   useEffect(() => {
@@ -255,21 +326,21 @@ export function TtsPanel({
       choices: EDGE_VOICES,
       selectedId: edgeVoiceId,
       selectVoice: onEdgeVoiceChange,
-      footer: '语速由在线服务调整。朗读中切换音色或语速会重读当前段。',
+      footer: '需要联网，示例和正文会发送给微软进行语音合成。',
     },
     mimo: {
       choices: MIMO_VOICES,
       selectedId: mimoVoiceId,
       selectVoice: onMimoVoiceChange,
-      footer: '朗读时正文会逐段发送给小米，可能产生费用。语速在本机调整。',
+      footer: '试听示例和朗读正文会发送给小米，可能产生费用。语速在本机调整。',
     },
     http: {
       choices: httpTtsEngines,
       selectedId: httpTtsEngineId,
       selectVoice: onHttpTtsEngineChange,
       footer: active
-        ? '切换接口后会暂停朗读。点播放后，正文会发送到所选接口。'
-        : '开始朗读后，正文会发送到所选接口。',
+        ? '试听只发送示例到对应接口。切换接口会暂停朗读，继续播放后才发送正文。'
+        : '试听会发送示例到对应接口，开始朗读后会发送正文。',
     },
   }[engine];
   const optionName = (item: { id: string; name: string }) =>
@@ -285,50 +356,76 @@ export function TtsPanel({
       label={mimoConfigured ? '试听与管理 API Key' : '获取或填写小米 MiMo API Key'}
       tone="accent"
       chevron
-      onPress={onManageEngines}
+      disabled={switching}
+      onPress={manageEngines}
     />
   );
 
+  const preload =
+    engine !== 'system' ? (
+      <TtsPreload
+        key={engine}
+        colors={colors}
+        engine={engine}
+        preloadCount={preloadCount}
+        onPreloadChange={onPreloadChange}
+      />
+    ) : null;
+
   const renderVoicePage = () => (
     <>
-      {initialPage === 'voice' ? (
-        <ReaderSegmentedControl
-          colors={colors}
-          options={ENGINE_SEGMENTS}
-          value={engine}
-          onChange={onEngineChange}
-          accessibilityLabel="朗读引擎"
-        />
-      ) : null}
+      {initialPage === 'voice' ? preload : null}
       {engine === 'mimo' ? <SettingsGroup colors={colors}>{mimoSettings}</SettingsGroup> : null}
       {loading ? (
-        <SettingsGroup colors={colors}>
-          <SettingsRow
-            colors={colors}
-            label="正在读取系统音色…"
-            accessory={<ActivityIndicator size="small" color={colors.secondary} />}
-          />
-        </SettingsGroup>
+        <View style={styles.loading}>
+          <ActivityIndicator size="small" color={colors.secondary} />
+          <AppText variant="subheadline" style={{ color: colors.secondary }}>
+            正在读取系统音色…
+          </AppText>
+        </View>
       ) : choices.length > 0 ? (
-        <SettingsGroup
-          colors={colors}
-          separatorInset={44}
-          footer={
-            engine === 'edge' && initialPage === 'voice'
-              ? '需要联网，正文会发送给微软进行语音合成。'
-              : footer
-          }
-        >
-          {choices.map((item) => (
-            <SettingsRow
-              key={item.id}
-              colors={colors}
-              label={optionName(item)}
-              checked={selected?.id === item.id}
-              onPress={() => selectVoice(item.id)}
-            />
-          ))}
-        </SettingsGroup>
+        <View>
+          {choices.map((item, index) => {
+            const isSelected = selected?.id === item.id;
+            return (
+              <TtsVoiceRow
+                key={item.id}
+                colors={colors}
+                voice={voiceInfo(engine, item.id, optionName(item))}
+                selected={isSelected}
+                separator={index > 0 && !isSelected && choices[index - 1].id !== selected?.id}
+                status={
+                  preview?.engine === engine && preview.id === item.id ? preview.status : undefined
+                }
+                disabled={switching}
+                previewDisabled={switching || needsMimoKey}
+                onPress={() => {
+                  if (isSelected) {
+                    stopPreview();
+                    return;
+                  }
+                  // 朗读中由 restart 接手续播。切换自定义接口必须等用户重新播放。
+                  if (!active || engine === 'http') cancel();
+                  selectVoice(item.id);
+                }}
+                onPreview={() => {
+                  if (engine === 'http') {
+                    const config = httpTtsEngines.find((entry) => entry.id === item.id);
+                    if (config) toggle({ engine, id: item.id, config });
+                  } else {
+                    toggle({ engine, id: item.id });
+                  }
+                }}
+              />
+            );
+          })}
+          <View style={styles.hint}>
+            <Info size={15} color={colors.secondary} />
+            <AppText variant="footnote" style={{ flex: 1, color: colors.secondary }}>
+              {footer}
+            </AppText>
+          </View>
+        </View>
       ) : null}
 
       {engine === 'http' ? (
@@ -343,7 +440,8 @@ export function TtsPanel({
             accessibilityLabel="管理 HTTP TTS 引擎"
             tone="accent"
             chevron
-            onPress={onManageEngines}
+            disabled={switching}
+            onPress={manageEngines}
           />
         </SettingsGroup>
       ) : null}
@@ -401,19 +499,14 @@ export function TtsPanel({
         colors={colors}
         options={ENGINE_SEGMENTS}
         value={engine}
-        onChange={onEngineChange}
+        disabled={switching}
+        onChange={changeEngine}
         accessibilityLabel="朗读引擎"
       />
 
       <SettingsGroup
         colors={colors}
-        footer={
-          engine === 'edge'
-            ? '需要联网，正文会发送给微软进行语音合成。'
-            : engine === 'mimo'
-              ? footer
-              : undefined
-        }
+        footer={engine === 'edge' || engine === 'mimo' ? footer : undefined}
       >
         <SettingsRow
           colors={colors}
@@ -425,6 +518,8 @@ export function TtsPanel({
         {engine === 'mimo' && (active || mimoConfigured) ? mimoSettings : null}
         {renderRate()}
       </SettingsGroup>
+
+      {preload}
 
       <SettingsGroup
         colors={colors}
@@ -443,6 +538,30 @@ export function TtsPanel({
     </>
   );
 
+  if (initialPage === 'voice') {
+    return (
+      <TtsVoiceSheet
+        visible={visible}
+        palette={palette}
+        colors={colors}
+        engine={engine}
+        switching={switching}
+        onEngineChange={changeEngine}
+        onClose={() => {
+          stopPreview();
+          onClose();
+        }}
+        onDismiss={() => {
+          if (!manageAfterDismiss.current) return;
+          manageAfterDismiss.current = false;
+          onManageEngines();
+        }}
+      >
+        {renderVoicePage()}
+      </TtsVoiceSheet>
+    );
+  }
+
   return (
     <ReaderSettingsSheet
       visible={visible}
@@ -450,7 +569,7 @@ export function TtsPanel({
       colors={colors}
       bottomInset={bottomInset}
       title={
-        { main: '朗读设置', bgm: '背景音乐', timer: '定时', rate: '语速', voice: voiceTitle }[page]
+        { main: '朗读设置', bgm: '背景音乐', timer: '定时', rate: '语速', voice: '朗读音色' }[page]
       }
       closeLabel="关闭朗读设置"
       pageKey={page}
@@ -477,6 +596,20 @@ export function TtsPanel({
 }
 
 const styles = StyleSheet.create({
+  loading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 28,
+  },
+  hint: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 14,
+    paddingHorizontal: 6,
+    alignItems: 'flex-start',
+  },
   playback: {
     flexDirection: 'row',
     gap: 8,

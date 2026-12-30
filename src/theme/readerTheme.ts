@@ -364,3 +364,76 @@ export function resolveReaderPalette(
 
   return readerPalettes[theme] ?? readerPalettes.paper;
 }
+
+function relativeLuminance({ r, g, b }: RgbColor) {
+  const linear = (channel: number) => {
+    const c = channel / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+// 黑、白两色对比度相等时的背景亮度。
+const TTS_MIDPOINT = 0.179;
+const BLACK = { r: 0, g: 0, b: 0 };
+const WHITE = { r: 255, g: 255, b: 255 };
+
+function ttsForeground(palette: ReaderPalette, paper: number) {
+  const extreme = paper > TTS_MIDPOINT ? BLACK : WHITE;
+  const readable = (value: string) => {
+    const source = parseHexColor(value) ?? parseRgbFunction(value);
+    if (!source) return value;
+    for (let step = 0; step <= 20; step++) {
+      const color = mixColor(source, extreme, step / 20);
+      const ink = relativeLuminance(color);
+      if ((Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05) >= 4.5) {
+        return step ? toRgba(color, 1) : value;
+      }
+    }
+    return toRgba(extreme, 1);
+  };
+  return {
+    text: readable(palette.text),
+    mutedText: readable(palette.mutedText),
+    accent: readable(palette.accent),
+  };
+}
+
+/** 播放页有小号时间、章节号和反色暂停图标，保留纸面底色，按需加深或提亮前景。 */
+export function resolveTtsPalette(palette: ReaderPalette): ReaderPalette {
+  const paper = relativeLuminance(parseHexColor(palette.background) ?? FALLBACK_BACKGROUND);
+  return { ...palette, ...ttsForeground(palette, paper) };
+}
+
+/** 音色、目录和设置的文字会出现在多种底板上，按对比度最低的一层选前景色。 */
+export function resolveTtsPanelColors(palette: ReaderPalette) {
+  const paper = parseHexColor(palette.background) ?? FALLBACK_BACKGROUND;
+  const dark = relativeLuminance(paper) <= TTS_MIDPOINT;
+  const tint = (value: string, amount: number) => {
+    const ink = parseHexColor(value) ?? parseRgbFunction(value) ?? paper;
+    const color = mixColor(paper, ink, amount);
+    // 自定义中间色叠加后若跨过明暗分界，反向调整底板以保持同一组文字可读。
+    return relativeLuminance(color) <= TTS_MIDPOINT === dark
+      ? color
+      : mixColor(paper, dark ? BLACK : WHITE, amount);
+  };
+  const group = tint(palette.text, dark ? 0.08 : 0.05);
+  const control = tint(palette.text, dark ? 0.14 : 0.08);
+  const raised = dark ? tint(palette.text, 0.24) : paper;
+  const highlight = tint(palette.accent, dark ? 0.16 : 0.1);
+  const levels = [paper, group, control, raised, highlight].map(relativeLuminance);
+  const { text, mutedText, accent } = ttsForeground(
+    palette,
+    dark ? Math.max(...levels) : Math.min(...levels),
+  );
+  return {
+    dark,
+    text,
+    secondary: mutedText,
+    accent,
+    group: toRgba(group, 1),
+    control: toRgba(control, 1),
+    raised: toRgba(raised, 1),
+    highlight: toRgba(highlight, 1),
+  };
+}

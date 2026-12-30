@@ -1,21 +1,16 @@
 import { SymbolView } from 'expo-symbols';
-import {
-  BookOpenCheck,
-  BookOpenText,
-  Pause,
-  Play,
-  SkipBack,
-  SkipForward,
-} from 'lucide-react-native';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { Pause, Play, SkipBack, SkipForward } from 'lucide-react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { RateSlider } from '@/features/reader/components/RateSlider';
 import type { SpeechPlaybackTimeline, SpeechPosition } from '@/features/reader/tts/speechTimeline';
 import type { ReaderTtsParagraph } from '@/features/reader/tts/useReaderTts';
+import { SPEECH_SAMPLE_MS, useSpeechProgress } from '@/features/reader/tts/useSpeechProgress';
 import { formatVideoTime as formatTime } from '@/features/reader/utils/videoSource';
-import { useAppTheme, type ReaderPalette } from '@/theme';
+import { useReduceMotion } from '@/hooks/useReduceMotion';
+import { withReaderColorAlpha, type ReaderPalette } from '@/theme';
 
 export interface TtsPlaybackProps {
   palette: ReaderPalette;
@@ -35,80 +30,216 @@ export interface TtsPlaybackProps {
 
 const jumpSeconds = 15;
 
-/** 只在播放页刷新时间。整章时间轴独立于从选区、当前页或段中开始的朗读队列。 */
-function ChapterTime({ timeline, paragraph, paused, palette, onSeek }: TtsPlaybackProps) {
-  const { colors } = useAppTheme();
-  const [position, setPosition] = useState(() => timeline.read());
-  const [preview, setPreview] = useState<number | null>(null);
+// 整行共用一条原生动画，波峰从左向右传递。指针和已读颜色只跟随章节时钟。
+function WaveTrack({
+  width,
+  center,
+  time,
+  playing,
+  palette,
+}: {
+  width: number;
+  center: number;
+  time: number;
+  playing: boolean;
+  palette: ReaderPalette;
+}) {
+  const reduceMotion = useReduceMotion();
+  const count = Math.floor(width / 4);
+  const animate = playing && !reduceMotion && count > 0;
+  const [head] = useState(() => new Animated.Value(center));
+  const [phase] = useState(() => new Animated.Value(0));
+  const previous = useRef({ width, center, time, animate });
 
   useEffect(() => {
-    const update = () => setPosition(timeline.read());
-    const frame = requestAnimationFrame(update);
-    const timer = paused ? undefined : setInterval(update, 250);
-    return () => {
-      cancelAnimationFrame(frame);
-      if (timer) clearInterval(timer);
-    };
-  }, [timeline, paused, paragraph]);
+    const last = previous.current;
+    previous.current = { width, center, time, animate };
+    // 拖动、快进、换向和转屏直接对齐，只有连续播放才补间。
+    if (
+      !animate ||
+      !last.animate ||
+      width !== last.width ||
+      center <= last.center ||
+      time <= last.time ||
+      time - last.time > 1
+    ) {
+      head.setValue(center);
+      return;
+    }
+    const movement = Animated.timing(head, {
+      toValue: center,
+      duration: SPEECH_SAMPLE_MS,
+      easing: Easing.linear,
+      useNativeDriver: true,
+    });
+    movement.start();
+    return () => movement.stop();
+  }, [animate, center, head, time, width]);
+
+  useEffect(() => {
+    if (!animate) return;
+    phase.setValue(0);
+    const wave = Animated.loop(
+      Animated.timing(phase, {
+        toValue: 1,
+        duration: 1440,
+        easing: Easing.linear,
+        useNativeDriver: true,
+        isInteraction: false,
+      }),
+    );
+    wave.start();
+    return () => wave.stop();
+  }, [animate, phase]);
+
+  const scales = useMemo(() => {
+    // 相邻柱错开一拍，首尾取同一高度。不同宽度的轨道复用这组插值。
+    const profile = [
+      1, 1.2, 1.38, 1.34, 1.16, 0.94, 0.72, 0.6, 0.7, 0.88, 1.08, 1.23, 1.14, 0.92, 0.76, 0.84,
+    ];
+    const steps = profile.length;
+    const inputRange = Array.from({ length: steps + 1 }, (_, i) => i / steps);
+    return profile.map((_, offset) =>
+      phase.interpolate({
+        inputRange,
+        outputRange: inputRange.map((_, i) => profile[(i + steps - offset) % steps]),
+      }),
+    );
+  }, [phase]);
+
+  const played = width > 0 ? Math.round((center / width) * count) : 0;
+  const remaining = withReaderColorAlpha(palette.text, 0.29);
+  // 指针在两根柱之间移动时复用整行，避免每次时钟采样都重建动画视图。
+  const bars = useMemo(
+    () =>
+      Array.from({ length: count }, (_, index) => {
+        const height =
+          8 + Math.round(14 * Math.abs(Math.sin(index * 1.9) * Math.cos(index * 0.24)));
+        const backgroundColor = index < played ? palette.accent : remaining;
+        const scaleY = scales[index % scales.length];
+        return animate ? (
+          <Animated.View
+            key={index}
+            style={[styles.bar, { height, backgroundColor, transform: [{ scaleY }] }]}
+          />
+        ) : (
+          <View key={index} style={[styles.bar, { height, backgroundColor }]} />
+        );
+      }),
+    [animate, count, palette.accent, played, remaining, scales],
+  );
+
+  return (
+    <View style={styles.wave}>
+      {bars}
+      <Animated.View
+        style={[
+          styles.needle,
+          { backgroundColor: palette.accent, transform: [{ translateX: animate ? head : center }] },
+        ]}
+      />
+    </View>
+  );
+}
+
+/** 整章时间轴独立于从选区、当前页或段中开始的朗读队列。 */
+function ChapterTime({ timeline, paragraph, paused, palette, onSeek }: TtsPlaybackProps) {
+  const { position, refresh } = useSpeechProgress(timeline, paragraph, paused);
+  const [preview, setPreview] = useState<number | null>(null);
 
   const seek = (seconds: number) => {
     setPreview(null);
     const target = timeline.locate(seconds);
-    if (target) onSeek(target);
+    if (target) {
+      onSeek(target);
+      refresh();
+    }
   };
   const time = preview ?? position.currentTime;
   const duration = Math.max(1, Math.ceil(position.duration));
 
   return (
-    <View style={styles.row}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="回退 15 秒"
-        onPress={() => seek(timeline.read().currentTime - jumpSeconds)}
-        style={({ pressed }) => [styles.jump, pressed && styles.pressed]}
-      >
-        <SymbolView name="gobackward.15" size={26} tintColor={palette.text} />
-      </Pressable>
-      <View style={styles.timeline}>
-        <View style={styles.row}>
-          <RateSlider
-            min={0}
-            max={duration}
-            step={1}
-            value={time}
-            accent={colors.accent}
-            trackColor={palette.separator}
-            accessibilityLabel="本章朗读进度，单位秒"
-            onPreview={setPreview}
-            onCommit={seek}
-          />
-        </View>
-        <View style={[styles.row, styles.times]}>
-          <AppText variant="caption1" style={[styles.numeric, { color: palette.text }]}>
-            {formatTime(time)}
-          </AppText>
-          <AppText variant="caption1" style={[styles.numeric, { color: palette.mutedText }]}>
-            约 {formatTime(duration)}
-          </AppText>
-        </View>
+    <View>
+      <View style={styles.row}>
+        <RateSlider
+          min={0}
+          max={duration}
+          step={1}
+          value={time}
+          thumbSize={2}
+          accent={palette.accent}
+          trackColor={palette.separator}
+          renderTrack={(width, center) => (
+            <WaveTrack
+              width={width}
+              center={center}
+              time={time}
+              playing={!paused && preview === null && position.playing && position.duration > 0}
+              palette={palette}
+            />
+          )}
+          accessibilityLabel="本章朗读进度，单位秒"
+          onPreview={setPreview}
+          onCommit={seek}
+        />
       </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="前进 15 秒"
-        onPress={() => seek(timeline.read().currentTime + jumpSeconds)}
-        style={({ pressed }) => [styles.jump, pressed && styles.pressed]}
-      >
-        <SymbolView name="goforward.15" size={26} tintColor={palette.text} />
-      </Pressable>
+      <View style={[styles.row, styles.times]}>
+        <AppText
+          variant="caption1"
+          maxFontSizeMultiplier={1.3}
+          style={[styles.numeric, { color: palette.text }]}
+        >
+          {formatTime(time)}
+        </AppText>
+        <AppText
+          variant="caption1"
+          maxFontSizeMultiplier={1.3}
+          style={[styles.numeric, { color: palette.mutedText }]}
+        >
+          约 {formatTime(duration)}
+        </AppText>
+      </View>
     </View>
   );
 }
 
-export function TtsPlaybackControls(props: TtsPlaybackProps) {
-  const { paused, switching, chapterIndex, chapterCount, palette, onChapter, onToggle, onClose } =
-    props;
-  const { colors } = useAppTheme();
+export function TtsPlaybackControls(props: TtsPlaybackProps & { compact: boolean }) {
+  const {
+    paused,
+    switching,
+    chapterIndex,
+    chapterCount,
+    palette,
+    onChapter,
+    onToggle,
+    timeline,
+    onSeek,
+    compact,
+  } = props;
   const Toggle = paused ? Play : Pause;
+  const jump = (delta: -1 | 1) => (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={delta < 0 ? '回退 15 秒' : '前进 15 秒'}
+      disabled={switching}
+      accessibilityState={{ disabled: switching }}
+      onPress={() => {
+        const target = timeline.locate(timeline.read().currentTime + delta * jumpSeconds);
+        if (target) onSeek(target);
+      }}
+      style={({ pressed }) => [
+        styles.skip,
+        pressed && styles.pressed,
+        switching && styles.disabled,
+      ]}
+    >
+      <SymbolView
+        name={delta < 0 ? 'gobackward.15' : 'goforward.15'}
+        size={26}
+        tintColor={palette.text}
+      />
+    </Pressable>
+  );
   const skip = (delta: -1 | 1) => {
     const index = chapterIndex + delta;
     const disabled = switching || index < 0 || index >= chapterCount;
@@ -132,28 +263,17 @@ export function TtsPlaybackControls(props: TtsPlaybackProps) {
   };
 
   return (
-    <View style={styles.controls}>
+    <View style={{ gap: compact ? 4 : 10 }}>
       {switching ? (
         <View style={styles.loading}>
-          <ActivityIndicator color={palette.text} />
+          <ActivityIndicator color={palette.accent} />
         </View>
       ) : (
         <ChapterTime key={chapterIndex} {...props} />
       )}
       <View style={styles.row}>
-        {/* 阅读会话只能由已入库的书创建，书架状态与收藏标记无关。 */}
-        <View accessible accessibilityLabel="已在书架" style={styles.side}>
-          <BookOpenCheck size={22} color={palette.text} />
-          <AppText
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            variant="caption1"
-            style={{ color: palette.text }}
-          >
-            已在书架
-          </AppText>
-        </View>
         {skip(-1)}
+        {jump(-1)}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={paused ? '继续朗读' : '暂停朗读'}
@@ -162,46 +282,37 @@ export function TtsPlaybackControls(props: TtsPlaybackProps) {
           onPress={onToggle}
           style={({ pressed }) => [
             styles.play,
-            { backgroundColor: colors.accent },
+            compact && styles.smallPlay,
+            { backgroundColor: palette.accent },
             pressed && styles.pressed,
             switching && styles.disabled,
           ]}
         >
           <Toggle
-            size={30}
-            color={colors.onAccent}
-            fill={colors.onAccent}
+            size={compact ? 26 : 30}
+            color={palette.background}
+            fill={palette.background}
             style={paused && { marginLeft: 3 }}
           />
         </Pressable>
+        {jump(1)}
         {skip(1)}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="返回原文"
-          onPress={onClose}
-          style={({ pressed }) => [styles.side, pressed && styles.pressed]}
-        >
-          <BookOpenText size={22} color={palette.text} />
-          <AppText variant="caption1" style={{ color: palette.text }}>
-            原文
-          </AppText>
-        </Pressable>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  controls: { gap: 12 },
   row: { flexDirection: 'row', alignItems: 'center' },
-  timeline: { flex: 1, paddingHorizontal: 6 },
-  times: { justifyContent: 'space-between', paddingHorizontal: 5 },
+  wave: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' },
+  bar: { width: 2, borderRadius: 1 },
+  needle: { position: 'absolute', left: -1, top: 6, width: 2, height: 32, borderRadius: 1 },
+  times: { justifyContent: 'space-between' },
   numeric: { fontVariant: ['tabular-nums'] },
-  loading: { height: 44, justifyContent: 'center' },
-  jump: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  side: { flex: 1.15, gap: 5, alignItems: 'center', justifyContent: 'center', minHeight: 50 },
+  loading: { height: 60, justifyContent: 'center' },
   skip: { flex: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   play: { width: 66, height: 66, borderRadius: 33, alignItems: 'center', justifyContent: 'center' },
+  smallPlay: { width: 54, height: 54 },
   disabled: { opacity: 0.28 },
   pressed: { opacity: 0.55 },
 });

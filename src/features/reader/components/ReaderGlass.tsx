@@ -142,10 +142,9 @@ interface ReaderToolbarButtonProps {
   disabled?: boolean;
   selected?: boolean;
   selectedColor?: string;
-  selectedBackgroundColor?: string;
 }
 
-/** 底部工具栏按钮：用短标签补足图标语义，选中态保留清晰的形状差异。 */
+/** 底部工具栏的图标和短标签在选中时一起切换为强调色。 */
 export function ReaderToolbarButton({
   symbol,
   color,
@@ -156,7 +155,6 @@ export function ReaderToolbarButton({
   disabled = false,
   selected = false,
   selectedColor,
-  selectedBackgroundColor,
 }: ReaderToolbarButtonProps) {
   const tintColor = selected && selectedColor ? selectedColor : color;
 
@@ -171,9 +169,6 @@ export function ReaderToolbarButton({
       accessibilityState={{ selected }}
       style={({ pressed }) => [
         styles.toolbarButton,
-        selected && selectedBackgroundColor
-          ? { backgroundColor: selectedBackgroundColor }
-          : undefined,
         disabled && styles.disabled,
         pressed && styles.pressed,
       ]}

@@ -24,7 +24,6 @@ import {
   type CatalogListItem,
 } from '@/features/reader/utils/chapterCatalog';
 import { computeTocScrollRuler } from '@/features/reader/utils/tocScrollRuler';
-import { withReaderColorAlpha } from '@/theme/readerTheme';
 
 interface ReaderCatalogListProps {
   colors: ReaderPanelColors;
@@ -64,7 +63,6 @@ export function ReaderCatalogList({
   const layout = useMemo(() => buildCatalogLayout(visible, fontScale), [visible, fontScale]);
   const last = layout[layout.length - 1];
   const ruler = computeTocScrollRuler(last ? last.offset + last.length : 0, viewport);
-  const activeFill = withReaderColorAlpha(colors.accent, colors.dark ? 0.16 : 0.1);
 
   // 打开目录、切回目录或清空搜索时定位。手动折叠分卷时不抢走滚动位置。
   useEffect(() => {
@@ -141,7 +139,7 @@ export function ReaderCatalogList({
 
     const active = target === chapterIndex;
     return (
-      <View style={[styles.row, { height }, active && { backgroundColor: activeFill }]}>
+      <View style={[styles.row, { height }, active && { backgroundColor: colors.highlight }]}>
         {active ? <View style={[styles.marker, { backgroundColor: colors.accent }]} /> : null}
         <Pressable
           accessibilityRole="button"

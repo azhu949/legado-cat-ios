@@ -86,9 +86,23 @@ export async function storeTtsAudioBytes(bytes: Uint8Array, extension: string): 
   );
 
   file.create({ overwrite: true });
-  await file.write(bytes);
+  try {
+    await file.write(bytes);
+    return file.uri;
+  } catch (error) {
+    deleteTtsAudioFile(file.uri);
+    throw error;
+  }
+}
 
-  return file.uri;
+/** 只清理本次合成生成的文件，其他段落可能仍在播放或预加载。 */
+export function deleteTtsAudioFile(uri: string): void {
+  try {
+    const file = new File(uri);
+    if (file.exists) file.delete();
+  } catch {
+    // 清理失败不影响续播，下次启动在线朗读时还会清理缓存目录。
+  }
 }
 
 async function storeAudioFile(bytes: Uint8Array, contentType: string): Promise<string> {
@@ -120,7 +134,9 @@ export async function requestHttpTtsAudio(
   config: HttpTtsRequestConfig,
   text: string,
   speed: number,
+  signal?: AbortSignal,
 ): Promise<string> {
+  if (signal?.aborted) throw new Error('已取消试听。');
   const url = renderHttpTtsTemplate(config.url, text, speed).trim();
 
   if (!url) {
@@ -143,24 +159,34 @@ export async function requestHttpTtsAudio(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, REQUEST_TIMEOUT_MS);
+  try {
+    return await fetchHttpTtsAudio(url, config.method, headers, body, controller.signal);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+async function fetchHttpTtsAudio(
+  url: string,
+  method: HttpTtsMethod,
+  headers: Record<string, string>,
+  body: string | undefined,
+  signal: AbortSignal,
+): Promise<string> {
   let response: Response;
 
   try {
-    response = await fetch(url, {
-      method: config.method,
-      headers,
-      body,
-      signal: controller.signal,
-    });
+    response = await fetch(url, { method, headers, body, signal });
   } catch {
-    if (controller.signal.aborted) {
+    if (signal.aborted) {
       throw new Error('HTTP TTS 接口请求超时，请检查接口地址与网络。');
     }
 
     throw new Error('HTTP TTS 接口请求失败，请检查接口地址与网络。');
-  } finally {
-    clearTimeout(timer);
   }
 
   if (!response.ok) {
@@ -178,6 +204,7 @@ export async function requestHttpTtsAudio(
   }
 
   const bytes = new Uint8Array(await response.arrayBuffer());
+  if (signal.aborted) throw new Error('请求已中止。');
 
   if (bytes.byteLength === 0) {
     throw new Error('HTTP TTS 接口返回了空音频。');

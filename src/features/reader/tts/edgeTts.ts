@@ -1,5 +1,8 @@
+import { runSourceRequest } from '@/engine/network/sourceRateLimit';
+
 import { storeTtsAudioBytes } from './httpTts';
 import { DEFAULT_EDGE_VOICE_ID } from './edgeVoices';
+import type { SpeechRequestMode } from './speechPreload';
 
 /**
  * 微软 Edge 在线语音合成。
@@ -22,6 +25,9 @@ const EDGE_USER_AGENT =
 const EDGE_OUTPUT_FORMAT = 'audio-24khz-48kbitrate-mono-mp3';
 
 const EDGE_REQUEST_TIMEOUT_MS = 20_000;
+// 正文、预取、试听和长段分片共用一个连接名额。间隔按两次建连的开始时间计算。
+const EDGE_CONNECTION_INTERVAL_MS = 800;
+const EDGE_RETRY_INTERVAL_MS = 2_000;
 /** 单段 SSML 文本上限，留出消息头与 SSML 自身的空间 */
 const EDGE_PART_LIMIT = 3_200;
 const EDGE_TICKET_BUCKET_SECONDS = 300;
@@ -468,8 +474,13 @@ function synthesizeEdgePart(
   escapedText: string,
   voiceId: string,
   percent: number,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('已取消试听。'));
+      return;
+    }
     const ticket = connectionTicket();
     const connectionId = randomHex(16);
     const url =
@@ -505,6 +516,7 @@ function synthesizeEdgePart(
 
     const cleanup = () => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
 
       try {
         socket.close();
@@ -542,6 +554,8 @@ function synthesizeEdgePart(
     const timer = setTimeout(() => {
       fail('微软 Edge 语音连接超时，请检查网络后重试。');
     }, EDGE_REQUEST_TIMEOUT_MS);
+    const abort = () => fail('已取消试听。');
+    signal?.addEventListener('abort', abort, { once: true });
 
     const handleMessage = async (data: unknown) => {
       if (typeof data === 'string') {
@@ -583,6 +597,7 @@ function synthesizeEdgePart(
     };
 
     socket.onopen = () => {
+      if (settled) return;
       try {
         const timestamp = edgeTimestamp();
         const configuration =
@@ -633,11 +648,13 @@ function synthesizeEdgePart(
   });
 }
 
-/** 合成整段音频，返回 mp3 字节；网络失败或空音频时重试一次 */
+/** 合成整段音频。预取失败由播放队列按需重试，避免两层重试叠加。 */
 export async function synthesizeEdgeAudio(
   text: string,
   voiceId: string,
   rate: number,
+  signal?: AbortSignal,
+  mode: SpeechRequestMode = 'current',
 ): Promise<Uint8Array> {
   const trimmed = text.trim();
 
@@ -657,17 +674,24 @@ export async function synthesizeEdgeAudio(
       continue;
     }
 
+    const connect = (intervalMs: number) =>
+      runSourceRequest(
+        {
+          sourceUrl: 'tts:edge',
+          concurrencyLimit: 1,
+          concurrentRate: String(intervalMs),
+          signal,
+        },
+        () => synthesizeEdgePart(escaped, voiceId, percent, signal),
+      );
     let audio: Uint8Array;
-
     try {
-      audio = await synthesizeEdgePart(escaped, voiceId, percent);
+      audio = await connect(
+        mode === 'retry' && !chunks.length ? EDGE_RETRY_INTERVAL_MS : EDGE_CONNECTION_INTERVAL_MS,
+      );
     } catch (error) {
-      if (error instanceof Error && error.message.includes('无法建立')) {
-        throw error;
-      }
-
-      // 连接断开、超时或空音频时重试一次
-      audio = await synthesizeEdgePart(escaped, voiceId, percent);
+      if (signal?.aborted || mode !== 'current') throw error;
+      audio = await connect(EDGE_RETRY_INTERVAL_MS);
     }
 
     if (audio.length === 0) {
@@ -690,7 +714,16 @@ export async function requestEdgeTtsAudio(
   voiceId: string,
   text: string,
   rate: number,
+  signal?: AbortSignal,
+  mode?: SpeechRequestMode,
 ): Promise<string> {
-  const bytes = await synthesizeEdgeAudio(text, voiceId || DEFAULT_EDGE_VOICE_ID, rate);
+  const bytes = await synthesizeEdgeAudio(
+    text,
+    voiceId || DEFAULT_EDGE_VOICE_ID,
+    rate,
+    signal,
+    mode,
+  );
+  if (signal?.aborted) throw new Error('已取消试听。');
   return storeTtsAudioBytes(bytes, 'mp3');
 }

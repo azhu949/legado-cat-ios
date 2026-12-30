@@ -12,9 +12,11 @@ import {
   DEFAULT_READER_FONT_SIZE,
   DEFAULT_READER_MODE,
   DEFAULT_READER_THEME,
+  DEFAULT_SPEECH_PRELOAD,
   HTTP_TTS_ENGINE_LIMIT,
   READER_AUTO_READ_MODES,
   normalizeReaderImageStyle,
+  normalizeSpeechPreload,
   queueReaderSettingsSave,
   type HttpTtsEngineDraft,
   type PersistedAutoReadMode,
@@ -22,6 +24,7 @@ import {
   type PersistedHttpTtsMethod,
   type PersistedReaderImageStyle,
   type PersistedSpeechEngine,
+  type SpeechPreload,
 } from '@/services/preferences';
 import { createId } from '@/utils/id';
 import { DEFAULT_EDGE_VOICE_ID } from '@/features/reader/tts/edgeVoices';
@@ -244,6 +247,8 @@ export interface ReaderSettingsState {
    */
   imageStyle: ReaderImageStyle;
   speechRate: number;
+  /** 各在线引擎提前合成的段数，0 表示按需合成。 */
+  speechPreload: SpeechPreload;
   /** 分页模式下按页切分朗读，读完当前页自动翻页并停顿一下 */
   readAloudByPage: boolean;
   /** 朗读时循环播放背景音乐 */
@@ -347,6 +352,7 @@ export interface ReaderSettingsState {
   /** 设置阅读菜单的图片样式（跟随书源 / 铺满 / 单图） */
   setImageStyle: (style: ReaderImageStyle) => void;
   setSpeechRate: (rate: number) => void;
+  setSpeechPreload: (count: number) => void;
   setReadAloudByPage: (enabled: boolean) => void;
   setBgmEnabled: (enabled: boolean) => void;
   setBgmVolume: (volume: number) => void;
@@ -421,6 +427,7 @@ const defaultSettings = {
   backgroundImageUri: '',
   imageStyle: 'source' as ReaderImageStyle,
   speechRate: 1,
+  speechPreload: DEFAULT_SPEECH_PRELOAD,
   readAloudByPage: false,
   bgmEnabled: false,
   bgmVolume: READER_BGM_DEFAULT_VOLUME,
@@ -741,6 +748,15 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set, get) => 
   setSpeechRate: (speechRate) =>
     set({
       speechRate: clamp(roundTwoDecimals(speechRate), SPEECH_RATE_RANGE.min, SPEECH_RATE_RANGE.max),
+    }),
+
+  setSpeechPreload: (count) =>
+    set((state) => {
+      const engine = state.speechEngine;
+      if (engine === 'system') return state;
+      const next = normalizeSpeechPreload(engine, count);
+      if (next === state.speechPreload[engine]) return state;
+      return { speechPreload: { ...state.speechPreload, [engine]: next } };
     }),
 
   setReadAloudByPage: (readAloudByPage) => set({ readAloudByPage }),
@@ -1064,6 +1080,7 @@ useReaderSettingsStore.subscribe((state, previous) => {
     state.imageStyle === previous.imageStyle &&
     state.customFonts === previous.customFonts &&
     state.speechRate === previous.speechRate &&
+    state.speechPreload === previous.speechPreload &&
     state.readAloudByPage === previous.readAloudByPage &&
     state.bgmEnabled === previous.bgmEnabled &&
     state.bgmVolume === previous.bgmVolume &&
@@ -1123,6 +1140,7 @@ useReaderSettingsStore.subscribe((state, previous) => {
     imageStyle: state.imageStyle,
     customFonts: state.customFonts,
     speechRate: state.speechRate,
+    speechPreload: state.speechPreload,
     readAloudByPage: state.readAloudByPage,
     bgmEnabled: state.bgmEnabled,
     bgmVolume: state.bgmVolume,

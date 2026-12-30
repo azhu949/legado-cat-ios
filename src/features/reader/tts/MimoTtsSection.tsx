@@ -15,25 +15,16 @@ import {
   tag,
   textInputAutocapitalization,
 } from '@expo/ui/swift-ui/modifiers';
-import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Alert, Keyboard, Linking } from 'react-native';
 
 import { useReaderSettingsStore } from '@/stores/readerSettingsStore';
-import { holdBackgroundAudioMode, releaseBackgroundAudioMode } from '../audioSession';
 import { normalizeMimoKey, retryMimoKeyRead, saveMimoKey, useMimoKeyStatus } from './mimoKey';
-import { requestMimoTtsAudio } from './mimoTts';
 import { MIMO_VOICES } from './mimoVoices';
-import { useAudioInterruption } from './useSpeechMedia';
+import { useVoicePreview } from './useVoicePreview';
 
 const PREVIEW_OWNER = 'mimo-tts-preview';
 const MIMO_KEYS_URL = 'https://mimo.mi.com/platform/console/api-keys';
-
-interface Preview {
-  controller: AbortController;
-  player?: AudioPlayer;
-  subscription?: { remove: () => void };
-}
 
 function openMimoKeys() {
   Keyboard.dismiss();
@@ -55,77 +46,22 @@ export function MimoTtsSection() {
   const draft = useNativeState('');
   const [hasDraft, setHasDraft] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [previewState, setPreviewState] = useState<'loading' | 'playing' | null>(null);
-  const previewing = previewState !== null;
-  const preview = useRef<Preview | null>(null);
+  const { preview, listen: playSample, stop: stopPreview } = useVoicePreview(PREVIEW_OWNER);
+  const previewState = preview?.status;
+  const previewing = preview !== null;
 
-  const disposePreview = useCallback(() => {
-    const current = preview.current;
-    if (!current) return;
-    preview.current = null;
-    current.controller.abort();
-    current.subscription?.remove();
-    try {
-      current.player?.pause();
-      current.player?.remove();
-    } finally {
-      releaseBackgroundAudioMode(PREVIEW_OWNER);
-    }
-  }, []);
-  const stopPreview = useCallback(() => {
-    setPreviewState(null);
-    disposePreview();
-  }, [disposePreview]);
-
-  useEffect(() => disposePreview, [disposePreview]);
-  useAudioInterruption(previewing, stopPreview);
-
-  const listen = async () => {
-    if (preview.current) return;
+  const listen = () => {
+    if (previewing) return;
     Keyboard.dismiss();
-    const session: Preview = { controller: new AbortController() };
-    preview.current = session;
-    setPreviewState('loading');
     try {
       const input = draft.get().trim();
-      const sample = /^[A-Z]/.test(voice)
-        ? 'The morning sun shone through the window. A new chapter was about to begin.'
-        : '清晨，阳光透过窗户洒在书页上。新的一章，就这样开始了。';
-      const uri = await requestMimoTtsAudio(
-        voice,
-        sample,
-        input ? normalizeMimoKey(input) : undefined,
-        session.controller.signal,
-      );
-      if (preview.current !== session) return;
-      await holdBackgroundAudioMode(PREVIEW_OWNER);
-      if (preview.current !== session) return;
-      const player = createAudioPlayer({ uri });
-      session.player = player;
-      let started = false;
-      session.subscription = player.addListener('playbackStatusUpdate', (event) => {
-        if (preview.current !== session) return;
-        if (event.error || event.didJustFinish) {
-          stopPreview();
-          if (event.error) Alert.alert('试听失败', '无法播放小米 MiMo 返回的音频。');
-        } else if (event.playing && !started) {
-          started = true;
-          setPreviewState('playing');
-        } else if (
-          started &&
-          event.timeControlStatus === 'paused' &&
-          !event.isBuffering &&
-          !player.playing
-        ) {
-          // Expo Go 没有原生中断通知，等真正起播后再处理暂停。
-          stopPreview();
-        }
+      void playSample({
+        engine: 'mimo',
+        id: voice,
+        draftKey: input ? normalizeMimoKey(input) : undefined,
       });
-      player.play();
     } catch (error) {
-      if (preview.current !== session) return;
-      stopPreview();
-      Alert.alert('试听失败', error instanceof Error ? error.message : '请检查网络与 API Key。');
+      Alert.alert('试听失败', error instanceof Error ? error.message : '请检查 API Key。');
     }
   };
 

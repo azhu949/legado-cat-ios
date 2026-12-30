@@ -88,6 +88,7 @@ export class SpeechClock {
   private boundary: number | null = null;
   private seconds = 0;
   private audioDuration = 0;
+  private audioPlaying = false;
 
   reset(paragraph: ReaderTtsParagraph | null) {
     this.paragraph = paragraph;
@@ -95,6 +96,7 @@ export class SpeechClock {
     this.boundary = null;
     this.seconds = 0;
     this.audioDuration = 0;
+    this.audioPlaying = false;
   }
 
   start() {
@@ -104,6 +106,7 @@ export class SpeechClock {
   pause() {
     if (this.startedAt !== null) this.seconds += (Date.now() - this.startedAt) / 1000;
     this.startedAt = null;
+    this.audioPlaying = false;
   }
 
   word(index: number) {
@@ -111,8 +114,11 @@ export class SpeechClock {
   }
 
   audio(seconds: number, duration: number, timeline: ReturnType<typeof createSpeechTimeline>) {
-    if (Number.isFinite(seconds) && duration > 0 && Number.isFinite(duration)) {
-      this.seconds = seconds;
+    this.audioPlaying = true;
+    if (!Number.isFinite(seconds) || seconds < 0) return;
+    // 流式音源可能先给出播放位置，稍后才有时长。等待期间沿用段落的估算时长。
+    this.seconds = seconds;
+    if (duration > 0 && Number.isFinite(duration)) {
       this.audioDuration = duration;
       // 短音频可能在界面下一次刷新前就播放完，必须在换段前记录时长。
       if (this.paragraph) timeline.measure(this.paragraph, duration);
@@ -135,6 +141,7 @@ export class SpeechClock {
       read: () => ({
         currentTime: this.currentTime(timeline) / speed,
         duration: timeline.duration / speed,
+        playing: this.startedAt !== null || this.audioPlaying,
       }),
       locate: (seconds: number) => timeline.locate(seconds * speed),
     };

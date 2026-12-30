@@ -11,8 +11,11 @@ import { requestEdgeTtsAudio } from './edgeTts';
 import { DEFAULT_EDGE_VOICE_ID } from './edgeVoices';
 import { requestMimoTtsAudio, splitMimoParagraphs } from './mimoTts';
 import { DEFAULT_MIMO_VOICE_ID } from './mimoVoices';
+import { SpeechPreloader, type SpeechAudioRequest } from './speechPreload';
 import { createSpeechTimeline, safeSpeechOffset, SpeechClock } from './speechTimeline';
+import { DEFAULT_LANGUAGE, resolveSpeechVoice } from './systemVoices';
 import { usesPlayerCommands } from './useSpeechMedia';
+import { useVoicePreview, type VoiceSample } from './useVoicePreview';
 
 /**
  * 阅读器朗读。
@@ -39,14 +42,6 @@ export interface ReaderTtsParagraph {
   startOffset?: number;
 }
 
-export interface ReaderTtsVoice {
-  id: string;
-  name: string;
-  language: string;
-  /** 'Enhanced' 表示已下载增强音质；同名音色优先保留增强版 */
-  quality?: string;
-}
-
 interface TtsState {
   active: boolean;
   paused: boolean;
@@ -61,6 +56,8 @@ interface UseReaderTtsOptions {
   switching?: boolean;
   /** 朗读引擎，默认系统语音 */
   engine?: SpeechEngine;
+  /** 当前在线引擎提前合成的段数，0 表示关闭。 */
+  preloadCount?: number;
   /** 选中的系统音色标识，空串表示自动选择中文音色 */
   voiceId?: string;
   /** Edge 在线语音音色标识 */
@@ -90,91 +87,12 @@ const initialState: TtsState = {
 /** speak 之后多久没收到 onStart 就认为系统没有发声 */
 const START_TIMEOUT_MS = 4000;
 
-/** 缓存当前段与预取段的音频，避免重复请求 */
-const AUDIO_CACHE_LIMIT = 4;
-
 const EMPTY_HTTP_TTS: HttpTtsRequestConfig = {
   url: '',
   method: 'GET',
   headers: '',
   body: '',
 };
-
-const DEFAULT_LANGUAGE = 'zh-CN';
-
-/** 读取系统音色，中文排在最前，供朗读面板展示 */
-export async function listReaderTtsVoices(): Promise<ReaderTtsVoice[]> {
-  try {
-    const voices = await Speech.getAvailableVoicesAsync();
-    const unique = new Map<string, ReaderTtsVoice>();
-
-    for (const voice of voices) {
-      if (!unique.has(voice.identifier)) {
-        unique.set(voice.identifier, {
-          id: voice.identifier,
-          name: voice.name,
-          language: voice.language ?? '',
-          quality: voice.quality,
-        });
-      }
-    }
-
-    return [...unique.values()].sort((left, right) => {
-      const leftChinese = /^zh(?:[-_]|$)/i.test(left.language) ? 0 : 1;
-      const rightChinese = /^zh(?:[-_]|$)/i.test(right.language) ? 0 : 1;
-
-      if (leftChinese !== rightChinese) {
-        return leftChinese - rightChinese;
-      }
-
-      const leftEnhanced = left.quality === 'Enhanced' ? 0 : 1;
-      const rightEnhanced = right.quality === 'Enhanced' ? 0 : 1;
-
-      if (leftEnhanced !== rightEnhanced) {
-        return leftEnhanced - rightEnhanced;
-      }
-
-      return left.name.localeCompare(right.name);
-    });
-  } catch {
-    return [];
-  }
-}
-
-/**
- * 优先使用用户选中的音色；未选择时挑系统里的中文音色，
- * 拿不到语音列表时回退到 language。
- */
-async function resolveSpeechVoice(voiceId: string): Promise<{ language: string; voice?: string }> {
-  const fallback = { language: DEFAULT_LANGUAGE };
-
-  try {
-    const voices = await Speech.getAvailableVoicesAsync();
-
-    if (voiceId) {
-      const chosen = voices.find((voice) => voice.identifier === voiceId);
-
-      if (chosen) {
-        return {
-          language: DEFAULT_LANGUAGE,
-          voice: chosen.identifier,
-        };
-      }
-    }
-
-    const chinese = voices.filter((voice) => /^zh(?:[-_]|$)/i.test(voice.language));
-    const mainlandChinese = chinese.filter((voice) => /^zh[-_](CN|Hans)/i.test(voice.language));
-    const preferred =
-      mainlandChinese.find((voice) => voice.quality === 'Enhanced') ??
-      mainlandChinese[0] ??
-      chinese.find((voice) => voice.quality === 'Enhanced') ??
-      chinese[0];
-
-    return preferred ? { language: fallback.language, voice: preferred.identifier } : fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 /** 朗读在全局音频会话里的持有者标识 */
 const TTS_AUDIO_SESSION_OWNER = 'reader-tts';
@@ -201,6 +119,12 @@ async function enableBackgroundSpeechAudio(): Promise<void> {
 }
 
 export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
+  const {
+    preview,
+    listen,
+    stop: stopPreview,
+    cancel: cancelPreview,
+  } = useVoicePreview('reader-voice-preview');
   const [state, setState] = useState<TtsState>(initialState);
   const [current, setCurrent] = useState<ReaderTtsParagraph | null>(null);
   const paragraphsRef = useRef<ReaderTtsParagraph[]>([]);
@@ -248,7 +172,8 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
   const audioDoneRef = useRef<(() => void) | null>(null);
   /** 暂停时音频是否停在原位，恢复时可以直接继续播放 */
   const audioPausedRef = useRef(false);
-  const audioCacheRef = useRef<Map<string, Promise<string>>>(new Map());
+  const [preloader] = useState(() => new SpeechPreloader());
+  const preloadCountRef = useRef(options?.preloadCount ?? 1);
 
   useEffect(() => {
     rateRef.current = rate;
@@ -306,6 +231,8 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
   }, [player]);
 
   const finish = useCallback(() => {
+    cancelPreview();
+    preloader.clear();
     pauseAfterSwitchRef.current = false;
     stoppedRef.current = true;
     clearStartTimer();
@@ -316,7 +243,7 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
     setCurrent(null);
     // 同一批更新内启动后立即停止也需要触发音频会话释放。
     setState({ ...initialState });
-  }, [clearStartTimer, clock, discardAudio]);
+  }, [cancelPreview, clearStartTimer, clock, discardAudio, preloader]);
 
   // 手动切章会先清空旧队列。锁屏加载新正文期间仍需保留后台音频会话。
   useEffect(() => {
@@ -344,60 +271,69 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
     }, START_TIMEOUT_MS);
   }, [clearStartTimer, finish, reportError]);
 
-  /** 请求音频并缓存当前段与预取段，失败时移出缓存便于重试 */
-  const getOnlineAudio = useCallback((text: string) => {
+  /** 在入队时固定合成参数，切换音色、语速或接口后不能复用旧请求。 */
+  const onlineRequest = useCallback((text: string): SpeechAudioRequest => {
     const engine = engineRef.current;
     const speed = rateRef.current;
-    let key: string;
-    let request: () => Promise<string>;
 
     if (engine === 'mimo') {
       const voice = mimoVoiceIdRef.current;
       // 语速在本地调整，不影响合成的音频。
-      key = [engine, mimoKeyRevisionRef.current, voice, text].join('\u0000');
-      request = () => requestMimoTtsAudio(voice, text);
-    } else if (engine === 'edge') {
+      return {
+        key: [engine, mimoKeyRevisionRef.current, voice, text].join('\u0000'),
+        load: (signal) => requestMimoTtsAudio(voice, text, undefined, signal),
+      };
+    }
+    if (engine === 'edge') {
       const voice = edgeVoiceIdRef.current || DEFAULT_EDGE_VOICE_ID;
-      key = [engine, voice, speed, text].join('\u0000');
-      request = () => requestEdgeTtsAudio(voice, text, speed);
-    } else {
-      const config = httpTtsRef.current;
-      if (!config.url.trim()) {
-        return Promise.reject(new Error('请先在朗读面板选择或配置 HTTP TTS 引擎。'));
-      }
-      key = [engine, config.method, config.url, config.headers, config.body, speed, text].join(
+      return {
+        key: [engine, voice, speed, text].join('\u0000'),
+        load: (signal, mode) => requestEdgeTtsAudio(voice, text, speed, signal, mode),
+      };
+    }
+    const config = httpTtsRef.current;
+    return {
+      key: [engine, config.method, config.url, config.headers, config.body, speed, text].join(
         '\u0000',
-      );
-      request = () => requestHttpTtsAudio(config, text, speed);
-    }
-
-    const cache = audioCacheRef.current;
-    const cached = cache.get(key);
-    if (cached) return cached;
-
-    const promise = request().catch((error: unknown) => {
-      if (cache.get(key) === promise) cache.delete(key);
-      throw error;
-    });
-    cache.set(key, promise);
-    if (cache.size > AUDIO_CACHE_LIMIT) {
-      const oldest = cache.keys().next().value;
-      if (oldest) cache.delete(oldest);
-    }
-    return promise;
+      ),
+      load: (signal) =>
+        config.url.trim()
+          ? requestHttpTtsAudio(config, text, speed, signal)
+          : Promise.reject(new Error('请先在朗读面板选择或配置 HTTP TTS 引擎。')),
+    };
   }, []);
 
+  const updatePreload = useCallback(() => {
+    if (engineRef.current === 'system') {
+      preloader.clear();
+      return;
+    }
+    const index = indexRef.current;
+    const requests = paragraphsRef.current
+      .slice(index, index + 1 + preloadCountRef.current)
+      .map(({ text }) => onlineRequest(text));
+    const playing = !stoppedRef.current && Boolean(audioDoneRef.current);
+    preloader.update(requests, playing, engineRef.current === 'edge' ? 1 : 2);
+  }, [onlineRequest, preloader]);
+
+  useEffect(() => {
+    preloadCountRef.current = options?.preloadCount ?? 1;
+    updatePreload();
+  }, [options?.preloadCount, updatePreload]);
+
   const pause = useCallback(() => {
+    cancelPreview();
     if (stoppedRef.current) return;
     stoppedRef.current = true;
     generationRef.current += 1;
     clearStartTimer();
     clock.pause();
+    updatePreload();
     audioPausedRef.current = Boolean(audioDoneRef.current);
     if (audioPausedRef.current) player.pause();
     void Speech.stop().catch(() => undefined);
     setState((previous) => ({ ...previous, paused: true, advancingChapter: false }));
-  }, [clearStartTimer, clock, player]);
+  }, [cancelPreview, clearStartTimer, clock, player, updatePreload]);
 
   const interrupt = useCallback(() => {
     if (!switching) {
@@ -412,22 +348,18 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
   // 接口出错时保留当前段和播放页，允许修改配置后重试。
   const handleOnlineError = useCallback(
     (message?: string) => {
-      if (engineRef.current === 'edge') {
-        reportError(message ?? 'Edge 朗读播放失败，请检查音频输出。');
-        finish();
-        return;
-      }
       pause();
       discardAudio();
-      audioCacheRef.current.clear();
-      reportError(
-        message ??
-          (engineRef.current === 'mimo'
-            ? '小米 MiMo 音频播放失败，请重试或切换音色。'
-            : 'HTTP 朗读播放失败，请检查接口返回的音频格式。'),
-      );
+      preloader.clear();
+      const fallback = {
+        edge: 'Edge 朗读播放失败，请检查音频输出。',
+        mimo: '小米 MiMo 音频播放失败，请重试或切换音色。',
+        http: 'HTTP 朗读播放失败，请检查接口返回的音频格式。',
+        system: '系统朗读播放失败。',
+      };
+      reportError(message ?? fallback[engineRef.current]);
     },
-    [discardAudio, finish, pause, reportError],
+    [discardAudio, pause, preloader, reportError],
   );
 
   const speakOnlineAt = useCallback(
@@ -436,7 +368,7 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
         !stoppedRef.current && generation === generationRef.current && index === indexRef.current;
       let uri: string;
       try {
-        uri = await getOnlineAudio(paragraph.text);
+        uri = await preloader.current(onlineRequest(paragraph.text), valid);
       } catch (error) {
         if (valid())
           handleOnlineError(error instanceof Error ? error.message : '在线朗读请求失败。');
@@ -458,10 +390,9 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
         handleOnlineError();
         return;
       }
-      const next = paragraphsRef.current[index + 1];
-      if (next) void getOnlineAudio(next.text).catch(() => undefined);
+      updatePreload();
     },
-    [getOnlineAudio, handleOnlineError, player],
+    [handleOnlineError, onlineRequest, player, preloader, updatePreload],
   );
 
   const speakAt = useCallback(
@@ -543,6 +474,7 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
         return;
       }
 
+      cancelPreview();
       const index = Math.min(Math.max(fromIndex, 0), queue.length - 1);
       const { paragraphs, target } =
         engineRef.current === 'mimo'
@@ -565,9 +497,9 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
       clock.reset(paragraphs[target]);
 
       if (freshSession && engineRef.current !== 'system') {
-        audioCacheRef.current.clear();
         cleanupHttpTtsCache();
       }
+      updatePreload();
 
       // 先点亮控制条，等 stop 完成后再发声
       setState({ active: true, paused, index: target, total: paragraphs.length });
@@ -601,7 +533,7 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
       guardStart();
       speakAt(target);
     },
-    [clearStartTimer, clock, discardAudio, guardStart, speakAt],
+    [cancelPreview, clearStartTimer, clock, discardAudio, guardStart, speakAt, updatePreload],
   );
 
   /** 队列读完后请求下一章，拿到新段落就接着读，否则收尾 */
@@ -636,8 +568,11 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
       return;
     }
 
-    if (pauseAfterSwitchRef.current) {
-      await start(next, 0, true);
+    // 切章时收到的系统音色变更留到新队列解析，避免沿用上一章的音色。
+    const voiceChanged =
+      engineRef.current === 'system' && resolvedVoiceIdRef.current !== voiceIdRef.current;
+    if (pauseAfterSwitchRef.current || voiceChanged) {
+      await start(next, 0, pauseAfterSwitchRef.current);
       return;
     }
 
@@ -655,7 +590,6 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
 
   const stop = useCallback(() => {
     finish();
-    audioCacheRef.current.clear();
     void Speech.stop().catch(() => undefined);
   }, [finish]);
 
@@ -683,6 +617,7 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
   );
 
   const resume = useCallback(() => {
+    cancelPreview();
     if (!stoppedRef.current || !paragraphsRef.current[indexRef.current]) return;
     if (engineRef.current === 'http' && !httpTtsRef.current.url.trim()) return;
     if (audioPausedRef.current) {
@@ -690,11 +625,27 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
       audioPausedRef.current = false;
       stoppedRef.current = false;
       if (!player.playing) player.play();
+      updatePreload();
       setState((previous) => ({ ...previous, paused: false }));
       return;
     }
     restartAtPosition(false);
-  }, [player, restartAtPosition]);
+  }, [cancelPreview, player, restartAtPosition, updatePreload]);
+
+  const togglePreview = (sample: VoiceSample) => {
+    if (switching) return;
+    if (preview?.engine === sample.engine && preview.id === sample.id) {
+      stopPreview();
+      return;
+    }
+    void listen(sample, rate, () => {
+      // Edge 只允许一个连接。即使正文之前已暂停，仍可能有合成请求占用它。
+      if (sample.engine === 'edge') preloader.cancelPending();
+      if (stoppedRef.current) return;
+      pause();
+      return resume;
+    });
+  };
 
   useEffect(() => {
     const subscription = player.addListener('playbackStatusUpdate', (status) => {
@@ -713,6 +664,7 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
           status.didJustFinish && !(status.duration > 0) ? status.currentTime : status.duration;
         clock.audio(status.currentTime, duration, chapterTimeline);
       }
+      if (!status.playing || status.isBuffering || status.didJustFinish) clock.pause();
       if (status.didJustFinish) {
         const done = audioDoneRef.current;
         audioDoneRef.current = null;
@@ -747,13 +699,20 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
   );
   const next = useCallback(() => move(1), [move]);
   const previous = useCallback(() => move(-1), [move]);
-  const restart = useCallback(() => restartAtPosition(stoppedRef.current), [restartAtPosition]);
+  const restart = useCallback(() => {
+    // 切章时旧队列还停在末段，重启会使正在加载的新章节失效。
+    if (switching) return;
+    // 试听中选定新音色，直接用新音色接续，避免先播放一瞬旧音频。
+    const wasPlayingBeforePreview = Boolean(cancelPreview());
+    restartAtPosition(stoppedRef.current && !wasPlayingBeforePreview);
+  }, [cancelPreview, restartAtPosition, switching]);
 
   useEffect(() => {
     return () => {
       stoppedRef.current = true;
       generationRef.current += 1;
       clearStartTimer();
+      preloader.clear();
       audioDoneRef.current = null;
 
       try {
@@ -765,11 +724,18 @@ export function useReaderTts(rate: number, options?: UseReaderTtsOptions) {
       void Speech.stop();
       releaseBackgroundAudioMode(TTS_AUDIO_SESSION_OWNER);
     };
-  }, [clearStartTimer, player]);
+  }, [clearStartTimer, player, preloader]);
 
   return {
     ...state,
     switching,
+    voicePreview: {
+      preview,
+      toggle: togglePreview,
+      stop: stopPreview,
+      cancel: cancelPreview,
+      switching,
+    },
     lockScreenPlayer:
       usesPlayerCommands && hasPlayerSource && (options?.engine ?? 'system') !== 'system'
         ? player

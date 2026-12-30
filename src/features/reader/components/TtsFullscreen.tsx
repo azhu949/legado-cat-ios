@@ -1,7 +1,7 @@
 import {
-  AudioLines,
+  BookOpenCheck,
+  BookOpenText,
   ChevronDown,
-  ChevronRight,
   Gauge,
   ListMusic,
   Moon,
@@ -26,18 +26,19 @@ import { BookCover } from '@/features/bookshelf/components/BookCover';
 import { ReaderCatalogList } from '@/features/reader/components/ReaderCatalogList';
 import { useReaderPanelColors } from '@/features/reader/components/ReaderSettingsControls';
 import type { TtsPage } from '@/features/reader/components/TtsPanel';
+import { TtsVoiceEntry, type VoiceInfo } from '@/features/reader/components/TtsVoice';
 import {
   TtsPlaybackControls,
   type TtsPlaybackProps,
 } from '@/features/reader/components/TtsPlaybackControls';
 import type { ReaderTtsParagraph } from '@/features/reader/tts/useReaderTts';
 import { formatVideoTime } from '@/features/reader/utils/videoSource';
-import { typography } from '@/theme';
+import { TtsScene } from './TtsScene';
 
 interface TtsFullscreenProps extends TtsPlaybackProps {
   book: Book;
   chapters: readonly Chapter[];
-  voice: string;
+  voice: VoiceInfo;
   sleepUntil: number | null;
   musicEnabled: boolean;
   onSettings: (page: TtsPage) => void;
@@ -107,29 +108,53 @@ function Transcript({ paragraphs, paragraph, palette }: TtsFullscreenProps) {
   );
 }
 
-function CoverPages(props: TtsFullscreenProps) {
-  const { book, palette, chapterIndex } = props;
-  const colors = useReaderPanelColors(palette);
-  const { fontScale } = useWindowDimensions();
+function ListeningPages(props: TtsFullscreenProps) {
+  const { book, palette, chapterIndex, chapters, switching, paragraph, onClose } = props;
   const pager = useRef<ComponentRef<typeof ScrollView>>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [page, setPage] = useState(0);
-  const preview = props.switching ? undefined : props.paragraph?.text;
-  // 按可用高度预留固定行数，切换长短段落时封面保持原位。
-  const lineHeight = Math.ceil(styles.previewText.lineHeight * fontScale);
-  const previewPadding = 16;
-  const fittingLines = Math.floor((size.height - previewPadding) / (3 * lineHeight));
-  const previewLines = Math.max(1, Math.min(3, fittingLines));
-  const previewHeight = Math.min(size.height, previewLines * lineHeight + previewPadding);
-  const coverSpace = size.height - 12 - (preview ? previewHeight + styles.coverPage.gap : 0);
-  const coverHeight = Math.max(1, Math.min(coverSpace, size.width * 1.08, 420));
+  const title = chapters[chapterIndex]?.title;
   const go = (next: number) => {
     pager.current?.scrollTo({ x: next * size.width, animated: true });
     setPage(next);
   };
 
   return (
-    <View style={styles.media}>
+    <View style={styles.flex}>
+      <View style={styles.header}>
+        <Pressable
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="收起播放页"
+          style={({ pressed }) => [styles.icon, pressed && styles.pressed]}
+        >
+          <ChevronDown size={26} color={palette.text} />
+        </Pressable>
+        <View style={styles.book}>
+          <View accessibilityElementsHidden style={styles.thumbnail}>
+            <View style={styles.cover}>
+              <BookCover
+                title={book.title}
+                coverUrl={book.coverUrl}
+                width={80}
+                height={112}
+                borderRadius={10}
+              />
+            </View>
+          </View>
+          <AppText
+            variant="headline"
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.4}
+            style={{ color: palette.text, flexShrink: 1 }}
+          >
+            {book.title}
+          </AppText>
+        </View>
+        <View accessible accessibilityLabel="已在书架" style={styles.icon}>
+          <BookOpenCheck size={21} color={palette.text} />
+        </View>
+      </View>
       <View
         style={styles.flex}
         onLayout={({ nativeEvent: { layout } }) =>
@@ -154,46 +179,28 @@ function CoverPages(props: TtsFullscreenProps) {
             <Pressable
               onPress={() => go(1)}
               accessibilityRole="button"
-              accessibilityLabel={preview ? '当前段落，显示本章原文' : '书籍封面，显示本章原文'}
-              accessibilityValue={preview ? { text: preview } : undefined}
-              style={({ pressed }) => [styles.coverPage, size, pressed && styles.pressed]}
+              accessibilityLabel={[title, '显示本章原文'].filter(Boolean).join('，')}
+              accessibilityValue={!switching && paragraph ? { text: paragraph.text } : undefined}
+              style={({ pressed }) => [size, pressed && styles.pressed]}
             >
-              {!preview || coverHeight >= 60 ? (
-                <View style={[styles.cover, { shadowColor: palette.shadow }]}>
-                  <BookCover
-                    title={book.title}
-                    author={book.author ?? undefined}
-                    coverUrl={book.coverUrl}
-                    width={Math.round(coverHeight * 0.72)}
-                    height={coverHeight}
-                    borderRadius={10}
-                  />
-                </View>
-              ) : null}
-              {preview ? (
-                <View
-                  style={[styles.preview, { height: previewHeight, backgroundColor: colors.group }]}
-                >
-                  <AppText
-                    variant="callout"
-                    numberOfLines={previewLines}
-                    style={[styles.previewText, { color: palette.text }]}
-                  >
-                    {preview}
-                  </AppText>
-                  <ChevronRight size={16} color={palette.mutedText} />
-                </View>
-              ) : null}
+              <TtsScene {...props} {...size} title={title} />
             </Pressable>
-            <View style={size}>
-              <Transcript key={chapterIndex} {...props} />
+            <View style={[size, styles.transcript]}>
+              <AppText
+                variant="headline"
+                numberOfLines={1}
+                style={{ color: palette.text, textAlign: 'center' }}
+              >
+                {title || '第 ' + (chapterIndex + 1) + ' 章'}
+              </AppText>
+              {!switching ? <Transcript key={chapterIndex} {...props} /> : null}
             </View>
           </ScrollView>
         ) : null}
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={page ? '切换到封面' : '切换到本章原文'}
+        accessibilityLabel={page ? '切换到朗读页' : '切换到本章原文'}
         onPress={() => go(1 - page)}
         style={styles.dots}
         hitSlop={6}
@@ -203,7 +210,10 @@ function CoverPages(props: TtsFullscreenProps) {
             key={index}
             style={[
               styles.dot,
-              { backgroundColor: palette.text, opacity: index === page ? 0.85 : 0.22 },
+              {
+                backgroundColor: index === page ? palette.accent : palette.separator,
+                width: index === page ? 13 : 5,
+              },
             ]}
           />
         ))}
@@ -220,7 +230,13 @@ function TimerLabel({ until, color }: { until: number | null; color: string }) {
     return () => clearInterval(timer);
   }, [until]);
   return (
-    <AppText variant="caption1" numberOfLines={1} style={{ color, fontVariant: ['tabular-nums'] }}>
+    <AppText
+      variant="caption1"
+      maxFontSizeMultiplier={1.2}
+      adjustsFontSizeToFit
+      numberOfLines={1}
+      style={{ color, fontVariant: ['tabular-nums'] }}
+    >
       {until ? formatVideoTime(Math.ceil((until - now) / 1000)) : '定时'}
     </AppText>
   );
@@ -233,7 +249,7 @@ function Chapters({
   onChapter,
   onDismiss,
 }: TtsFullscreenProps & { onDismiss: () => void }) {
-  const colors = useReaderPanelColors(palette);
+  const colors = useReaderPanelColors(palette, 'tts');
   const insets = useSafeAreaInsets();
   const [keyword, setKeyword] = useState('');
   const [collapsed, setCollapsed] = useState(new Set<string>());
@@ -279,36 +295,23 @@ function Chapters({
   );
 }
 
-/** 与正文共用播放会话。收起只是卸下这一层，设置面板与阅读器复用。 */
+/** 与正文共用播放会话。收起只卸下播放器，继续朗读。 */
 export function TtsFullscreen(props: TtsFullscreenProps) {
-  const {
-    book,
-    chapters,
-    chapterIndex,
-    palette,
-    onClose,
-    rate,
-    sleepUntil,
-    musicEnabled,
-    voice,
-    onSettings,
-    switching,
-  } = props;
+  const { palette, onClose, rate, sleepUntil, musicEnabled, voice, onSettings, switching } = props;
   const insets = useSafeAreaInsets();
-  const { width, height } = useWindowDimensions();
-  const colors = useReaderPanelColors(palette);
+  const { width, height, fontScale } = useWindowDimensions();
+  const colors = useReaderPanelColors(palette, 'tts');
   const [showChapters, setShowChapters] = useState(false);
   const landscape = width > height && width >= 550;
-  const compact = height - insets.top - insets.bottom < 650;
-  const gap = compact ? 8 : 18;
-  const padding = width < 365 ? 14 : 22;
+  const available = height - insets.top - Math.max(8, insets.bottom);
+  const compact = available < (landscape ? 375 : 650) || fontScale > 1.35;
   const actions = [
     { label: '定时', Icon: Moon, enabled: !!sleepUntil, press: () => onSettings('timer') },
     { label: '语速', Icon: Gauge, enabled: rate !== 1, press: () => onSettings('rate') },
     { label: '章节', Icon: ListMusic, enabled: false, press: () => setShowChapters(true) },
     { label: '背景音乐', Icon: Music2, enabled: musicEnabled, press: () => onSettings('bgm') },
+    { label: '原文', Icon: BookOpenText, enabled: false, press: onClose },
   ];
-  const heading = chapters[chapterIndex]?.title || `第 ${chapterIndex + 1} 章`;
 
   return (
     <View
@@ -319,110 +322,74 @@ export function TtsFullscreen(props: TtsFullscreenProps) {
           backgroundColor: palette.background,
           paddingTop: insets.top,
           paddingBottom: Math.max(8, insets.bottom),
-          paddingLeft: Math.max(padding, insets.left),
-          paddingRight: Math.max(padding, insets.right),
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
         },
       ]}
     >
-      <View style={[styles.page, { maxWidth: landscape ? 1000 : 580 }]}>
-        <View style={[styles.info, { gap: compact ? 2 : 6 }, landscape && styles.shortHeader]}>
-          <Pressable
-            onPress={onClose}
-            accessibilityRole="button"
-            accessibilityLabel="收起播放页"
-            style={({ pressed }) => [
-              styles.icon,
-              styles.collapse,
-              landscape && styles.shortCollapse,
-              pressed && styles.pressed,
-            ]}
-          >
-            <ChevronDown size={27} color={palette.text} />
-          </Pressable>
-          <AppText
-            variant={compact ? 'headline' : 'title2'}
-            accessibilityRole="header"
-            numberOfLines={1}
-            style={{ color: palette.text, textAlign: 'center' }}
-          >
-            {heading}
-          </AppText>
-          <AppText variant="subheadline" numberOfLines={1} style={{ color: palette.mutedText }}>
-            {book.title}
-          </AppText>
-        </View>
-        <View style={[styles.flex, { gap }, landscape && styles.columns]}>
-          <CoverPages {...props} />
-          <View style={[styles.player, landscape && styles.column, { gap }]}>
-            <View style={styles.row}>
-              {actions.map(({ label, Icon, enabled, press }) => {
-                const color = enabled ? colors.accent : palette.text;
-                return (
-                  <Pressable
-                    key={label}
-                    accessibilityRole="button"
-                    accessibilityLabel={label}
-                    accessibilityValue={{
-                      text:
-                        label === '语速'
-                          ? `${rate} 倍`
-                          : label === '背景音乐'
-                            ? musicEnabled
-                              ? '已开启'
-                              : '已关闭'
-                            : undefined,
-                    }}
-                    onPress={press}
-                    disabled={switching}
-                    style={({ pressed }) => [
-                      styles.action,
-                      pressed && styles.pressed,
-                      switching && styles.disabled,
-                    ]}
-                  >
-                    <Icon size={22} color={color} />
-                    {label === '定时' ? (
-                      <TimerLabel key={sleepUntil} until={sleepUntil} color={color} />
-                    ) : (
-                      <AppText
-                        variant="caption1"
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        style={{ color }}
-                      >
-                        {label === '语速' && enabled ? `语速 ${rate}×` : label}
-                      </AppText>
-                    )}
-                  </Pressable>
-                );
-              })}
-            </View>
-            <TtsPlaybackControls {...props} />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`朗读音色，${voice}`}
-              onPress={() => onSettings('voice')}
-              disabled={switching}
-              style={({ pressed }) => [
-                styles.voice,
-                { backgroundColor: colors.group },
-                pressed && styles.pressed,
-              ]}
-            >
-              <AudioLines size={19} color={palette.text} />
-              <AppText variant="subheadline" style={{ color: palette.text }}>
-                朗读音色
-              </AppText>
-              <AppText
-                variant="subheadline"
-                numberOfLines={1}
-                style={[styles.flex, { color: palette.mutedText, textAlign: 'right' }]}
-              >
-                {voice}
-              </AppText>
-              <ChevronRight size={16} color={palette.mutedText} />
-            </Pressable>
+      <View style={[styles.page, landscape && styles.columns]}>
+        <ListeningPages {...props} />
+        <View
+          style={[
+            styles.player,
+            landscape && styles.column,
+            { gap: compact ? 6 : 16, paddingHorizontal: width < 365 || landscape ? 14 : 22 },
+          ]}
+        >
+          <TtsPlaybackControls {...props} compact={compact} />
+          <View style={styles.row}>
+            {actions.map(({ label, Icon, enabled, press }) => {
+              const color = enabled ? palette.accent : palette.text;
+              const disabled = switching && label !== '原文';
+              return (
+                <Pressable
+                  key={label}
+                  accessibilityRole="button"
+                  accessibilityLabel={label === '原文' ? '返回原文' : label}
+                  accessibilityValue={{
+                    text:
+                      label === '语速'
+                        ? rate + ' 倍'
+                        : label === '背景音乐'
+                          ? musicEnabled
+                            ? '已开启'
+                            : '已关闭'
+                          : undefined,
+                  }}
+                  accessibilityState={{ disabled }}
+                  onPress={press}
+                  disabled={disabled}
+                  style={({ pressed }) => [
+                    styles.action,
+                    pressed && styles.pressed,
+                    disabled && styles.disabled,
+                  ]}
+                >
+                  <Icon size={21} color={color} />
+                  {label === '定时' ? (
+                    <TimerLabel key={sleepUntil} until={sleepUntil} color={color} />
+                  ) : (
+                    <AppText
+                      variant="caption1"
+                      maxFontSizeMultiplier={1.2}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={{ color }}
+                    >
+                      {label === '语速' && enabled ? rate + '×' : label}
+                    </AppText>
+                  )}
+                </Pressable>
+              );
+            })}
           </View>
+          <TtsVoiceEntry
+            voice={voice}
+            colors={colors}
+            compact={compact || width < 365 || landscape}
+            onPress={() => onSettings('voice')}
+            disabled={switching}
+          />
         </View>
       </View>
       {showChapters ? <Chapters {...props} onDismiss={() => setShowChapters(false)} /> : null}
@@ -432,52 +399,37 @@ export function TtsFullscreen(props: TtsFullscreenProps) {
 
 const styles = StyleSheet.create({
   root: { ...StyleSheet.absoluteFill, zIndex: 30, alignItems: 'center' },
-  page: { flex: 1, width: '100%' },
+  page: { flex: 1, width: '100%', maxWidth: 640 },
+  columns: { flexDirection: 'row', alignItems: 'stretch', maxWidth: 1100 },
   flex: { flex: 1 },
   row: { flexDirection: 'row', alignItems: 'center' },
-  coverPage: { alignItems: 'center', justifyContent: 'center', gap: 16 },
-  preview: {
-    width: '100%',
-    maxWidth: 460,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingLeft: 16,
-    paddingRight: 12,
-    borderRadius: 15,
-  },
-  previewText: { flex: 1, lineHeight: typography.body.lineHeight, letterSpacing: 0.3 },
-  info: { alignItems: 'center', paddingBottom: 10 },
-  icon: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
-  collapse: { alignSelf: 'flex-start', alignItems: 'flex-start' },
-  shortHeader: { paddingHorizontal: 46, paddingBottom: 4 },
-  shortCollapse: { position: 'absolute', left: 0, top: 0 },
-  columns: { flexDirection: 'row', alignItems: 'center' },
-  media: { flex: 1, alignSelf: 'stretch' },
-  cover: { shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.18, shadowRadius: 10 },
-  dots: {
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10 },
+  book: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  thumbnail: {
+    width: 20,
     height: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  cover: { transform: [{ scale: 0.25 }] },
+  icon: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center' },
+  dots: {
+    height: 22,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 7,
+    gap: 6,
     alignSelf: 'center',
     minWidth: 60,
   },
-  dot: { width: 6, height: 6, borderRadius: 3 },
+  dot: { height: 5, borderRadius: 3 },
+  transcript: { paddingHorizontal: 16, paddingTop: 10 },
   textContent: { paddingVertical: 18, paddingHorizontal: 8, gap: 16 },
   paragraph: { fontSize: 19, lineHeight: 32, letterSpacing: 0.4 },
-  player: { width: '100%', alignSelf: 'center', maxWidth: 460 },
-  column: { width: '51%', minWidth: 278 },
-  action: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 50 },
-  voice: {
-    flexDirection: 'row',
-    gap: 8,
-    minHeight: 46,
-    paddingHorizontal: 14,
-    borderRadius: 15,
-    alignItems: 'center',
-  },
+  player: { width: '100%', alignSelf: 'center', maxWidth: 504 },
+  column: { width: '51%', minWidth: 270 },
+  action: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 5, minHeight: 48 },
   pressed: { opacity: 0.52 },
   disabled: { opacity: 0.38 },
   overlay: { flex: 1, justifyContent: 'flex-end', alignItems: 'center' },

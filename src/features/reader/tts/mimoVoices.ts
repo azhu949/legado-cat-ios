@@ -1,6 +1,5 @@
 /** MiMo-V2.5-TTS 的预置音色，中文名称也是接口使用的 Voice ID。 */
 export const MIMO_VOICES = [
-  { id: 'mimo_default', name: 'MiMo 默认（随服务区域）' },
   { id: '冰糖', name: '冰糖（中文女声）' },
   { id: '茉莉', name: '茉莉（中文女声）' },
   { id: '苏打', name: '苏打（中文男声）' },

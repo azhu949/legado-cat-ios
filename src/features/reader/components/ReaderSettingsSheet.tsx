@@ -257,6 +257,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   embeddedPanel: {
+    width: '100%',
     flexShrink: 1,
     overflow: 'hidden',
   },

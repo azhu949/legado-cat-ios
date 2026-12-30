@@ -2,7 +2,7 @@
  * 阅读设置面板的 iOS 风格控件：分组列表、普通行、开关行、步进器、滑块行、分段控件与圆形按钮。
  *
  * 面板跟随阅读主题配色：颜色都由 ReaderPalette 派生（useReaderPanelColors），
- * 不取 App 的浅色/深色主题色，避免面板与正文、玻璃工具栏割裂；强调色、危险色与成功色沿用 App 主题。
+ * 朗读面板使用阅读主题强调色，其余面板沿用 App 强调色。
  */
 
 import { SymbolView } from 'expo-symbols';
@@ -21,6 +21,7 @@ import { RateSlider } from '@/features/reader/components/RateSlider';
 import { useAppTheme } from '@/theme';
 import {
   isDarkReaderBackground,
+  resolveTtsPanelColors,
   withReaderColorAlpha,
   type ReaderPalette,
 } from '@/theme/readerTheme';
@@ -39,6 +40,8 @@ export interface ReaderPanelColors {
   separator: string;
   /** 分组列表底板 */
   group: string;
+  /** 当前章节与音色的底板 */
+  highlight: string;
   /** 控件底色：分段控件轨道、步进器、圆形按钮，也用作按下高亮 */
   control: string;
   /** 分段控件的选中块：浅色主题用纸面色，深色主题用提亮的正文色 */
@@ -52,28 +55,36 @@ export interface ReaderPanelColors {
 }
 
 /** 由阅读配色派生面板颜色 */
-export function useReaderPanelColors(palette: ReaderPalette): ReaderPanelColors {
-  const theme = useAppTheme();
-  const { accent, danger, success } = theme.colors;
+export function useReaderPanelColors(
+  palette: ReaderPalette,
+  mode: 'default' | 'tts' = 'default',
+): ReaderPanelColors {
+  const { accent, danger, success } = useAppTheme().colors;
 
   return useMemo(() => {
     const dark = isDarkReaderBackground(palette.background);
-
+    const colors =
+      mode === 'tts'
+        ? resolveTtsPanelColors(palette)
+        : {
+            dark,
+            text: palette.text,
+            secondary: palette.mutedText,
+            accent,
+            highlight: withReaderColorAlpha(accent, dark ? 0.16 : 0.1),
+            group: withReaderColorAlpha(palette.text, dark ? 0.08 : 0.05),
+            control: withReaderColorAlpha(palette.text, dark ? 0.14 : 0.08),
+            raised: dark ? withReaderColorAlpha(palette.text, 0.3) : palette.background,
+          };
     return {
-      dark,
-      text: palette.text,
-      secondary: palette.mutedText,
+      ...colors,
       separator: palette.separator,
-      group: withReaderColorAlpha(palette.text, dark ? 0.08 : 0.05),
-      control: withReaderColorAlpha(palette.text, dark ? 0.14 : 0.08),
-      raised: dark ? withReaderColorAlpha(palette.text, 0.3) : palette.background,
-      thumb: dark ? palette.text : palette.background,
+      thumb: colors.dark ? colors.text : palette.background,
       shadow: palette.shadow,
-      accent,
       danger,
       success,
     };
-  }, [accent, danger, palette, success]);
+  }, [accent, danger, mode, palette, success]);
 }
 
 interface SettingsGroupProps {
@@ -417,6 +428,7 @@ interface ReaderSegmentedControlProps<T extends string | number> {
   options: readonly ReaderSegmentOption<T>[];
   value: T;
   onChange: (value: T) => void;
+  disabled?: boolean;
   /** 读屏时作为每个选项的前缀 */
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
@@ -428,6 +440,7 @@ export function ReaderSegmentedControl<T extends string | number>({
   options,
   value,
   onChange,
+  disabled = false,
   accessibilityLabel,
   style,
 }: ReaderSegmentedControlProps<T>) {
@@ -440,13 +453,15 @@ export function ReaderSegmentedControl<T extends string | number>({
           <Pressable
             key={String(option.value)}
             onPress={() => onChange(option.value)}
+            disabled={disabled}
             accessibilityRole="button"
             accessibilityLabel={
               accessibilityLabel ? `${accessibilityLabel}：${option.label}` : option.label
             }
-            accessibilityState={{ selected: active }}
+            accessibilityState={{ selected: active, disabled }}
             style={[
               styles.segment,
+              disabled && styles.disabled,
               active && { backgroundColor: colors.raised },
               active && !colors.dark && [styles.segmentShadow, { shadowColor: colors.shadow }],
             ]}
