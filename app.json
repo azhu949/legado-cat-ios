@@ -2,7 +2,7 @@
   "expo": {
     "name": "阅读喵 · LegadoCat",
     "slug": "legado-cat-ios",
-    "version": "0.1.22",
+    "version": "0.1.23",
     "platforms": ["ios"],
     "orientation": "default",
     "icon": "./assets/images/icon.png",
