@@ -1,6 +1,6 @@
 {
   "name": "legado-cat-ios",
-  "version": "0.1.21",
+  "version": "0.1.22",
   "license": "MIT",
   "main": "expo-router/entry",
   "dependencies": {
