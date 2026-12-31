@@ -22,8 +22,12 @@ import {
   frame,
   labelsHidden,
   lineLimit,
+  listRowBackground,
+  listRowSeparatorTint,
   listStyle,
+  scrollContentBackground,
   shapes,
+  tint,
   toggleStyle,
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect } from 'expo-router';
@@ -38,6 +42,7 @@ import { REPLACE_RULE_LIMIT, type ReplaceRule } from '@/services/replaceRules';
 import { exportReplaceRules } from '@/services/ruleExport';
 import { useReplaceRulesStore } from '@/stores/replaceRulesStore';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 
 function compact(value: string, limit: number): string {
@@ -51,7 +56,16 @@ function ruleKey(rule: ReplaceRule) {
 }
 
 export default function ReplaceRulesScreen() {
+  return (
+    <MainPageTheme>
+      <ReplaceRulesContent />
+    </MainPageTheme>
+  );
+}
+
+function ReplaceRulesContent() {
   const theme = useAppTheme();
+  const { colors, layout, spacing } = theme;
   const rules = useReplaceRulesStore((state) => state.rules);
   const loaded = useReplaceRulesStore((state) => state.loaded);
   const load = useReplaceRulesStore((state) => state.load);
@@ -70,6 +84,9 @@ export default function ReplaceRulesScreen() {
   );
 
   const enabledCount = rules.filter((rule) => rule.enabled).length;
+  const caption = (text: string) => (
+    <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>{text}</Text>
+  );
 
   const openCreate = () => {
     if (rules.length >= REPLACE_RULE_LIMIT) {
@@ -109,10 +126,13 @@ export default function ReplaceRulesScreen() {
         ? compact(rule.replacement, 30) || '空白'
         : '删除';
       const summary = `${rule.isRegex ? '正则' : '文本'} · ${compact(rule.pattern, 40)} → ${replacement}`;
-      const size = theme.layout.minTouchTarget;
+      const size = layout.minTouchTarget;
 
       return (
-        <HStack spacing={0}>
+        <HStack
+          spacing={0}
+          modifiers={[listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)]}
+        >
           <Button
             onPress={() => {
               setEditingRule(rule);
@@ -122,7 +142,7 @@ export default function ReplaceRulesScreen() {
           >
             <VStack
               alignment="leading"
-              spacing={theme.spacing.xs}
+              spacing={spacing.xs}
               modifiers={[
                 frame({ minWidth: 0, maxWidth: Infinity, minHeight: size, alignment: 'leading' }),
                 contentShape(shapes.rectangle()),
@@ -131,7 +151,7 @@ export default function ReplaceRulesScreen() {
               <Text
                 modifiers={[
                   lineLimit(1),
-                  foregroundStyle(rule.enabled ? theme.colors.label : theme.colors.secondaryLabel),
+                  foregroundStyle(rule.enabled ? colors.label : colors.secondaryLabel),
                 ]}
               >
                 {title}
@@ -139,7 +159,7 @@ export default function ReplaceRulesScreen() {
               <Text
                 modifiers={[
                   font({ textStyle: 'footnote' }),
-                  foregroundStyle(theme.colors.secondaryLabel),
+                  foregroundStyle(colors.secondaryLabel),
                   lineLimit(1),
                 ]}
               >
@@ -148,26 +168,30 @@ export default function ReplaceRulesScreen() {
             </VStack>
           </Button>
           {rules.length > 1
-            ? ([-1, 1] as const).map((direction) => (
-                <Button
-                  key={direction}
-                  onPress={() => moveRule(rule.id, direction)}
-                  modifiers={[
-                    buttonStyle('plain'),
-                    disabled(direction === -1 ? index === 0 : index === rules.length - 1),
-                    accessibilityLabel(`${direction === -1 ? '上移' : '下移'}规则 ${title}`),
-                  ]}
-                >
-                  <Image
-                    systemName={direction === -1 ? 'chevron.up' : 'chevron.down'}
+            ? ([-1, 1] as const).map((direction) => {
+                const atBoundary = direction === -1 ? index === 0 : index === rules.length - 1;
+                return (
+                  <Button
+                    key={direction}
+                    onPress={() => moveRule(rule.id, direction)}
                     modifiers={[
-                      font({ textStyle: 'subheadline', weight: 'medium' }),
-                      frame({ width: size, height: size }),
-                      contentShape(shapes.rectangle()),
+                      buttonStyle('plain'),
+                      disabled(atBoundary),
+                      accessibilityLabel(`${direction === -1 ? '上移' : '下移'}规则 ${title}`),
                     ]}
-                  />
-                </Button>
-              ))
+                  >
+                    <Image
+                      systemName={direction === -1 ? 'chevron.up' : 'chevron.down'}
+                      color={atBoundary ? colors.tertiaryLabel : colors.accent}
+                      modifiers={[
+                        font({ textStyle: 'subheadline', weight: 'medium' }),
+                        frame({ width: size, height: size }),
+                        contentShape(shapes.rectangle()),
+                      ]}
+                    />
+                  </Button>
+                );
+              })
             : null}
           <Toggle
             label={`启用规则 ${title}`}
@@ -178,13 +202,19 @@ export default function ReplaceRulesScreen() {
         </HStack>
       );
     },
-    [moveRule, rules.length, setRuleEnabled, theme],
+    [colors, layout, moveRule, rules.length, setRuleEnabled, spacing],
   );
 
   return (
     <>
+      <Stack.Screen options={mainPageStackOptions(theme)} />
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="导入或导出规则" disabled={!loaded}>
+        <Stack.Toolbar.Menu
+          icon="ellipsis"
+          tintColor={colors.accent}
+          accessibilityLabel="导入或导出规则"
+          disabled={!loaded}
+        >
           <Stack.Toolbar.MenuAction icon="link" onPress={() => setImportOpen(true)}>
             从地址导入
           </Stack.Toolbar.MenuAction>
@@ -196,38 +226,50 @@ export default function ReplaceRulesScreen() {
             {exportBusy ? '正在导出' : '导出规则'}
           </Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button icon="plus" disabled={!loaded} onPress={openCreate}>
+        <Stack.Toolbar.Button
+          icon="plus"
+          tintColor={colors.accent}
+          disabled={!loaded}
+          onPress={openCreate}
+        >
           新建规则
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
 
       <Host
-        style={{ flex: 1 }}
+        style={{ flex: 1, backgroundColor: colors.background }}
         alignment="center"
         colorScheme={theme.scheme}
-        seedColor={theme.colors.accent}
+        seedColor={colors.accent}
       >
         {!loaded ? (
-          <ProgressView>
-            <Text>正在读取规则</Text>
-          </ProgressView>
+          <ProgressView modifiers={[tint(colors.accent)]}>{caption('正在读取规则')}</ProgressView>
         ) : (
-          <List modifiers={[listStyle('insetGrouped')]}>
+          <List
+            modifiers={[
+              listStyle('insetGrouped'),
+              scrollContentBackground('hidden'),
+              tint(colors.accent),
+            ]}
+          >
             {rules.length === 0 ? (
               <Section
-                title="还没有替换规则"
-                footer={
-                  <Text>
-                    用规则去掉广告、水印或重复的求票文字。也可以从右上角的更多菜单导入规则。
-                  </Text>
-                }
+                header={caption('还没有替换规则')}
+                footer={caption(
+                  '用规则去掉广告、水印或重复的求票文字。也可以从右上角的更多菜单导入规则。',
+                )}
               >
-                <Button label="新建规则" systemImage="plus" onPress={openCreate} />
+                <Button
+                  label="新建规则"
+                  systemImage="plus"
+                  onPress={openCreate}
+                  modifiers={[listRowBackground(colors.fill)]}
+                />
               </Section>
             ) : (
               <Section
-                title={`已启用 ${enabledCount} 条，共 ${rules.length} 条`}
-                footer={<Text>规则按顺序执行，只影响阅读时的显示，不改动缓存正文。</Text>}
+                header={caption(`已启用 ${enabledCount} 条，共 ${rules.length} 条`)}
+                footer={caption('规则按顺序执行，只影响阅读时的显示，不改动缓存正文。')}
               >
                 <List.ForEach data={rules} keyExtractor={ruleKey}>
                   {renderRule}

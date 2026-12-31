@@ -13,6 +13,7 @@ import {
   type RssFavoriteArticle,
 } from '@/services/rssFavorites';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 
 /**
@@ -23,6 +24,14 @@ import { getErrorMessage } from '@/utils/errors';
  */
 
 export default function RssFavoritesScreen() {
+  return (
+    <MainPageTheme accentOnFill>
+      <RssFavoritesContent />
+    </MainPageTheme>
+  );
+}
+
+function RssFavoritesContent() {
   const theme = useAppTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();

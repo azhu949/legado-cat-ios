@@ -16,6 +16,8 @@ import {
   foregroundStyle,
   frame,
   lineLimit,
+  listRowBackground,
+  listRowSeparatorTint,
   listStyle,
   multilineTextAlignment,
   onAppear,
@@ -23,6 +25,7 @@ import {
   refreshable,
   scrollContentBackground,
   scrollDismissesKeyboard,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack } from 'expo-router';
 import { useCallback } from 'react';
@@ -38,6 +41,7 @@ import { SourceEmptyState } from '@/features/source/components/SourceEmptyState'
 import type { RssArticle } from '@/services/rss';
 import type { RssSource } from '@/services/rssSources';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
 function rowKey(items: RssArticle[]) {
@@ -45,7 +49,16 @@ function rowKey(items: RssArticle[]) {
 }
 
 export default function RssScreen() {
+  return (
+    <MainPageTheme accentOnFill>
+      <RssContent />
+    </MainPageTheme>
+  );
+}
+
+function RssContent() {
   const theme = useAppTheme();
+  const { colors } = theme;
   const screen = useRssScreen();
   const {
     openLogin,
@@ -81,16 +94,25 @@ export default function RssScreen() {
 
   return (
     <>
+      <Stack.Screen options={mainPageStackOptions(theme)} />
       <Stack.Toolbar placement="right">
         {openLogin ? (
-          <Stack.Toolbar.Button icon="person.crop.circle" onPress={openLogin}>
+          <Stack.Toolbar.Button
+            icon="person.crop.circle"
+            tintColor={colors.accent}
+            onPress={openLogin}
+          >
             登录当前订阅源
           </Stack.Toolbar.Button>
         ) : null}
-        <Stack.Toolbar.Button icon="star" onPress={openFavorites}>
+        <Stack.Toolbar.Button icon="star" tintColor={colors.accent} onPress={openFavorites}>
           收藏文章
         </Stack.Toolbar.Button>
-        <Stack.Toolbar.Button icon="slider.horizontal.3" onPress={openSources}>
+        <Stack.Toolbar.Button
+          icon="slider.horizontal.3"
+          tintColor={colors.accent}
+          onPress={openSources}
+        >
           管理订阅源
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
@@ -146,7 +168,7 @@ export default function RssScreen() {
               style={{ flex: 1 }}
               alignment="center"
               colorScheme={theme.scheme}
-              seedColor={theme.colors.accent}
+              seedColor={colors.accent}
             >
               {status ? (
                 <ContentUnavailableView
@@ -154,10 +176,11 @@ export default function RssScreen() {
                   title={status.title}
                   description={status.description}
                   actions={<Button label={status.actionLabel} onPress={status.onAction} />}
+                  modifiers={[foregroundStyle(colors.label), tint(colors.accent)]}
                 />
               ) : (
-                <ProgressView>
-                  <Text>正在读取订阅源</Text>
+                <ProgressView modifiers={[tint(colors.accent)]}>
+                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>正在读取订阅源</Text>
                 </ProgressView>
               )}
             </Host>
@@ -205,6 +228,7 @@ function ArticleList({
   );
   const hasArticles = rows.length > 0;
   const centered = frame({ maxWidth: Infinity, minHeight: layout.minTouchTarget });
+  const row = [listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)];
 
   return (
     // iOS 18 以前没有滚动阶段回调，滑动后由分页按钮出现时触发预加载。
@@ -217,6 +241,7 @@ function ArticleList({
           modifiers={[
             listStyle('insetGrouped'),
             scrollContentBackground('hidden'),
+            tint(colors.accent),
             scrollDismissesKeyboard('immediately'),
             refreshable(refresh),
             onScrollPhaseChange((phase, geometry) => {
@@ -237,7 +262,11 @@ function ArticleList({
             header={
               <HStack spacing={spacing.md}>
                 <Text
-                  modifiers={[lineLimit(1), frame({ maxWidth: Infinity, alignment: 'leading' })]}
+                  modifiers={[
+                    foregroundStyle(colors.secondaryLabel),
+                    lineLimit(1),
+                    frame({ maxWidth: Infinity, alignment: 'leading' }),
+                  ]}
                 >
                   {source.sourceName || source.sourceUrl}
                 </Text>
@@ -255,7 +284,10 @@ function ArticleList({
             }
           >
             {visibleError ? (
-              <VStack spacing={spacing.sm} modifiers={[centered, multilineTextAlignment('center')]}>
+              <VStack
+                spacing={spacing.sm}
+                modifiers={[...row, centered, multilineTextAlignment('center')]}
+              >
                 <Text modifiers={[font({ textStyle: 'footnote' }), foregroundStyle(colors.danger)]}>
                   {visibleError}
                 </Text>
@@ -276,12 +308,15 @@ function ArticleList({
                 {renderRow}
               </List.ForEach>
             ) : articleLoading ? (
-              <ProgressView modifiers={[centered]}>
-                <Text>正在加载文章</Text>
+              <ProgressView modifiers={[...row, centered]}>
+                <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>正在加载文章</Text>
               </ProgressView>
             ) : !visibleError ? (
-              <VStack spacing={spacing.xs} modifiers={[centered, multilineTextAlignment('center')]}>
-                <Text>这个订阅源暂时没有文章</Text>
+              <VStack
+                spacing={spacing.xs}
+                modifiers={[...row, centered, multilineTextAlignment('center')]}
+              >
+                <Text modifiers={[foregroundStyle(colors.label)]}>这个订阅源暂时没有文章</Text>
                 <Text
                   modifiers={[
                     font({ textStyle: 'footnote' }),
@@ -293,12 +328,15 @@ function ArticleList({
               </VStack>
             ) : null}
             {loadingMore ? (
-              <ProgressView modifiers={[centered, accessibilityLabel('正在加载更多文章')]} />
+              <ProgressView
+                modifiers={[...row, centered, accessibilityLabel('正在加载更多文章')]}
+              />
             ) : hasArticles && !refreshing ? (
               hasMore ? (
                 <Button
                   onPress={loadMore}
                   modifiers={[
+                    ...row,
                     buttonStyle('borderless'),
                     accessibilityLabel('加载更多文章'),
                     onAppear(preloadMore),
@@ -309,6 +347,7 @@ function ArticleList({
               ) : (
                 <Text
                   modifiers={[
+                    ...row,
                     centered,
                     font({ textStyle: 'footnote' }),
                     foregroundStyle(colors.secondaryLabel),

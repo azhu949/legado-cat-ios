@@ -13,6 +13,7 @@ import { parseTxtChapters } from '@/features/local-books/txt/parser';
 import { scheduleChapterCacheLimitCleanup } from '@/services/chapterCacheLimit';
 import { planChapterContentPatch } from '@/services/chapterExtras';
 import { fetchOnlineChapter } from '@/services/onlineBook';
+import { invalidateStorageOverview } from '@/services/storage';
 import { loadTxtTocRules } from '@/services/txtTocRules';
 import { AppError, getErrorMessage, toAppError } from '@/utils/errors';
 
@@ -57,6 +58,8 @@ export async function saveChapterEdit(chapterId: string, content: string): Promi
     await withRepositories((repositories) =>
       repositories.chapters.saveContent(chapterId, content, { editedByUser: true }),
     );
+    // 手改后的在线正文不再计入可清理章节。
+    invalidateStorageOverview();
   } catch (error) {
     if (error instanceof AppError) {
       throw error;
@@ -157,6 +160,7 @@ export async function restoreChapterContent(input: RestoreChapterInput): Promise
           overwriteEdited: true,
         }),
       );
+      invalidateStorageOverview();
 
       return parsed.content;
     }

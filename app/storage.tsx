@@ -3,7 +3,6 @@ import {
   Button,
   Form,
   Host,
-  Label,
   LabeledContent,
   List,
   NavigationStack,
@@ -13,97 +12,96 @@ import {
   Text,
   Toolbar,
   ToolbarItem,
-  VStack,
 } from '@expo/ui/swift-ui';
 import {
+  background,
   disabled,
-  font,
   foregroundStyle,
+  listRowBackground,
+  listRowSeparatorTint,
   listStyle,
+  monospacedDigit,
   navigationBarTitleDisplayMode,
   navigationTitle,
   pickerStyle,
   preferredColorScheme,
+  presentationBackground,
   presentationDetents,
   presentationDragIndicator,
+  scrollContentBackground,
   tag,
   textSelection,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import * as Clipboard from 'expo-clipboard';
-import { useState, type ComponentProps } from 'react';
+import { Stack } from 'expo-router';
+import { useState, type ReactNode } from 'react';
 import { Alert } from 'react-native';
 
+import { StorageUsage, UsageItem } from '@/features/storage/StorageUsage';
 import {
   LIMIT_DEFAULT_NOTE,
   LIMIT_NOTE,
-  STORAGE_NOTE,
   TABLES_NOTE,
   USER_DATA_NOTE,
   useStorageScreen,
 } from '@/features/storage/useStorageScreen';
 import { CHAPTER_CACHE_LIMIT_OPTIONS } from '@/services/chapterCacheLimit';
 import type { StorageTableStat } from '@/services/storage';
-import { useAppStore } from '@/stores/appStore';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 import { formatFileSize } from '@/utils/format';
 
-const usageSymbols = {
-  database: 'cylinder',
-  bookFiles: 'books.vertical',
-  covers: 'photo',
-  fonts: 'textformat',
-  tts: 'waveform',
-  sourceFiles: 'arrow.down.doc',
-  backups: 'archivebox',
-  web: 'globe',
-} as const;
+const helpSections = [
+  {
+    title: '一键清理',
+    text: '清理在线书正文缓存、朗读音频、书源文件和网页缓存，并删除旧的本地备份。最新一份本地备份会保留。',
+  },
+  { title: '正文缓存上限', text: `${LIMIT_DEFAULT_NOTE}\n${LIMIT_NOTE}` },
+  { title: '书籍与字体', text: USER_DATA_NOTE },
+  { title: '整理数据库', text: TABLES_NOTE },
+];
 
-const cleanupSymbols = {
-  chapter: 'doc.text',
-  tts: 'waveform',
-  sourceFiles: 'arrow.down.doc',
-  backups: 'trash',
-  web: 'globe',
-} as const;
-
-function StorageLabel({
-  symbol,
-  title,
-  subtitle,
-}: {
-  symbol: ComponentProps<typeof Label>['systemImage'];
-  title: string;
-  subtitle: string;
-}) {
-  const theme = useAppTheme();
+function StorageTables({ tables }: { tables: StorageTableStat[] }) {
+  const { colors } = useAppTheme();
   return (
-    <Label systemImage={symbol}>
-      <VStack alignment="leading" spacing={theme.spacing.xxs}>
-        <Text>{title}</Text>
-        <Text
-          modifiers={[
-            font({ textStyle: 'footnote' }),
-            foregroundStyle(theme.colors.secondaryLabel),
-          ]}
+    <Section
+      footer={<Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>{TABLES_NOTE}</Text>}
+    >
+      {tables.map((table) => (
+        <LabeledContent
+          key={table.name}
+          label={<Text modifiers={[foregroundStyle(colors.label)]}>{table.label}</Text>}
+          modifiers={[listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)]}
         >
-          {subtitle}
-        </Text>
-      </VStack>
-    </Label>
+          <Text
+            modifiers={[
+              foregroundStyle(colors.secondaryLabel),
+              monospacedDigit(),
+              textSelection(true),
+            ]}
+          >
+            {`${table.rows} 行`}
+          </Text>
+        </LabeledContent>
+      ))}
+    </Section>
   );
 }
 
-function StorageTables({
-  tables,
-  message,
+function StorageSheet({
+  title,
+  message = '',
   onClose,
+  children,
 }: {
-  tables: StorageTableStat[];
-  message: string;
+  title: string;
+  message?: string;
   onClose: () => void;
+  children: ReactNode;
 }) {
-  const theme = useAppTheme();
+  const { colors, scheme } = useAppTheme();
   const [copied, setCopied] = useState(false);
 
   const copy = async () => {
@@ -120,25 +118,30 @@ function StorageTables({
   return (
     <NavigationStack
       modifiers={[
-        preferredColorScheme(theme.scheme),
+        preferredColorScheme(scheme),
+        presentationBackground(colors.background),
+        tint(colors.accent),
         presentationDetents(['medium', 'large']),
         presentationDragIndicator('visible'),
       ]}
     >
       <Toolbar>
-        <Form modifiers={[navigationTitle('数据表行数'), navigationBarTitleDisplayMode('inline')]}>
-          <Section footer={<Text>{TABLES_NOTE}</Text>}>
-            {tables.map((table) => (
-              <LabeledContent key={table.name} label={table.label}>
-                <Text modifiers={[textSelection(true)]}>{`${table.rows} 行`}</Text>
-              </LabeledContent>
-            ))}
-          </Section>
+        <Form
+          modifiers={[
+            navigationTitle(title),
+            navigationBarTitleDisplayMode('inline'),
+            scrollContentBackground('hidden'),
+            background(colors.background),
+          ]}
+        >
+          {children}
         </Form>
         <Toolbar.Content>
-          <ToolbarItem placement="topBarLeading">
-            <Button label={copied ? '已复制' : '复制'} onPress={() => void copy()} />
-          </ToolbarItem>
+          {message ? (
+            <ToolbarItem placement="topBarLeading">
+              <Button label={copied ? '已复制' : '复制'} onPress={() => void copy()} />
+            </ToolbarItem>
+          ) : null}
           <ToolbarItem placement="confirmationAction">
             <Button label="完成" onPress={onClose} />
           </ToolbarItem>
@@ -149,131 +152,112 @@ function StorageTables({
 }
 
 export default function StorageScreen() {
+  return (
+    <MainPageTheme accentOnFill>
+      <StorageContent />
+    </MainPageTheme>
+  );
+}
+
+function StorageContent() {
   const theme = useAppTheme();
-  const status = useAppStore((state) => state.bootstrapStatus);
-  const database = useAppStore((state) => state.databaseInfo);
-  const databaseSummary =
-    status === 'ready'
-      ? database
-        ? `已就绪 · ${database.tableCount} 张表`
-        : '当前平台未启用'
-      : status === 'error'
-        ? '初始化失败'
-        : '初始化中';
-  const {
-    overview,
-    loadError,
-    refresh,
-    busy,
-    usageRows,
-    cleanupRows,
-    cacheLimitBytes,
-    handleSelectCacheLimit,
-    handleClearAll,
-    tablesOpen,
-    setTablesOpen,
-    tablesMessage,
-    handleVacuum,
-  } = useStorageScreen();
+  const { colors } = theme;
+  const [helpOpen, setHelpOpen] = useState(false);
+  const state = useStorageScreen();
+  const { overview, busy, cacheLimitBytes, tablesOpen, setTablesOpen } = state;
+  const cache = overview?.chapterCache;
+  const note = [foregroundStyle(colors.secondaryLabel)];
+  const row = [listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)];
 
   return (
-    <Host style={{ flex: 1 }} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
-      <List modifiers={[listStyle('insetGrouped')]}>
-        <Section title="应用已用空间" footer={<Text>{STORAGE_NOTE}</Text>}>
-          {overview ? (
-            <Text modifiers={[font({ textStyle: 'largeTitle', weight: 'semibold' })]}>
-              {formatFileSize(overview.totalBytes)}
-            </Text>
-          ) : !loadError ? (
-            <ProgressView>
-              <Text>正在统计存储占用</Text>
-            </ProgressView>
-          ) : null}
-          {loadError ? <Text>{loadError}</Text> : null}
-          {loadError ? (
-            <Button
-              label="重试"
-              systemImage="arrow.clockwise"
-              onPress={() => void refresh()}
-              modifiers={[disabled(!!busy)]}
-            />
-          ) : null}
-        </Section>
-        {overview ? (
-          <Section title="占用明细">
-            {usageRows.map(({ id, title, subtitle, trailing }) => (
-              <LabeledContent
-                key={id}
-                label={<StorageLabel symbol={usageSymbols[id]} title={title} subtitle={subtitle} />}
-              >
-                <Text>{trailing}</Text>
-              </LabeledContent>
-            ))}
-          </Section>
-        ) : null}
-        <Section title="自动清理" footer={<Text>{`${LIMIT_DEFAULT_NOTE}\n${LIMIT_NOTE}`}</Text>}>
-          <Picker
-            label="正文缓存上限"
-            selection={cacheLimitBytes}
-            onSelectionChange={handleSelectCacheLimit}
-            modifiers={[pickerStyle('menu'), disabled(!!busy)]}
-          >
-            {CHAPTER_CACHE_LIMIT_OPTIONS.map(({ bytes, label }) => (
-              <Text key={bytes} modifiers={[tag(bytes)]}>
-                {label}
+    <>
+      <Stack.Screen options={mainPageStackOptions(theme)} />
+      <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Button
+          icon="info.circle"
+          accessibilityLabel="存储与清理说明"
+          tintColor={colors.accent}
+          onPress={() => setHelpOpen(true)}
+        />
+      </Stack.Toolbar>
+      <Host
+        style={{
+          flex: 1,
+          alignSelf: 'center',
+          width: '100%',
+          maxWidth: theme.layout.maxContentWidth,
+          backgroundColor: colors.background,
+        }}
+        colorScheme={theme.scheme}
+        seedColor={colors.accent}
+      >
+        <List
+          modifiers={[
+            listStyle('insetGrouped'),
+            scrollContentBackground('hidden'),
+            tint(colors.accent),
+          ]}
+        >
+          <StorageUsage state={state} />
+          <Section
+            header={<Text modifiers={note}>正文缓存</Text>}
+            footer={
+              <Text modifiers={note}>
+                {cacheLimitBytes === 0
+                  ? '已关闭自动清理，现有缓存会保留。'
+                  : '超出上限时，优先清理最早缓存的在线书章节。'}
               </Text>
-            ))}
-          </Picker>
-          {busy === 'limit' ? (
-            <ProgressView>
-              <Text>正在应用缓存上限</Text>
-            </ProgressView>
-          ) : null}
-        </Section>
-        <Section title="清理" footer={<Text>{USER_DATA_NOTE}</Text>}>
-          {cleanupRows.map(({ id, title, subtitle, trailing, onPress }) => (
-            <Button key={id} onPress={onPress} modifiers={[disabled(!!busy || !onPress)]}>
-              <StorageLabel
-                symbol={cleanupSymbols[id]}
-                title={busy === id ? `${title}（处理中）` : title}
-                subtitle={trailing ? `${trailing} · ${subtitle}` : subtitle}
+            }
+          >
+            {cache ? (
+              <UsageItem
+                title="在线书正文"
+                detail={`${cache.books} 本 · ${cache.chapters} 章 · ${formatFileSize(cache.bytes)}`}
+                value={busy === 'chapter' ? '清理中' : '清理'}
+                onPress={state.handleClearChapterCache}
+                inactive={!!busy || cache.chapters === 0}
               />
-            </Button>
-          ))}
-          <Button
-            label={busy === 'all' ? '正在清理' : '一键清理'}
-            systemImage="eraser"
-            role="destructive"
-            onPress={handleClearAll}
-            modifiers={[disabled(!!busy || !overview)]}
-          />
-        </Section>
-        <Section title="数据库" footer={<Text>整理数据库会回收删除数据后留下的空闲页。</Text>}>
-          <LabeledContent label={<Label title="本地数据库" systemImage="cylinder" />}>
-            <Text>{databaseSummary}</Text>
-          </LabeledContent>
-          <Button onPress={() => setTablesOpen(true)} modifiers={[disabled(!overview || !!busy)]}>
-            <LabeledContent label={<Label title="数据表行数" systemImage="tablecells" />}>
-              <Text>{overview ? `${overview.database.tables.length} 项` : '—'}</Text>
-            </LabeledContent>
-          </Button>
-          <Button
-            label={busy === 'vacuum' ? '正在整理数据库' : '整理数据库'}
-            systemImage="wrench.and.screwdriver"
-            onPress={handleVacuum}
-            modifiers={[disabled(!!busy)]}
-          />
-        </Section>
-      </List>
-      {overview ? (
-        <BottomSheet isPresented={tablesOpen} onIsPresentedChange={setTablesOpen}>
-          <StorageTables
-            tables={overview.database.tables}
-            message={tablesMessage}
-            onClose={() => setTablesOpen(false)}
-          />
+            ) : null}
+            <Picker
+              label={<Text modifiers={[foregroundStyle(colors.label)]}>正文缓存上限</Text>}
+              selection={cacheLimitBytes}
+              onSelectionChange={state.handleSelectCacheLimit}
+              modifiers={[...row, pickerStyle('menu'), tint(colors.accent), disabled(!!busy)]}
+            >
+              {CHAPTER_CACHE_LIMIT_OPTIONS.map(({ bytes, label }) => (
+                <Text key={bytes} modifiers={[tag(bytes)]}>
+                  {label}
+                </Text>
+              ))}
+            </Picker>
+            {busy === 'limit' ? (
+              <ProgressView modifiers={[...row, tint(colors.accent)]}>
+                <Text modifiers={note}>正在应用缓存上限</Text>
+              </ProgressView>
+            ) : null}
+          </Section>
+        </List>
+        <BottomSheet isPresented={helpOpen} onIsPresentedChange={setHelpOpen}>
+          <StorageSheet title="存储与清理说明" onClose={() => setHelpOpen(false)}>
+            {helpSections.map(({ title, text }) => (
+              <Section key={title} header={<Text modifiers={note}>{title}</Text>}>
+                <Text modifiers={[...row, foregroundStyle(colors.label)]}>{text}</Text>
+              </Section>
+            ))}
+          </StorageSheet>
         </BottomSheet>
-      ) : null}
-    </Host>
+        {overview ? (
+          <BottomSheet isPresented={tablesOpen} onIsPresentedChange={setTablesOpen}>
+            <StorageSheet
+              title="数据表行数"
+              message={state.tablesMessage}
+              onClose={() => setTablesOpen(false)}
+            >
+              <StorageTables tables={overview.database.tables} />
+            </StorageSheet>
+          </BottomSheet>
+        ) : null}
+      </Host>
+    </>
   );
 }

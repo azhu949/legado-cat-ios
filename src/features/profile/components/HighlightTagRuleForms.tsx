@@ -13,11 +13,13 @@ import {
   Toolbar,
   ToolbarItem,
   useNativeState,
+  type TextFieldProps,
 } from '@expo/ui/swift-ui';
 import {
   accessibilityAddTraits,
   accessibilityLabel,
   autocorrectionDisabled,
+  background,
   buttonStyle,
   contentShape,
   disabled,
@@ -25,10 +27,14 @@ import {
   frame,
   interactiveDismissDisabled,
   lineLimit,
+  listRowBackground,
+  listRowSeparatorTint,
   navigationBarTitleDisplayMode,
   navigationTitle,
   preferredColorScheme,
+  presentationBackground,
   presentationDragIndicator,
+  scrollContentBackground,
   scrollDismissesKeyboard,
   shapes,
   textInputAutocapitalization,
@@ -48,7 +54,7 @@ import {
   type HighlightTagRule,
 } from '@/services/highlightTagRules';
 import { useHighlightTagRulesStore } from '@/stores/highlightTagRulesStore';
-import { useAppTheme } from '@/theme';
+import { useAppTheme, type ThemeColors } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
 
 const INPUT_MODIFIERS = [textInputAutocapitalization('never'), autocorrectionDisabled(true)];
@@ -58,6 +64,52 @@ export function showRuleLimitAlert() {
   Alert.alert(
     '规则已达上限',
     `最多支持 ${HIGHLIGHT_TAG_RULE_LIMIT} 条高亮标签规则，请先删除不用的规则。`,
+  );
+}
+
+export function HighlightTagRuleSection({
+  title,
+  footer,
+  error = false,
+  children,
+}: {
+  title: string;
+  footer?: string;
+  error?: boolean;
+  children: ReactNode;
+}) {
+  const { colors } = useAppTheme();
+  return (
+    <Section
+      header={<Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>{title}</Text>}
+      footer={
+        footer ? (
+          <Text modifiers={[foregroundStyle(error ? colors.danger : colors.secondaryLabel)]}>
+            {footer}
+          </Text>
+        ) : undefined
+      }
+    >
+      {children}
+    </Section>
+  );
+}
+
+function formRow(colors: ThemeColors) {
+  return [listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)];
+}
+
+function RuleTextField({ placeholder, modifiers = [], ...props }: TextFieldProps) {
+  const { colors } = useAppTheme();
+  return (
+    <TextField
+      {...props}
+      modifiers={[...formRow(colors), foregroundStyle(colors.label), ...modifiers]}
+    >
+      <TextField.Placeholder>
+        <Text modifiers={[foregroundStyle(colors.tertiaryLabel)]}>{placeholder}</Text>
+      </TextField.Placeholder>
+    </TextField>
   );
 }
 
@@ -80,13 +132,14 @@ function RuleForm({
   onClose,
   children,
 }: RuleFormProps) {
-  const theme = useAppTheme();
+  const { colors, scheme } = useAppTheme();
 
   return (
     <NavigationStack
       modifiers={[
-        preferredColorScheme(theme.scheme),
-        tint(theme.colors.accent),
+        preferredColorScheme(scheme),
+        tint(colors.accent),
+        presentationBackground(colors.background),
         presentationDragIndicator('visible'),
         interactiveDismissDisabled(busy),
       ]}
@@ -96,6 +149,8 @@ function RuleForm({
           modifiers={[
             navigationTitle(title),
             navigationBarTitleDisplayMode('inline'),
+            scrollContentBackground('hidden'),
+            background(colors.background),
             scrollDismissesKeyboard('interactively'),
             disabled(busy),
           ]}
@@ -108,7 +163,7 @@ function RuleForm({
           </ToolbarItem>
           <ToolbarItem placement="confirmationAction">
             {busy ? (
-              <ProgressView modifiers={[accessibilityLabel('正在导入规则')]} />
+              <ProgressView modifiers={[tint(colors.accent), accessibilityLabel('正在导入规则')]} />
             ) : (
               <Button label={action} onPress={onSubmit} modifiers={[disabled(!canSubmit)]} />
             )}
@@ -120,10 +175,10 @@ function RuleForm({
 }
 
 function ColorPresets({ value, onSelect }: { value: string; onSelect: (value: string) => void }) {
-  const { layout, typography } = useAppTheme();
+  const { colors, layout, typography } = useAppTheme();
 
   return (
-    <Grid horizontalSpacing={0} verticalSpacing={0}>
+    <Grid horizontalSpacing={0} verticalSpacing={0} modifiers={formRow(colors)}>
       {Array.from(
         { length: Math.ceil(HIGHLIGHT_TAG_COLORS.length / PALETTE_COLUMNS) },
         (_, row) => {
@@ -231,38 +286,36 @@ export function HighlightTagRuleEditor({ rule, onClose }: EditorProps) {
       onSubmit={save}
       onClose={onClose}
     >
-      <Section title="规则名称">
-        <TextField
+      <HighlightTagRuleSection title="规则名称">
+        <RuleTextField
           text={nameInput}
           placeholder="选填，例如作者批注"
           modifiers={[accessibilityLabel('规则名称')]}
         />
-      </Section>
-      <Section
+      </HighlightTagRuleSection>
+      <HighlightTagRuleSection
         title="高亮标签"
+        error={tagError}
         footer={
-          <Text modifiers={tagError ? [foregroundStyle(colors.danger)] : []}>
-            {tagError
-              ? '只支持标签名或“标签名.class”，例如 span.em。'
-              : '填 i 可匹配所有 i 标签。填 span.em 只匹配带 em 类的 span 标签。'}
-          </Text>
+          tagError
+            ? '只支持标签名或“标签名.class”，例如 span.em。'
+            : '填 i 可匹配所有 i 标签。填 span.em 只匹配带 em 类的 span 标签。'
         }
       >
-        <TextField
+        <RuleTextField
           text={tagInput}
           placeholder="例如 i、em、span.em"
           onTextChange={setTag}
           modifiers={[...INPUT_MODIFIERS, accessibilityLabel('高亮标签')]}
         />
-      </Section>
-      <Section
+      </HighlightTagRuleSection>
+      <HighlightTagRuleSection
         title="颜色"
+        error={!validColor}
         footer={
-          <Text modifiers={validColor ? [] : [foregroundStyle(colors.danger)]}>
-            {validColor
-              ? '支持 #RGB、#RRGGBB、rgb() 和 rgba()。'
-              : '颜色写法有误，请输入 #RGB、#RRGGBB、rgb() 或 rgba()。'}
-          </Text>
+          validColor
+            ? '支持 #RGB、#RRGGBB、rgb() 和 rgba()。'
+            : '颜色写法有误，请输入 #RGB、#RRGGBB、rgb() 或 rgba()。'
         }
       >
         <ColorPresets value={color.trim()} onSelect={selectColor} />
@@ -271,17 +324,24 @@ export function HighlightTagRuleEditor({ rule, onClose }: EditorProps) {
           selection={validColor ? color.trim() : DEFAULT_HIGHLIGHT_TAG_COLOR}
           supportsOpacity={false}
           onSelectionChange={selectColor}
+          modifiers={[...formRow(colors), foregroundStyle(colors.label)]}
         />
-        <TextField
+        <RuleTextField
           text={colorInput}
           placeholder={DEFAULT_HIGHLIGHT_TAG_COLOR}
           onTextChange={setColor}
           modifiers={[...INPUT_MODIFIERS, accessibilityLabel('颜色值')]}
         />
-      </Section>
+      </HighlightTagRuleSection>
       {rule ? (
         <Section>
-          <Button label="删除规则" role="destructive" systemImage="trash" onPress={confirmDelete} />
+          <Button
+            label="删除规则"
+            role="destructive"
+            systemImage="trash"
+            onPress={confirmDelete}
+            modifiers={[...formRow(colors), foregroundStyle(colors.danger)]}
+          />
         </Section>
       ) : null}
     </RuleForm>
@@ -360,13 +420,11 @@ export function HighlightTagRuleImportSheet({
         onClose={() => onIsPresentedChange(false)}
         onSubmit={handleImport}
       >
-        <Section
+        <HighlightTagRuleSection
           title="规则地址或 JSON"
-          footer={
-            <Text>{`支持 HTTP 或 HTTPS 地址，也可以粘贴 JSON 数组。可用字段为 tag（或 tags 数组）、name、color、enable。最多保存 ${HIGHLIGHT_TAG_RULE_LIMIT} 条规则。`}</Text>
-          }
+          footer={`支持 HTTP 或 HTTPS 地址，也可以粘贴 JSON 数组。可用字段为 tag（或 tags 数组）、name、color、enable。最多保存 ${HIGHLIGHT_TAG_RULE_LIMIT} 条规则。`}
         >
-          <TextField
+          <RuleTextField
             text={input}
             axis="vertical"
             placeholder="粘贴规则地址或 JSON 数组"
@@ -377,7 +435,7 @@ export function HighlightTagRuleImportSheet({
               lineLimit({ min: 5, max: 12 }),
             ]}
           />
-        </Section>
+        </HighlightTagRuleSection>
       </RuleForm>
     </BottomSheet>
   );

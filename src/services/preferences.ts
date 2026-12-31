@@ -48,10 +48,12 @@ import {
 /**
  * 用户偏好持久化。
  *
- * 阅读设置与书架偏好统一以 JSON 写入 app_settings，
+ * 应用外观、阅读设置与书架偏好统一以 JSON 写入 app_settings，
  * 不新增表或字段，避免开发期升级数据库文件导致书架数据丢失。
  */
 
+export const THEME_MODE_ORDER = ['system', 'light', 'dark'] as const;
+export type ThemeMode = (typeof THEME_MODE_ORDER)[number];
 export type PersistedReaderMode = 'scroll' | 'slide' | 'simulation' | 'cover';
 export type PersistedReaderTheme =
   'paper' | 'sepia' | 'night' | 'green' | 'wechat' | 'blue' | 'purple' | 'brown' | 'ink' | 'custom';
@@ -229,6 +231,7 @@ export interface PersistedBookshelfPreferences {
   sortCustomized: boolean;
 }
 
+const THEME_MODE_KEY = 'preferences.appearance';
 const READER_SETTINGS_KEY = 'preferences.reader';
 const BOOKSHELF_PREFERENCES_KEY = 'preferences.bookshelf';
 const WRITE_DEBOUNCE_MS = 250;
@@ -683,29 +686,49 @@ export async function saveBookshelfPreferences(
   }
 }
 
-let shelfSaveChain: Promise<void> = Promise.resolve();
-let shelfSaveGeneration = 0;
+export async function loadThemeMode(): Promise<ThemeMode | null> {
+  try {
+    const { settings } = createRepositories(await getDatabase());
+    const mode = parseJson(await settings.get(THEME_MODE_KEY))?.mode;
+    return isOneOf(THEME_MODE_ORDER, mode) ? mode : null;
+  } catch {
+    return null;
+  }
+}
+
+let preferenceSaveChain: Promise<void> = Promise.resolve();
+let preferenceSaveGeneration = 0;
 
 /**
- * 书架视图、排序与收藏筛选变化后立即排队写入。
+ * 应用外观与书架偏好变化后立即排队写入。
  *
  * 数据很小且改动不频繁，不再做防抖：避免用户改完偏好后马上退出应用，
  * 定时器还没触发就丢失。按调用顺序串行写入，保证最后一次改动落盘。
  */
+function queuePreferenceSave(save: () => Promise<void>): void {
+  const generation = preferenceSaveGeneration;
+  preferenceSaveChain = preferenceSaveChain
+    .then(() => {
+      if (generation === preferenceSaveGeneration) return save();
+    })
+    .catch(() => {
+      // 单次写入失败不影响当前会话或后续保存。
+    });
+}
+
 export function queueBookshelfPreferencesSave(preferences: PersistedBookshelfPreferences): void {
-  const generation = shelfSaveGeneration;
+  queuePreferenceSave(() => saveBookshelfPreferences(preferences));
+}
 
-  shelfSaveChain = shelfSaveChain.then(() => {
-    if (generation !== shelfSaveGeneration) {
-      return;
-    }
-
-    return saveBookshelfPreferences(preferences);
+export function queueThemeModeSave(mode: ThemeMode): void {
+  queuePreferenceSave(async () => {
+    const { settings } = createRepositories(await getDatabase());
+    await settings.set(THEME_MODE_KEY, JSON.stringify({ mode }));
   });
 }
 
 /** 恢复备份前丢弃尚未落盘的旧设置快照，避免覆盖刚写入的偏好 */
-export function cancelPendingPreferenceSaves(): void {
+export function cancelPendingPreferenceSaves(): Promise<void> {
   if (readerSaveTimer) {
     clearTimeout(readerSaveTimer);
     readerSaveTimer = null;
@@ -713,6 +736,7 @@ export function cancelPendingPreferenceSaves(): void {
 
   pendingReaderSettings = null;
 
-  // 队列中尚未执行的旧快照按代际丢弃
-  shelfSaveGeneration += 1;
+  // 跳过排队中的旧快照，已开始的书架和外观写入要在恢复前完成。
+  preferenceSaveGeneration += 1;
+  return preferenceSaveChain;
 }

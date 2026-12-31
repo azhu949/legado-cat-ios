@@ -27,6 +27,8 @@ interface RateSliderProps {
   accessibilityLabel?: string;
   /** 滑块直径，默认 14 */
   thumbSize?: number;
+  /** 加大触控范围，不改变轨道和滑块的粗细。 */
+  minHeight?: number;
   /** 滑块颜色，默认与已填充轨道同色 */
   thumbColor?: string;
   /** 传入时给滑块加投影，做出系统滑块浮在轨道上的效果 */
@@ -56,6 +58,7 @@ export function RateSlider({
   renderTrack,
   accessibilityLabel = '朗读语速',
   thumbSize = DEFAULT_THUMB_SIZE,
+  minHeight = TRACK_MIN_HEIGHT,
   thumbColor,
   thumbShadowColor,
   onPreview,
@@ -65,7 +68,7 @@ export function RateSlider({
   const widthRef = useRef(0);
   const latestRef = useRef(value);
   const thumbRadius = thumbSize / 2;
-  const trackHeight = renderTrack ? 44 : Math.max(TRACK_MIN_HEIGHT, thumbSize + 4);
+  const trackHeight = Math.max(minHeight, renderTrack ? 44 : thumbSize + 4);
   const railTop = (trackHeight - RAIL_HEIGHT) / 2;
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
@@ -112,6 +115,7 @@ export function RateSlider({
     <View
       style={[styles.track, { height: trackHeight }]}
       onLayout={handleLayout}
+      accessible
       accessibilityRole="adjustable"
       accessibilityLabel={accessibilityLabel}
       accessibilityValue={{ min, max, now: value }}

@@ -20,6 +20,7 @@ import {
   lineLimit,
   listRowBackground,
   listRowInsets,
+  listRowSeparatorTint,
   listStyle,
   padding,
   scrollContentBackground,
@@ -56,6 +57,9 @@ interface HighlightListProps {
 /** 每本书一个系统分区，列表独占页面的纵向滚动。 */
 export function HighlightList({ groups, summary, onOpen, onEdit }: HighlightListProps) {
   const theme = useAppTheme();
+  const caption = (text: string) => (
+    <Text modifiers={[foregroundStyle(theme.colors.secondaryLabel)]}>{text}</Text>
+  );
   const renderRow = useCallback(
     ({ item }: { item: ChapterHighlightWithBook }) => (
       <HighlightRow entry={item} onOpen={onOpen} onEdit={onEdit} />
@@ -75,16 +79,19 @@ export function HighlightList({ groups, summary, onOpen, onEdit }: HighlightList
         {groups.map((group, index) => (
           <Section
             key={group.bookId}
-            header={index === 0 ? <Text>{summary}</Text> : undefined}
+            header={index === 0 ? caption(summary) : undefined}
             footer={
-              index === groups.length - 1 ? (
-                <Text>点按划线跳转到对应章节，点按铅笔编辑颜色、样式和备注。</Text>
-              ) : undefined
+              index === groups.length - 1
+                ? caption('点按划线跳转到对应章节，点按铅笔编辑颜色、样式和备注。')
+                : undefined
             }
           >
             <HStack
               spacing={theme.spacing.md}
-              modifiers={[listRowBackground(theme.colors.surface)]}
+              modifiers={[
+                listRowBackground(theme.colors.fill),
+                listRowSeparatorTint(theme.colors.separator),
+              ]}
             >
               <RNHostView matchContents>
                 <BookCover
@@ -162,7 +169,8 @@ function HighlightRow({
     <HStack
       spacing={0}
       modifiers={[
-        listRowBackground(theme.colors.surface),
+        listRowBackground(theme.colors.fill),
+        listRowSeparatorTint(theme.colors.separator),
         listRowInsets({
           top: 0,
           bottom: 0,

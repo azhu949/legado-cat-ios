@@ -19,6 +19,7 @@ interface SourceNavButtonProps {
   symbol: SourceNavSymbol;
   label: string;
   onPress: () => void;
+  tintColor?: ComponentProps<typeof Image>['color'];
   disabled?: boolean;
 }
 
@@ -29,6 +30,7 @@ export function SourceNavButton({
   symbol,
   label,
   onPress,
+  tintColor,
   disabled = false,
 }: SourceNavButtonProps) {
   const theme = useAppTheme();
@@ -41,7 +43,7 @@ export function SourceNavButton({
       >
         <Image
           systemName={symbol}
-          color={theme.colors.label}
+          color={tintColor ?? theme.colors.label}
           modifiers={[
             font({ size: 20, weight: 'medium' }),
             frame({ width: 44, height: 44 }),

@@ -10,7 +10,7 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
-import { View } from 'react-native';
+import { View, type ColorValue } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -40,9 +40,20 @@ installGlobalErrorLogging();
 
 // 用当前栈项的返回状态，避免转场时读到上一页的 router.canGoBack()。
 function fallbackBackButton(path: '/(tabs)/profile' | '/backup' | '/about', label: string) {
-  return function HeaderLeft({ canGoBack }: { canGoBack?: boolean }) {
+  return function HeaderLeft({
+    canGoBack,
+    tintColor,
+  }: {
+    canGoBack?: boolean;
+    tintColor?: ColorValue;
+  }) {
     return canGoBack ? null : (
-      <SourceNavButton symbol="chevron.left" label={label} onPress={() => router.replace(path)} />
+      <SourceNavButton
+        symbol="chevron.left"
+        label={label}
+        tintColor={tintColor}
+        onPress={() => router.replace(path)}
+      />
     );
   };
 }

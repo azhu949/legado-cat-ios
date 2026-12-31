@@ -21,10 +21,11 @@ import { AppThemeScope } from '@/theme/ThemeProvider';
 
 const isExpoGo = isRunningInExpoGo();
 
-/** 四个主页和书籍详情页与朗读共用纸面和对比度算法，页面组件仍通过应用语义色取色。 */
-function createReaderPageTheme(palette: ReaderPalette): AppTheme {
+/** 跟随阅读主题的页面与朗读共用纸面和对比度算法，页面组件仍通过应用语义色取色。 */
+function createReaderPageTheme(palette: ReaderPalette, accentOnFill: boolean): AppTheme {
   const paper = resolveTtsPalette(palette);
   const panel = resolveTtsPanelColors(palette);
+  const accent = accentOnFill ? panel.accent : paper.accent;
   const base = createTheme(panel.dark ? 'dark' : 'light');
   return {
     ...base,
@@ -39,19 +40,19 @@ function createReaderPageTheme(palette: ReaderPalette): AppTheme {
       secondaryLabel: panel.secondary,
       tertiaryLabel: panel.secondary,
       separator: paper.separator,
-      accent: paper.accent,
+      accent,
       onAccent: paper.background,
       accentSoft: panel.highlight,
-      warning: paper.accent,
-      danger: paper.accent,
-      success: paper.accent,
+      warning: accent,
+      danger: accent,
+      success: accent,
       shadow: paper.shadow,
       overlay: paper.scrim,
     },
   };
 }
 
-export function useReaderPageTheme(forcedScheme?: ColorSchemeName) {
+export function useReaderPageTheme(forcedScheme?: ColorSchemeName, accentOnFill = false) {
   const app = useAppTheme();
   const system = useColorScheme();
   const selected = useReaderSettingsStore((state) => state.theme);
@@ -70,32 +71,43 @@ export function useReaderPageTheme(forcedScheme?: ColorSchemeName) {
     : resolveEffectiveReaderTheme(selected, app.scheme, follow, system, override);
   return useMemo(() => {
     const palette = resolveReaderPalette(effective, background ? { background } : undefined);
-    const theme = createReaderPageTheme(palette);
+    const theme = createReaderPageTheme(palette, accentOnFill);
     // 手动浅色保留浅色纸面，夜间、墨黑及深色自定义纸面回退到纸张。
     return forcedScheme === 'light' && theme.scheme === 'dark'
-      ? createReaderPageTheme(resolveReaderPalette('paper'))
+      ? createReaderPageTheme(resolveReaderPalette('paper'), accentOnFill)
       : theme;
-  }, [effective, background, forcedScheme]);
+  }, [effective, background, forcedScheme, accentOnFill]);
 }
 
-/** 主页和书架设置共用同一个外观优先级。 */
-export function MainPageTheme({ children }: { children: ReactNode }) {
+interface PageThemeProps {
+  children: ReactNode;
+  /** 分组底板、选中标签上使用小号强调色文字时，按这些底色校正对比度。 */
+  accentOnFill?: boolean;
+}
+
+/** 主页及其子页面共用同一个外观优先级。 */
+export function MainPageTheme(props: PageThemeProps) {
   const mode = useThemeStore((state) => state.mode);
-  return (
-    <ReaderPageTheme forcedScheme={mode === 'system' ? undefined : mode}>
-      {children}
-    </ReaderPageTheme>
-  );
+  return <ReaderPageTheme {...props} forcedScheme={mode === 'system' ? undefined : mode} />;
+}
+
+/** 原生导航栏在页面主题作用域之外渲染，需要显式传入页面颜色。 */
+export function mainPageStackOptions({ colors, scheme }: AppTheme) {
+  return {
+    headerStyle: { backgroundColor: colors.background },
+    headerTitleStyle: { color: colors.label },
+    headerTintColor: colors.accent,
+    headerUserInterfaceStyle: scheme,
+    contentStyle: { backgroundColor: colors.background },
+  };
 }
 
 export function ReaderPageTheme({
   children,
   forcedScheme,
-}: {
-  children: ReactNode;
-  forcedScheme?: ColorSchemeName;
-}) {
-  const theme = useReaderPageTheme(forcedScheme);
+  accentOnFill,
+}: PageThemeProps & { forcedScheme?: ColorSchemeName }) {
+  const theme = useReaderPageTheme(forcedScheme, accentOnFill);
   const focused = useIsFocused();
 
   return (

@@ -8,7 +8,9 @@ import {
   foregroundStyle,
   frame,
   lineLimit,
+  listRowBackground,
   listRowSeparator,
+  listRowSeparatorTint,
   multilineTextAlignment,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
@@ -29,6 +31,10 @@ export function RssArticleRow({ items, source, readLinks, onOpen }: RssArticleRo
   const columns = rssArticleColumns(items, source.articleStyle);
   const thumbnail = source.articleStyle === 0;
   const grid = columns.length > 1;
+  const row = [
+    listRowBackground(colors.fill),
+    grid ? listRowSeparator('hidden') : listRowSeparatorTint(colors.separator),
+  ];
   const renderArticle = (item: RssArticle) => {
     const { read, summary, image, meta } = rssArticlePreview(item, source, readLinks);
     const cover = image ? (
@@ -84,6 +90,7 @@ export function RssArticleRow({ items, source, readLinks, onOpen }: RssArticleRo
         key={item.link}
         onPress={() => onOpen(item)}
         modifiers={[
+          ...(grid ? [] : row),
           buttonStyle('plain'),
           accessibilityLabel(item.title),
           accessibilityValue([meta, summary].filter(Boolean).join('，')),
@@ -112,7 +119,7 @@ export function RssArticleRow({ items, source, readLinks, onOpen }: RssArticleRo
   if (!grid) return renderArticle(items[0]);
 
   return (
-    <HStack alignment="top" spacing={spacing.md} modifiers={[listRowSeparator('hidden')]}>
+    <HStack alignment="top" spacing={spacing.md} modifiers={row}>
       {columns.map((entries, column) => (
         <VStack
           key={column}

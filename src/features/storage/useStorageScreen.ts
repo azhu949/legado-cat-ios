@@ -48,8 +48,7 @@ const DEFAULT_CHAPTER_CACHE_LIMIT_LABEL =
   CHAPTER_CACHE_LIMIT_OPTIONS.find((option) => option.bytes === DEFAULT_CHAPTER_CACHE_LIMIT_BYTES)
     ?.label ?? formatFileSize(DEFAULT_CHAPTER_CACHE_LIMIT_BYTES);
 
-export const STORAGE_NOTE =
-  '包含数据库、导入书籍与封面、字体、朗读缓存、书源文件缓存、本地备份与网页缓存。系统缓存与安装包不计入。';
+export const STORAGE_NOTE = '不含安装包和系统缓存。正文缓存已计入数据库。';
 export const LIMIT_DEFAULT_NOTE = `默认上限为 ${DEFAULT_CHAPTER_CACHE_LIMIT_LABEL}。选择「不限」会关闭自动清理，已有缓存会保留。`;
 export const LIMIT_NOTE =
   '仅统计可重新下载的在线书正文。写入章节或调整上限时，超出部分从最早缓存的章节开始清理。手动编辑过的章节、当前阅读章节、导入书与 RSS 正文会保留。整书离线期间暂缓清理。';
@@ -321,9 +320,6 @@ export function useStorageScreen() {
     );
   };
 
-  /** 概览还没加载出来时，依赖统计的清理行给出的提示；加载成功后回落到各行原文案 */
-  const unavailableHint = overview ? null : loadError ? '统计失败，点上方「重试」' : '统计中';
-
   const tablesMessage = overview
     ? [
         ...overview.database.tables.map((table) => `${table.label}：${table.rows} 行`),
@@ -332,79 +328,19 @@ export function useStorageScreen() {
       ].join('\n')
     : '';
 
-  const usageRows = overview
-    ? ([
-        {
-          id: 'database',
-          title: '数据库',
-          subtitle: `含可清理正文缓存（在线书）${formatFileSize(overview.chapterCache.bytes)} · 导入书正文 ${formatFileSize(overview.chapterCache.localBytes)} · ${overview.database.tables.length} 项数据`,
-          trailing: formatFileSize(overview.database.bytes),
-        },
-        ...overview.files.map(({ key, label, count, bytes }) => ({
-          id: key,
-          title: label,
-          subtitle:
-            key === 'backups'
-              ? `${count} 份`
-              : `${count} 个文件${key === 'sourceFiles' ? '（含索引）' : ''}`,
-          trailing: formatFileSize(bytes),
-        })),
-        {
-          id: 'web',
-          title: '网页缓存',
-          subtitle: 'WebView 与网络临时文件',
-          trailing: formatFileSize(overview.webCacheBytes),
-        },
-      ] as const)
-    : [];
-
-  const cleanupRows = [
-    {
-      id: 'chapter',
-      title: '清理正文缓存',
-      subtitle: unavailableHint ?? '删除在线书的已缓存正文，阅读时重新下载；RSS 文章正文保留',
-      trailing: overview
-        ? `${overview.chapterCache.chapters} 章 · ${formatFileSize(overview.chapterCache.bytes)}`
-        : '—',
-      onPress: overview ? handleClearChapterCache : undefined,
-    },
-    {
-      id: 'tts',
-      title: '清理 TTS 音频',
-      subtitle: unavailableHint ?? 'HTTP TTS 生成的朗读音频缓存',
-      trailing: tts ? formatFileSize(tts.bytes) : '—',
-      onPress: overview ? handleClearTtsCache : undefined,
-    },
-    {
-      id: 'sourceFiles',
-      title: '清理书源文件缓存',
-      subtitle: unavailableHint ?? '书源脚本下载的缓存文件及索引',
-      trailing: sourceFiles ? formatFileSize(sourceFiles.bytes) : '—',
-      onPress: sourceFiles ? handleClearSourceFileCache : undefined,
-    },
-    {
-      id: 'backups',
-      title: '清理旧备份',
-      subtitle: unavailableHint ?? '只保留最新一份本地备份',
-      trailing: backups ? `${backups.count} 份` : '—',
-      onPress: overview ? handleClearOldBackups : undefined,
-    },
-    {
-      id: 'web',
-      title: '清理网页缓存',
-      subtitle: '词典、RSS 与书源预览的内置浏览器缓存',
-      trailing: undefined,
-      onPress: handleClearWebCache,
-    },
-  ] as const;
-
   return {
     overview,
     loadError,
     refresh,
     busy,
-    usageRows,
-    cleanupRows,
+    tts,
+    sourceFiles,
+    backups,
+    handleClearChapterCache,
+    handleClearTtsCache,
+    handleClearSourceFileCache,
+    handleClearOldBackups,
+    handleClearWebCache,
     cacheLimitBytes,
     handleSelectCacheLimit,
     handleClearAll,

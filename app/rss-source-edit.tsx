@@ -21,6 +21,7 @@ import {
 import { useRssSourcesStore } from '@/stores/rssSourcesStore';
 import { findRssBookId } from '@/services/rssToBook';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 
 /**
@@ -101,7 +102,19 @@ function parseHeaderText(text: string): Record<string, string> {
 }
 
 export default function RssSourceEditScreen() {
+  return (
+    <MainPageTheme accentOnFill>
+      <RssSourceEditContent />
+    </MainPageTheme>
+  );
+}
+
+function RssSourceEditContent() {
   const theme = useAppTheme();
+  const switchColors = {
+    trackColor: { false: theme.colors.separator, true: theme.colors.accent },
+    ios_backgroundColor: theme.colors.separator,
+  };
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
   const editingId = typeof params.id === 'string' && params.id.length > 0 ? params.id : null;
@@ -436,7 +449,7 @@ export default function RssSourceEditScreen() {
             accessibilityLabel="单 URL 源"
             value={draft.singleUrl}
             onValueChange={(singleUrl) => updateDraft({ singleUrl })}
-            trackColor={{ false: theme.colors.separator, true: theme.colors.accent }}
+            {...switchColors}
           />
         </View>
 
@@ -487,6 +500,7 @@ export default function RssSourceEditScreen() {
               accessibilityLabel={label}
               value={draft[name]}
               onValueChange={(value) => updateDraft({ [name]: value })}
+              {...switchColors}
             />
           </View>
         ))}
@@ -612,7 +626,7 @@ export default function RssSourceEditScreen() {
           <Switch
             value={draft.enabled ?? true}
             onValueChange={(enabled) => updateDraft({ enabled })}
-            trackColor={{ false: theme.colors.separator, true: theme.colors.accent }}
+            {...switchColors}
           />
         </View>
       </View>
@@ -636,6 +650,7 @@ export default function RssSourceEditScreen() {
                     accessibilityLabel={label}
                     value={draft[name]}
                     onValueChange={(value) => updateDraft({ [name]: value })}
+                    {...switchColors}
                   />
                 </View>
               ))}

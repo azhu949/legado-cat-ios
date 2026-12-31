@@ -24,6 +24,7 @@ import {
 import { loadRssSources, type RssSource } from '@/services/rssSources';
 import { useReaderSettingsStore } from '@/stores/readerSettingsStore';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 
 /**
@@ -92,10 +93,12 @@ export default function RssArticleScreen() {
   const pubDate = typeof params.pubDate === 'string' ? params.pubDate : '';
 
   return (
-    <ArticleContent
-      key={JSON.stringify([sourceId, link])}
-      {...{ sourceId, link, title, pubDate }}
-    />
+    <MainPageTheme accentOnFill>
+      <ArticleContent
+        key={JSON.stringify([sourceId, link])}
+        {...{ sourceId, link, title, pubDate }}
+      />
+    </MainPageTheme>
   );
 }
 
@@ -243,20 +246,35 @@ function ArticleContent({
     return () => controller.abort();
   }, [link, pubDate, reloadKey, sourceId, title]);
 
-  const html = useMemo(
-    () =>
-      buildArticleHtml({
-        title,
-        meta: [sourceName, pubDate].filter((item) => item.length > 0).join(' · '),
-        body,
-        background: theme.colors.background,
-        text: theme.colors.label,
-        muted: theme.colors.secondaryLabel,
-        fontSize,
-        lineHeight: Math.round(fontSize * lineHeight),
-      }),
-    [body, fontSize, lineHeight, pubDate, sourceName, theme.colors, title],
+  // 纯文本正文和离线收藏也使用只读 WebView。正文生成或重新抓取时取当前主题色，之后冻结文档颜色，避免换色重置阅读位置。
+  const documentColors = useMemo(
+    () => theme.colors,
+    // 只在正文变化或手动刷新时重新取色，主题单独变化不触发生成。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [body, ruleHtml, reloadKey],
   );
+  const documentSource = useMemo(
+    () => ({
+      html:
+        ruleHtml ||
+        buildArticleHtml({
+          title,
+          meta: [sourceName, pubDate].filter((item) => item.length > 0).join(' · '),
+          body,
+          background: documentColors.background,
+          text: documentColors.label,
+          muted: documentColors.secondaryLabel,
+          fontSize,
+          lineHeight: Math.round(fontSize * lineHeight),
+        }),
+    }),
+    [body, documentColors, fontSize, lineHeight, pubDate, ruleHtml, sourceName, title],
+  );
+  const articlePage = useMemo(
+    () => ({ kind: 'article' as const, url: link, html: documentSource.html }),
+    [documentSource, link],
+  );
+  const page = webPage ?? articlePage;
 
   const reload = () => {
     setFullscreen(false);
@@ -342,6 +360,7 @@ function ArticleContent({
         <View style={styles.headerActions}>
           <IconButton
             icon={favorite ? StarOff : Star}
+            active={favorite}
             label={favorite ? '取消收藏' : '收藏文章'}
             onPress={() => {
               void handleToggleFavorite();
@@ -409,13 +428,18 @@ function ArticleContent({
             <RssWebView
               key={link + reloadKey}
               source={source}
-              page={webPage ?? { kind: 'article', url: link, html: ruleHtml || html }}
+              page={page}
               onRead={() => {
                 if (source.enableReadRecord) void markRssArticleRead(link);
               }}
             />
           ) : (
-            <WebView source={{ html }} javaScriptEnabled={false} />
+            <WebView
+              source={documentSource}
+              javaScriptEnabled={false}
+              style={{ backgroundColor: documentColors.background }}
+              containerStyle={{ backgroundColor: documentColors.background }}
+            />
           )}
         </>
       )}

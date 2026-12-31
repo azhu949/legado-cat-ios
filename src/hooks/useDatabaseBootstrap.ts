@@ -13,6 +13,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useBookshelfStore } from '@/stores/bookshelfStore';
 import { useNetworkSettingsStore } from '@/stores/networkSettingsStore';
 import { useReaderSettingsStore } from '@/stores/readerSettingsStore';
+import { hydrateThemeMode } from '@/stores/themeStore';
 import { getErrorMessage } from '@/utils/errors';
 
 /**
@@ -43,6 +44,7 @@ export function useDatabaseBootstrap() {
           // 预热启动行为设置：根路径重定向在启动阶段就要决定进入哪个 Tab
           loadStartupSettings(),
           loadBookshelfBackgrounds(),
+          hydrateThemeMode(),
         ]);
 
       if (readerSettings) {

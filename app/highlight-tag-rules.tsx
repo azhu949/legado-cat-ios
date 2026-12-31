@@ -5,14 +5,15 @@ import {
   Host,
   List,
   ProgressView,
-  Section,
-  Text,
 } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
   buttonStyle,
+  foregroundStyle,
+  listRowBackground,
   listStyle,
   scrollContentBackground,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
@@ -22,6 +23,7 @@ import { Screen } from '@/components/ui/Screen';
 import {
   HighlightTagRuleEditor,
   HighlightTagRuleImportSheet,
+  HighlightTagRuleSection,
   showRuleLimitAlert,
 } from '@/features/profile/components/HighlightTagRuleForms';
 import { HighlightTagRuleRow } from '@/features/profile/components/HighlightTagRuleRow';
@@ -29,6 +31,7 @@ import { HIGHLIGHT_TAG_RULE_LIMIT, type HighlightTagRule } from '@/services/high
 import { exportHighlightTagRules } from '@/services/ruleExport';
 import { useHighlightTagRulesStore } from '@/stores/highlightTagRulesStore';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
@@ -42,7 +45,16 @@ function ruleKey(rule: HighlightTagRule) {
 }
 
 export default function HighlightTagRulesScreen() {
+  return (
+    <MainPageTheme>
+      <HighlightTagRulesContent />
+    </MainPageTheme>
+  );
+}
+
+function HighlightTagRulesContent() {
   const theme = useAppTheme();
+  const { colors } = theme;
   const rules = useHighlightTagRulesStore((state) => state.rules);
   const loaded = useHighlightTagRulesStore((state) => state.loaded);
   const load = useHighlightTagRulesStore((state) => state.load);
@@ -90,8 +102,14 @@ export default function HighlightTagRulesScreen() {
 
   return (
     <>
+      <Stack.Screen options={mainPageStackOptions(theme)} />
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="导入或导出规则" disabled={!loaded}>
+        <Stack.Toolbar.Menu
+          icon="ellipsis"
+          tintColor={colors.accent}
+          accessibilityLabel="导入或导出规则"
+          disabled={!loaded}
+        >
           <Stack.Toolbar.MenuAction
             icon="square.and.arrow.down"
             onPress={() => setImportOpen(true)}
@@ -106,7 +124,12 @@ export default function HighlightTagRulesScreen() {
             {exportBusy ? '正在导出' : '导出规则'}
           </Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button icon="plus" disabled={!loaded} onPress={openCreate}>
+        <Stack.Toolbar.Button
+          icon="plus"
+          tintColor={colors.accent}
+          disabled={!loaded}
+          onPress={openCreate}
+        >
           新建规则
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
@@ -116,34 +139,42 @@ export default function HighlightTagRulesScreen() {
           style={styles.host}
           alignment="center"
           colorScheme={theme.scheme}
-          seedColor={theme.colors.accent}
+          seedColor={colors.accent}
         >
           {!loaded ? (
-            <ProgressView modifiers={[accessibilityLabel('正在读取规则')]} />
+            <ProgressView modifiers={[tint(colors.accent), accessibilityLabel('正在读取规则')]} />
           ) : rules.length === 0 && hasNativeEmptyState ? (
             <ContentUnavailableView
               systemImage="highlighter"
               title={EMPTY_TITLE}
               description={RULE_HELP}
+              modifiers={[foregroundStyle(colors.label), tint(colors.accent)]}
               actions={
                 <Button
                   label="新建规则"
                   onPress={openCreate}
-                  modifiers={[buttonStyle('borderedProminent')]}
+                  modifiers={[buttonStyle('borderedProminent'), foregroundStyle(colors.onAccent)]}
                 />
               }
             />
           ) : (
             <List modifiers={[listStyle('insetGrouped'), scrollContentBackground('hidden')]}>
-              {rules.length === 0 ? (
-                <Section title={EMPTY_TITLE} footer={<Text>{RULE_HELP}</Text>}>
-                  <Button label="新建规则" systemImage="plus" onPress={openCreate} />
-                </Section>
-              ) : (
-                <Section
-                  header={<Text>{`已启用 ${enabledCount} 条，共 ${rules.length} 条`}</Text>}
-                  footer={<Text>{RULE_HELP}</Text>}
-                >
+              <HighlightTagRuleSection
+                title={
+                  rules.length === 0
+                    ? EMPTY_TITLE
+                    : `已启用 ${enabledCount} 条，共 ${rules.length} 条`
+                }
+                footer={RULE_HELP}
+              >
+                {rules.length === 0 ? (
+                  <Button
+                    label="新建规则"
+                    systemImage="plus"
+                    onPress={openCreate}
+                    modifiers={[listRowBackground(colors.fill), tint(colors.accent)]}
+                  />
+                ) : (
                   <List.ForEach data={rules} keyExtractor={ruleKey} recycling={false}>
                     {({ item, index }) => (
                       <HighlightTagRuleRow
@@ -154,8 +185,8 @@ export default function HighlightTagRulesScreen() {
                       />
                     )}
                   </List.ForEach>
-                </Section>
-              )}
+                )}
+              </HighlightTagRuleSection>
             </List>
           )}
 

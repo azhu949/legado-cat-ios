@@ -178,6 +178,8 @@ export function scheduleChapterCacheLimitCleanup(
     protectChapterIds?: readonly string[];
   } = {},
 ): void {
+  // 此时正文已经写入，即使未超限或关闭了自动清理，旧统计也已失效。
+  invalidateStorageOverview();
   options.protectChapterIds?.forEach((id) => pendingProtectChapterIds.add(id));
 
   if (cleanupTimer !== null) {

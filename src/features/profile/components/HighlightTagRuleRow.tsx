@@ -11,7 +11,10 @@ import {
   frame,
   labelsHidden,
   lineLimit,
+  listRowBackground,
+  listRowSeparatorTint,
   shapes,
+  tint,
   toggleStyle,
 } from '@expo/ui/swift-ui/modifiers';
 
@@ -61,7 +64,10 @@ export function HighlightTagRuleRow({ rule, first, last, onEdit }: HighlightTagR
 
   // 多个操作共用一行时，plain 样式让编辑和排序各自响应点击。
   return (
-    <HStack spacing={0}>
+    <HStack
+      spacing={0}
+      modifiers={[listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)]}
+    >
       <Button
         onPress={onEdit}
         modifiers={[
@@ -117,7 +123,7 @@ export function HighlightTagRuleRow({ rule, first, last, onEdit }: HighlightTagR
         label={`启用规则 ${title}`}
         isOn={rule.enabled}
         onIsOnChange={(enabled) => setRuleEnabled(rule.id, enabled)}
-        modifiers={[toggleStyle('switch'), labelsHidden(), fixedSize()]}
+        modifiers={[toggleStyle('switch'), tint(colors.accent), labelsHidden(), fixedSize()]}
       />
     </HStack>
   );

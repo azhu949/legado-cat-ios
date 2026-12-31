@@ -3,7 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { DATABASE_NAME, getDatabase } from '@/database';
 import { clearFileBridgeCache, measureFileBridgeCache } from '@/engine/legado-js/fileCacheIndex';
 import { cleanupHttpTtsCache } from '@/features/reader/tts/httpTts';
-import { compareBackupFileNamesDesc, isBackupFileName } from '@/services/backup';
+import { compareBackupFileNamesDesc, isBackupFileName, listBackupFiles } from '@/services/backup';
 import { AppError, getErrorMessage, isAppError, toAppError } from '@/utils/errors';
 import { formatFileSize } from '@/utils/format';
 import { logger } from '@/utils/logger';
@@ -82,10 +82,12 @@ const TABLE_STATS: readonly { name: string; label: string }[] = [
 const OVERVIEW_TTL_MS = 30 * 1000;
 
 let overviewCache: { overview: StorageOverview; expiresAt: number } | null = null;
+let overviewRevision = 0;
 
-/** 清理或整理过数据后调用，让下一次统计重新测量 */
+/** 写入或清理后重新测量，正在进行的旧统计也不能再填回缓存。 */
 export function invalidateStorageOverview(): void {
   overviewCache = null;
+  overviewRevision += 1;
 }
 
 function documentDirectory(name: string): Directory {
@@ -204,7 +206,20 @@ function measureWebCacheBytes(): number {
 }
 
 export async function getStorageOverview(): Promise<StorageOverview> {
+  const overview = await getOverviewWithoutBackups();
+  // 备份数量少，始终按清理时的文件规则实时统计，避免新建、删除后沿用旧份数。
+  const backups = await listBackupFiles().catch(() => []);
+  const bytes = backups.reduce((total, file) => total + (file.size ?? 0), 0);
+  return {
+    ...overview,
+    files: [...overview.files, { key: 'backups', label: '本地备份', bytes, count: backups.length }],
+    totalBytes: overview.totalBytes + bytes,
+  };
+}
+
+async function getOverviewWithoutBackups(): Promise<StorageOverview> {
   const cached = overviewCache;
+  const revision = overviewRevision;
 
   if (cached && cached.expiresAt > Date.now()) {
     return cached.overview;
@@ -226,11 +241,6 @@ export async function getStorageOverview(): Promise<StorageOverview> {
       { key: 'fonts', label: '阅读字体', ...measureDirectory(documentDirectory(FONTS_DIRECTORY)) },
       { key: 'tts', label: 'TTS 音频', ...measureDirectory(cacheDirectory(TTS_DIRECTORY)) },
       { key: 'sourceFiles', label: '书源文件缓存', ...measureFileBridgeCache() },
-      {
-        key: 'backups',
-        label: '本地备份',
-        ...measureDirectory(documentDirectory(BACKUPS_DIRECTORY)),
-      },
     ];
 
     const tables: StorageTableStat[] = [];
@@ -292,7 +302,9 @@ export async function getStorageOverview(): Promise<StorageOverview> {
       totalBytes,
     };
 
-    overviewCache = { overview, expiresAt: Date.now() + OVERVIEW_TTL_MS };
+    if (revision === overviewRevision) {
+      overviewCache = { overview, expiresAt: Date.now() + OVERVIEW_TTL_MS };
+    }
 
     return overview;
   } catch (error) {

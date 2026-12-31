@@ -34,7 +34,9 @@ import {
   type SourceLoginStatus,
   type SourceLoginV2ActionResult,
 } from '@/services/sourceLogin';
+import type { SourceSessionKey } from '@/services/sourceSession';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 import {
   httpTtsImportParams,
@@ -55,14 +57,19 @@ function actionLabel(value: string): string {
 }
 
 export default function SourceLoginScreen() {
-  const theme = useAppTheme();
-  const router = useRouter();
   const params = useLocalSearchParams<{ id: string; kind?: string }>();
   const sourceId = useMemo(() => {
     const id = typeof params.id === 'string' ? params.id : '';
     return id && params.kind === 'rss' ? { rssId: id } : id;
   }, [params.id, params.kind]);
 
+  const content = <SourceLoginContent sourceId={sourceId} />;
+  return params.kind === 'rss' ? <MainPageTheme accentOnFill>{content}</MainPageTheme> : content;
+}
+
+function SourceLoginContent({ sourceId }: { sourceId: SourceSessionKey }) {
+  const theme = useAppTheme();
+  const router = useRouter();
   const [sourceName, setSourceName] = useState('');
   const [status, setStatus] = useState<SourceLoginStatus | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});

@@ -9,6 +9,8 @@ import {
   foregroundStyle,
   frame,
   lineLimit,
+  listRowBackground,
+  listRowSeparatorTint,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
 
@@ -37,7 +39,9 @@ export function ReadingHistoryRow({ entry, meta, busy, onOpen, onRemove }: Readi
   ];
 
   return (
-    <SwipeActions>
+    <SwipeActions
+      modifiers={[listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)]}
+    >
       <HStack spacing={spacing.xs}>
         <Button
           onPress={onOpen}

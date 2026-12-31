@@ -28,6 +28,7 @@ import {
 import { sourceHasLogin } from '@/services/sourceLogin';
 import { useRssSourcesStore } from '@/stores/rssSourcesStore';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 
 /**
@@ -38,6 +39,14 @@ import { getErrorMessage } from '@/utils/errors';
  */
 
 export default function RssSourcesScreen() {
+  return (
+    <MainPageTheme accentOnFill>
+      <RssSourcesContent />
+    </MainPageTheme>
+  );
+}
+
+function RssSourcesContent() {
   const theme = useAppTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -177,7 +186,10 @@ export default function RssSourcesScreen() {
           />
         )
       ) : (
-        <Card padded={false} style={{ marginTop: theme.spacing.lg }}>
+        <Card
+          padded={false}
+          style={{ marginTop: theme.spacing.lg, backgroundColor: theme.colors.fill }}
+        >
           {sources.map((source, index) => (
             <View
               key={source.id}
@@ -276,6 +288,7 @@ export default function RssSourcesScreen() {
                   void setSourceEnabled(source.id, enabled).catch(reportSaveError);
                 }}
                 trackColor={{ false: theme.colors.separator, true: theme.colors.accent }}
+                ios_backgroundColor={theme.colors.separator}
               />
             </View>
           ))}

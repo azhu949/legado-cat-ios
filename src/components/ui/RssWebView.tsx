@@ -1,5 +1,5 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { Globe } from 'lucide-react-native';
@@ -11,6 +11,7 @@ import {
   readRssArticlesMessage,
   readRssWebLog,
   rssResourcePolicy,
+  rssThemeScript,
   rssWebScripts,
   styleRssHtml,
 } from '@/services/rssWeb';
@@ -26,7 +27,7 @@ interface Props {
 }
 
 export function RssWebView({ source, page, onRead }: Props) {
-  const theme = useAppTheme();
+  const { colors, scheme } = useAppTheme();
   const router = useRouter();
   const canNavigate = useRef(true);
   useFocusEffect(
@@ -39,6 +40,7 @@ export function RssWebView({ source, page, onRead }: Props) {
   );
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const webRef = useRef<ComponentRef<typeof WebView>>(null);
   const sequence = useRef(0);
   const ready = useRef(false);
   const logs = useRef(0);
@@ -49,6 +51,23 @@ export function RssWebView({ source, page, onRead }: Props) {
   const articlePage = page.kind === 'article';
   const allowScripts = !articlePage && source.enableJs;
   const shareCookies = !articlePage && source.enabledCookieJar;
+  // 仅未配色的 HTML 会使用这套默认色，并带上可动态更新的主题标记。
+  const themeCss = `:where(html) {
+    color-scheme: ${scheme};
+    background-color: ${colors.background};
+    color: ${colors.label};
+  }
+  :where(a[href]) { color: ${colors.accent}; }`;
+  // 改写 source.html 会重置导航和滚动位置。只读页面在下次打开或重试时换色。
+  const [documentCss, setDocumentCss] = useState(themeCss);
+  const liveTheme = start && allowScripts;
+  const syncTheme = useCallback(() => {
+    if (liveTheme && ready.current) {
+      webRef.current?.injectJavaScript(rssThemeScript(themeCss));
+    }
+  }, [liveTheme, themeCss]);
+  useEffect(syncTheme, [syncTheme]);
+
   const request = useMemo(() => {
     const input =
       page.kind === 'web'
@@ -58,6 +77,7 @@ export function RssWebView({ source, page, onRead }: Props) {
               page.html,
               start ? source.startStyle || source.style : source.style,
               start,
+              documentCss,
             ),
             baseUrl:
               source.loadWithBaseUrl && /^https?:\/\//i.test(page.url) ? page.url : undefined,
@@ -67,7 +87,7 @@ export function RssWebView({ source, page, onRead }: Props) {
       readFlowContentRules: policy.encoded,
       readFlowCachePolicy: source.cacheFirst ? 'cacheFirst' : undefined,
     };
-  }, [page, policy, source, start]);
+  }, [page, policy, source, start, documentCss]);
 
   useEffect(
     () => () => {
@@ -86,6 +106,7 @@ export function RssWebView({ source, page, onRead }: Props) {
         actionLabel={blocked ? undefined : '重试'}
         onActionPress={() => {
           ready.current = false;
+          setDocumentCss(themeCss);
           setError('');
           setReload((value) => value + 1);
         }}
@@ -96,6 +117,7 @@ export function RssWebView({ source, page, onRead }: Props) {
   return (
     <WebView
       key={reload}
+      ref={webRef}
       source={request}
       originWhitelist={['*']}
       javaScriptEnabled={allowScripts}
@@ -105,8 +127,8 @@ export function RssWebView({ source, page, onRead }: Props) {
       allowsBackForwardNavigationGestures
       startInLoadingState
       renderLoading={() => (
-        <View style={styles.loading}>
-          <ActivityIndicator color={theme.colors.accent} />
+        <View style={[styles.loading, { backgroundColor: colors.background }]}>
+          <ActivityIndicator color={colors.accent} />
         </View>
       )}
       onShouldStartLoadWithRequest={({ url, isTopFrame, navigationType }) => {
@@ -133,6 +155,7 @@ export function RssWebView({ source, page, onRead }: Props) {
       }}
       onLoad={() => {
         ready.current = true;
+        syncTheme();
         if (!firstRead.current) {
           firstRead.current = true;
           onRead?.();
@@ -140,7 +163,7 @@ export function RssWebView({ source, page, onRead }: Props) {
       }}
       onError={(event) => setError(event.nativeEvent.description || '请检查地址和网络连接')}
       onMessage={({ nativeEvent }) => {
-        if (!source.enableJs) return;
+        if (!allowScripts) return;
         const sortUrl = readRssArticlesMessage(nativeEvent.data);
         if (sortUrl !== null && canNavigate.current) {
           try {
@@ -163,8 +186,8 @@ export function RssWebView({ source, page, onRead }: Props) {
           logger.info('[RSS]', source.sourceName, line);
         }
       }}
-      style={{ backgroundColor: theme.colors.background }}
-      containerStyle={{ backgroundColor: theme.colors.background }}
+      style={{ backgroundColor: colors.background }}
+      containerStyle={{ backgroundColor: colors.background }}
     />
   );
 }

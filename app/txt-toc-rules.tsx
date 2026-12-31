@@ -22,8 +22,12 @@ import {
   frame,
   labelsHidden,
   lineLimit,
+  listRowBackground,
+  listRowSeparatorTint,
   listStyle,
   shapes,
+  scrollContentBackground,
+  tint,
   toggleStyle,
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect } from 'expo-router';
@@ -40,13 +44,23 @@ import { exportTxtTocRules } from '@/services/ruleExport';
 import { TXT_TOC_RULE_LIMIT } from '@/services/txtTocRules';
 import { useTxtTocRulesStore } from '@/stores/txtTocRulesStore';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 
 const ruleKey = (rule: TxtTocRule) => rule.id;
 const RULE_HELP = `导入 TXT 和「重新分章」时，按顺序逐行匹配启用的规则。取首条命中规则的第一个捕获组作为标题，没有捕获内容时取整行。超过 ${TXT_TITLE_MAX_LENGTH} 字或以句号、逗号等收尾的行会跳过。全部关闭时，整篇作为一章导入。`;
 
 export default function TxtTocRulesScreen() {
+  return (
+    <MainPageTheme>
+      <TxtTocRulesContent />
+    </MainPageTheme>
+  );
+}
+
+function TxtTocRulesContent() {
   const theme = useAppTheme();
+  const { colors } = theme;
   const rules = useTxtTocRulesStore((state) => state.rules);
   const loaded = useTxtTocRulesStore((state) => state.loaded);
   const load = useTxtTocRulesStore((state) => state.load);
@@ -99,7 +113,10 @@ export default function TxtTocRulesScreen() {
       const size = theme.layout.minTouchTarget;
 
       return (
-        <HStack spacing={0}>
+        <HStack
+          spacing={0}
+          modifiers={[listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)]}
+        >
           <Button
             onPress={() => {
               setEditingRule(item);
@@ -118,7 +135,7 @@ export default function TxtTocRulesScreen() {
               <Text
                 modifiers={[
                   lineLimit(1),
-                  foregroundStyle(item.enabled ? theme.colors.label : theme.colors.secondaryLabel),
+                  foregroundStyle(item.enabled ? colors.label : colors.secondaryLabel),
                 ]}
               >
                 {title}
@@ -127,7 +144,7 @@ export default function TxtTocRulesScreen() {
                 <Text
                   modifiers={[
                     font({ textStyle: 'caption', design: 'monospaced' }),
-                    foregroundStyle(theme.colors.secondaryLabel),
+                    foregroundStyle(colors.secondaryLabel),
                     lineLimit(1),
                   ]}
                 >
@@ -172,8 +189,15 @@ export default function TxtTocRulesScreen() {
 
   return (
     <>
+      <Stack.Screen options={mainPageStackOptions(theme)} />
+
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="导入或导出规则" disabled={!loaded}>
+        <Stack.Toolbar.Menu
+          icon="ellipsis"
+          tintColor={colors.accent}
+          accessibilityLabel="导入或导出规则"
+          disabled={!loaded}
+        >
           <Stack.Toolbar.MenuAction
             icon="square.and.arrow.down"
             onPress={() => setImportOpen(true)}
@@ -188,38 +212,62 @@ export default function TxtTocRulesScreen() {
             {exportBusy ? '正在导出' : '导出规则'}
           </Stack.Toolbar.MenuAction>
         </Stack.Toolbar.Menu>
-        <Stack.Toolbar.Button icon="plus" disabled={!loaded} onPress={openCreate}>
+        <Stack.Toolbar.Button
+          icon="plus"
+          tintColor={colors.accent}
+          disabled={!loaded}
+          onPress={openCreate}
+        >
           新建规则
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
 
       <Host
-        style={{ flex: 1 }}
+        style={{ flex: 1, backgroundColor: colors.background }}
         alignment="center"
         colorScheme={theme.scheme}
-        seedColor={theme.colors.accent}
+        seedColor={colors.accent}
       >
         {!loaded ? (
-          <ProgressView>
-            <Text>正在加载规则</Text>
+          <ProgressView modifiers={[tint(colors.accent)]}>
+            <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>正在加载规则</Text>
           </ProgressView>
         ) : (
-          <List modifiers={[listStyle('insetGrouped')]}>
+          <List
+            modifiers={[
+              listStyle('insetGrouped'),
+              scrollContentBackground('hidden'),
+              tint(colors.accent),
+            ]}
+          >
             {rules.length === 0 ? (
               <Section
-                title="还没有目录规则"
+                header={
+                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>还没有目录规则</Text>
+                }
                 footer={
-                  <Text>
+                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
                     没有启用的规则时，TXT 会整篇作为一章导入。也可以从右上角的更多菜单导入规则。
                   </Text>
                 }
               >
-                <Button label="新建规则" systemImage="plus" onPress={openCreate} />
+                <Button
+                  label="新建规则"
+                  systemImage="plus"
+                  onPress={openCreate}
+                  modifiers={[listRowBackground(colors.fill), tint(colors.accent)]}
+                />
               </Section>
             ) : (
               <Section
-                title={`已启用 ${enabledCount} 条，共 ${rules.length} 条`}
-                footer={<Text>{RULE_HELP}</Text>}
+                header={
+                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
+                    {`已启用 ${enabledCount} 条，共 ${rules.length} 条`}
+                  </Text>
+                }
+                footer={
+                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>{RULE_HELP}</Text>
+                }
               >
                 <List.ForEach data={rules} keyExtractor={ruleKey}>
                   {renderRule}

@@ -53,6 +53,7 @@ import { useNetworkSettingsStore } from '@/stores/networkSettingsStore';
 import { useReaderSettingsStore } from '@/stores/readerSettingsStore';
 import { useReplaceRulesStore } from '@/stores/replaceRulesStore';
 import { useRssSourcesStore } from '@/stores/rssSourcesStore';
+import { hydrateThemeMode } from '@/stores/themeStore';
 import { useTxtTocRulesStore } from '@/stores/txtTocRulesStore';
 import { getErrorMessage } from '@/utils/errors';
 
@@ -60,7 +61,7 @@ type BusyState =
   'backup' | 'restore' | 'upload' | 'webdav-list' | 'export-list' | 'import-list' | null;
 
 const RESTORE_NOTICE =
-  '会先自动导出一份当前数据，然后覆盖书架中的在线书、书源与规则；本地导入的 TXT / EPUB 书籍与原文件保留。';
+  '恢复前会自动备份当前数据。备份中包含的在线书、RSS 书、书源、规则、订阅和设置将覆盖对应数据。本地 TXT / EPUB 书籍与原文件会保留。';
 
 export function formatSize(size: number | null): string {
   if (size === null) {
@@ -78,7 +79,10 @@ export function formatSize(size: number | null): string {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function formatBackupTime(fileName: string): string {
+export function formatBackupTime(
+  fileName: string,
+  precision: 'minute' | 'second' = 'second',
+): string {
   const match = /^readflow-backup-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-\d+)?\.zip$/.exec(
     fileName,
   );
@@ -87,7 +91,8 @@ export function formatBackupTime(fileName: string): string {
     return fileName;
   }
 
-  return `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}:${match[6]}`;
+  const minute = `${match[1]}-${match[2]}-${match[3]} ${match[4]}:${match[5]}`;
+  return precision === 'minute' ? minute : `${minute}:${match[6]}`;
 }
 
 function formatRestoreResult(result: RestoreResult, safetyFileName: string): string {
@@ -152,7 +157,7 @@ function formatImportResult(result: ImportBookListResult): string {
 }
 
 async function refreshRuleStores(): Promise<void> {
-  cancelPendingPreferenceSaves();
+  await cancelPendingPreferenceSaves();
   // 网络设置与正文缓存上限以内存副本参与请求与写入，恢复后必须丢弃，否则新配置要等重启才生效
   clearCachedNetworkSettings();
   clearCachedChapterCacheLimit();
@@ -173,6 +178,7 @@ async function refreshRuleStores(): Promise<void> {
     loadNetworkSettings(),
     loadStartupSettings(),
     loadChapterCacheLimit(),
+    hydrateThemeMode(),
   ]);
 
   await Promise.all([
@@ -209,10 +215,10 @@ export function useBackupScreen() {
   const router = useRouter();
 
   const [busy, setBusy] = useState<BusyState>(null);
-  const [webdavConfigured, setWebdavConfigured] = useState(false);
+  const [webdavConfigured, setWebdavConfigured] = useState<boolean | 'error' | null>(null);
   const [webdavListOpen, setWebdavListOpen] = useState(false);
   const [webdavEntries, setWebdavEntries] = useState<WebDavBackupEntry[]>([]);
-  const [localBackups, setLocalBackups] = useState<LocalBackupFile[]>([]);
+  const [localBackups, setLocalBackups] = useState<LocalBackupFile[] | 'error' | null>(null);
   const [result, setResult] = useState<{ title: string; message: string } | null>(null);
   const [importProgress, setImportProgress] = useState<{
     done: number;
@@ -227,7 +233,7 @@ export function useBackupScreen() {
     try {
       setLocalBackups(await listBackupFiles());
     } catch {
-      setLocalBackups([]);
+      setLocalBackups('error');
     }
   }, []);
 
@@ -246,7 +252,7 @@ export function useBackupScreen() {
         })
         .catch(() => {
           if (active) {
-            setWebdavConfigured(false);
+            setWebdavConfigured('error');
           }
         });
 
@@ -269,7 +275,7 @@ export function useBackupScreen() {
       try {
         const bytes = await loadBytes();
         const safety = await createBackupFile({ preserveUri });
-        cancelPendingPreferenceSaves();
+        await cancelPendingPreferenceSaves();
         const result = await restoreBackupBytes(bytes);
 
         try {
@@ -657,6 +663,7 @@ export function useBackupScreen() {
     setWebdavListOpen,
     webdavEntries,
     localBackups,
+    refreshLocalBackups,
     result,
     closeResult: () => setResult(null),
     importProgress,

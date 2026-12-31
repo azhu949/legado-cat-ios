@@ -1,5 +1,10 @@
-import { ContentUnavailableView, Button, Host, List, Section, Text } from '@expo/ui/swift-ui';
-import { listStyle, scrollContentBackground } from '@expo/ui/swift-ui/modifiers';
+import { Button, ContentUnavailableView, Host, List, Section, Text } from '@expo/ui/swift-ui';
+import {
+  foregroundStyle,
+  listStyle,
+  scrollContentBackground,
+  tint,
+} from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
@@ -16,6 +21,7 @@ import {
   type ReadingHistoryEntry,
 } from '@/services/readingHistory';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 import { formatRelativeTime } from '@/utils/format';
 import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
@@ -57,7 +63,16 @@ function formatDuration(seconds: number): string {
 }
 
 export default function ReadingHistoryScreen() {
+  return (
+    <MainPageTheme>
+      <ReadingHistoryContent />
+    </MainPageTheme>
+  );
+}
+
+function ReadingHistoryContent() {
   const theme = useAppTheme();
+  const { colors, scheme } = theme;
   const router = useRouter();
   const [entries, setEntries] = useState<ReadingHistoryEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -161,11 +176,13 @@ export default function ReadingHistoryScreen() {
     <>
       <Stack.Screen
         options={{
+          ...mainPageStackOptions(theme),
           headerRight: hasEntries
             ? () => (
                 <SourceNavButton
                   symbol="trash"
                   label="清空阅读历史"
+                  tintColor={colors.accent}
                   disabled={busy}
                   onPress={handleClear}
                 />
@@ -177,17 +194,25 @@ export default function ReadingHistoryScreen() {
       <Screen topInset={false} contentStyle={styles.content}>
         {entries === null ? (
           <View style={styles.centered}>
-            <Spinner color={theme.colors.secondaryLabel} />
+            <Spinner />
           </View>
         ) : hasEntries ? (
-          <Host style={styles.host} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
-            <List modifiers={[listStyle('insetGrouped'), scrollContentBackground('hidden')]}>
+          <Host style={styles.host} colorScheme={scheme} seedColor={colors.accent}>
+            <List
+              modifiers={[
+                listStyle('insetGrouped'),
+                scrollContentBackground('hidden'),
+                tint(colors.accent),
+              ]}
+            >
               <Section
                 header={
-                  <Text>{`共 ${entries.length} 本 · 累计阅读 ${formatDuration(totalDuration)}`}</Text>
+                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
+                    {`共 ${entries.length} 本 · 累计阅读 ${formatDuration(totalDuration)}`}
+                  </Text>
                 }
                 footer={
-                  <Text>
+                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
                     每本书保留一条最近阅读记录，阅读时长只统计停留在阅读页前台的时间。删除书籍时会一并清理对应记录。
                   </Text>
                 }
@@ -199,11 +224,12 @@ export default function ReadingHistoryScreen() {
             </List>
           </Host>
         ) : IOS_MAJOR_VERSION >= 17 ? (
-          <Host style={styles.host} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+          <Host style={styles.host} colorScheme={scheme} seedColor={colors.accent}>
             <ContentUnavailableView
               systemImage={emptySymbol}
               title={emptyTitle}
               description={emptyDescription}
+              modifiers={[foregroundStyle(colors.label), tint(colors.accent)]}
               actions={error ? <Button label="重试" onPress={retry} /> : undefined}
             />
           </Host>

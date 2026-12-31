@@ -1,4 +1,5 @@
 import { Button, ContentUnavailableView, Host } from '@expo/ui/swift-ui';
+import { foregroundStyle, tint } from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { Modal, StyleSheet, View } from 'react-native';
@@ -16,6 +17,7 @@ import {
   type ChapterHighlightWithBook,
 } from '@/services/readerHighlights';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
@@ -25,6 +27,14 @@ import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
  * 按书分组展示全部书籍的划线，交互使用 iOS 原生 Stack、SearchBar 和 insetGrouped List。
  */
 export default function HighlightsScreen() {
+  return (
+    <MainPageTheme>
+      <HighlightsContent />
+    </MainPageTheme>
+  );
+}
+
+function HighlightsContent() {
   const theme = useAppTheme();
   const router = useRouter();
   const [entries, setEntries] = useState<ChapterHighlightWithBook[] | null>(null);
@@ -155,11 +165,15 @@ export default function HighlightsScreen() {
     <>
       <Stack.Screen
         options={{
+          ...mainPageStackOptions(theme),
           headerSearchBarOptions:
             totalCount > 0
               ? {
                   placeholder: '搜索书名、作者、章节、划线内容或备注',
                   placement: 'stacked',
+                  barTintColor: theme.colors.fill,
+                  textColor: theme.colors.label,
+                  tintColor: theme.colors.accent,
                   hideWhenScrolling: false,
                   obscureBackground: false,
                   onChangeText: (event) => setKeyword(event.nativeEvent.text),
@@ -187,6 +201,7 @@ export default function HighlightsScreen() {
               systemImage={emptySymbol}
               title={emptyTitle}
               description={emptyDescription}
+              modifiers={[foregroundStyle(theme.colors.label), tint(theme.colors.accent)]}
               actions={error ? <Button label="重试" onPress={retry} /> : undefined}
             />
           </Host>

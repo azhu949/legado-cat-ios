@@ -11,6 +11,7 @@ import {
   lineLimit,
   listRowBackground,
   listRowInsets,
+  listRowSeparatorTint,
   padding,
   resizable,
   shapes,
@@ -66,7 +67,10 @@ function BookCover({ uri, title }: { uri: string | null; title: string }) {
       modifiers={[
         font({ size: 23, weight: 'regular' }),
         frame({ width: 48, height: 68 }),
-        background(theme.colors.fill, shapes.roundedRectangle({ cornerRadius: theme.radius.sm })),
+        background(
+          theme.colors.surfaceElevated,
+          shapes.roundedRectangle({ cornerRadius: theme.radius.sm }),
+        ),
         clipShape('roundedRectangle', theme.radius.sm),
         accessibilityLabel(`${title}封面占位`),
       ]}
@@ -145,7 +149,8 @@ export function LocalBookRow({ item, onOpen, onRemove }: LocalBookRowProps) {
     <HStack
       spacing={0}
       modifiers={[
-        listRowBackground(theme.colors.surface),
+        listRowBackground(theme.colors.fill),
+        listRowSeparatorTint(theme.colors.separator),
         listRowInsets({
           top: 0,
           bottom: 0,

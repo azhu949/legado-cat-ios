@@ -16,6 +16,7 @@ import {
 } from '@/services/appUpdate';
 import { getErrorMessage } from '@/utils/errors';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 
 interface UpdateLoadState {
   version: string;
@@ -31,6 +32,14 @@ interface HistoryLoadState {
 }
 
 export default function AboutUpdateScreen() {
+  return (
+    <MainPageTheme>
+      <AboutUpdateContent />
+    </MainPageTheme>
+  );
+}
+
+function AboutUpdateContent() {
   const theme = useAppTheme();
   const { version: versionParam } = useLocalSearchParams<{ version?: string }>();
   const version = Array.isArray(versionParam) ? versionParam[0] : versionParam;
@@ -107,7 +116,12 @@ export default function AboutUpdateScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: notes ? `v${notes.version} 更新日志` : '更新日志' }} />
+      <Stack.Screen
+        options={{
+          title: notes ? `v${notes.version} 更新日志` : '更新日志',
+          ...mainPageStackOptions(theme),
+        }}
+      />
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu
           icon="list.bullet"
@@ -154,7 +168,12 @@ export default function AboutUpdateScreen() {
           </Card>
         ) : notes ? (
           <>
-            <Card style={{ gap: theme.spacing.sm }}>
+            <Card
+              style={{
+                gap: theme.spacing.sm,
+                backgroundColor: theme.colors.accentSoft,
+              }}
+            >
               <AppText variant="title2" accessibilityRole="header">
                 {`v${notes.version} 更新日志`}
               </AppText>
@@ -170,7 +189,14 @@ export default function AboutUpdateScreen() {
 
             {notes.sections.length > 0 ? (
               notes.sections.map(({ title, items }) => (
-                <Card key={title} style={{ gap: theme.spacing.md }}>
+                <Card
+                  key={title}
+                  style={{
+                    gap: theme.spacing.md,
+                    borderLeftWidth: 3,
+                    borderLeftColor: theme.colors.accent,
+                  }}
+                >
                   <AppText variant="headline" accessibilityRole="header">
                     {title}
                   </AppText>

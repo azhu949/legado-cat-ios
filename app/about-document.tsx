@@ -14,6 +14,7 @@ import {
   DOCUMENT_REVISION,
 } from '@/features/profile/aboutDocuments';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 
 const documentIcons = {
   terms: 'doc.text.fill',
@@ -46,7 +47,12 @@ function DocumentContact({ title, contact }: { title: string; contact: string })
   };
 
   return (
-    <Card style={{ gap: theme.spacing.md }}>
+    <Card
+      style={{
+        gap: theme.spacing.md,
+        backgroundColor: theme.colors.accentSoft,
+      }}
+    >
       <AppText variant="headline" accessibilityRole="header">
         联系我们
       </AppText>
@@ -70,6 +76,14 @@ function DocumentContact({ title, contact }: { title: string; contact: string })
 }
 
 export default function AboutDocumentScreen() {
+  return (
+    <MainPageTheme>
+      <AboutDocumentContent />
+    </MainPageTheme>
+  );
+}
+
+function AboutDocumentContent() {
   const theme = useAppTheme();
   const { id } = useLocalSearchParams<{ id: string }>();
   const document = aboutDocuments.find((item) => item.id === id);
@@ -92,7 +106,7 @@ export default function AboutDocumentScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: document.title }} />
+      <Stack.Screen options={{ title: document.title, ...mainPageStackOptions(theme) }} />
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="list.bullet" accessibilityLabel={`${document.title}目录`}>
           <Stack.Toolbar.MenuAction
@@ -123,18 +137,34 @@ export default function AboutDocumentScreen() {
             paddingBottom: spacing.huge,
           }}
         >
-          <Card style={{ gap: spacing.md }}>
+          <Card
+            style={{
+              gap: spacing.md,
+              backgroundColor: colors.accentSoft,
+            }}
+          >
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-              <SymbolView
-                name={documentIcons[document.id]}
-                size={typography.title3.fontSize}
-                tintColor={colors.accent}
-              />
+              <View
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: theme.radius.sm,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: colors.surface,
+                }}
+              >
+                <SymbolView
+                  name={documentIcons[document.id]}
+                  size={typography.title3.fontSize}
+                  tintColor={colors.accent}
+                />
+              </View>
               <AppText variant="footnote" color="secondaryLabel" style={{ flexShrink: 1 }}>
                 {`更新于 ${DOCUMENT_REVISION}`}
               </AppText>
             </View>
-            <AppText variant="title2" accessibilityRole="header">
+            <AppText variant="title1" accessibilityRole="header">
               {document.headline}
             </AppText>
             <AppText selectable style={paragraphStyle}>
@@ -149,8 +179,11 @@ export default function AboutDocumentScreen() {
                 offsets.current[index] = nativeEvent.layout.y;
               }}
               style={{
-                paddingVertical: layout.sectionGap,
+                paddingVertical: spacing.xl,
+                paddingLeft: spacing.lg,
                 gap: spacing.md,
+                borderLeftWidth: 3,
+                borderLeftColor: colors.accent,
                 borderBottomWidth: index === contactIndex - 1 ? 0 : layout.hairline,
                 borderBottomColor: colors.separator,
               }}

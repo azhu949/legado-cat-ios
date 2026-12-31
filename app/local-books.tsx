@@ -6,6 +6,7 @@ import {
   foregroundStyle,
   listStyle,
   scrollContentBackground,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
@@ -20,6 +21,7 @@ import { SourceIconButton } from '@/features/source/components/SourceIconButton'
 import { deleteBook } from '@/services/bookshelf';
 import { loadLocalBookList, type LocalBookListItem } from '@/services/localBooks';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
@@ -31,6 +33,14 @@ import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
  * 页面动作与列表行使用 @expo/ui 的 SwiftUI 原生控件，保持 iOS 的按钮反馈、符号和排版。
  */
 export default function LocalBooksScreen() {
+  return (
+    <MainPageTheme>
+      <LocalBooksContent />
+    </MainPageTheme>
+  );
+}
+
+function LocalBooksContent() {
   const theme = useAppTheme();
   const router = useRouter();
   const [books, setBooks] = useState<LocalBookListItem[] | null>(null);
@@ -80,6 +90,7 @@ export default function LocalBooksScreen() {
             title={title}
             systemImage={retry ? 'exclamationmark.triangle' : 'books.vertical'}
             description={description}
+            modifiers={[foregroundStyle(theme.colors.label), tint(theme.colors.accent)]}
             actions={
               retry ? (
                 <Button
@@ -107,10 +118,12 @@ export default function LocalBooksScreen() {
     <>
       <Stack.Screen
         options={{
+          ...mainPageStackOptions(theme),
           headerRight: () => (
             <SourceIconButton
               symbol="doc.text"
               label="TXT 目录规则"
+              tintColor={theme.colors.accent}
               onPress={() => router.push('/txt-toc-rules')}
             />
           ),

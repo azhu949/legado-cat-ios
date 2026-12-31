@@ -1,6 +1,5 @@
 import {
   Button,
-  ContentUnavailableView,
   Host,
   HStack,
   Image,
@@ -8,37 +7,45 @@ import {
   Menu,
   Picker,
   ProgressView,
-  RNHostView,
   Section,
+  Spacer,
   Text,
   Toggle,
   VStack,
 } from '@expo/ui/swift-ui';
 import {
+  accessibilityAddTraits,
   accessibilityLabel,
   accessibilityValue,
+  background,
   buttonStyle,
   contentShape,
   disabled,
+  fixedSize,
   font,
   foregroundStyle,
   frame,
-  lineLimit,
+  labelsHidden,
+  listRowBackground,
+  listRowInsets,
+  listRowSeparatorTint,
   listStyle,
+  menuIndicator,
   menuOrder,
-  minimumScaleFactor,
+  padding,
   pickerStyle,
-  progressViewStyle,
+  scrollContentBackground,
+  scrollDismissesKeyboard,
   shapes,
   tag,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack } from 'expo-router';
 import { useRef } from 'react';
-import { View } from 'react-native';
+import { Alert, useWindowDimensions } from 'react-native';
 import type { SearchBarCommands } from 'react-native-screens';
 
-import { BookCover } from '@/features/bookshelf/components/BookCover';
-import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
+import { OfflineBookRow } from '@/features/offline-books/OfflineBookRow';
 import {
   OFFLINE_FILTER_OPTIONS,
   useOfflineBooksScreen,
@@ -46,294 +53,282 @@ import {
 import type { OfflineBookItem } from '@/services/offlineBooks';
 import { AUTO_CACHE_COUNT_OPTIONS, useReaderSettingsStore } from '@/stores/readerSettingsStore';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { formatFileSize } from '@/utils/format';
-import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
+
+type ScreenState = ReturnType<typeof useOfflineBooksScreen>;
 
 function bookKey(item: OfflineBookItem) {
   return item.bookId;
 }
 
-function AutoCacheSection() {
+function AutoCacheRow() {
+  const { colors, spacing, layout } = useAppTheme();
+  const { width, fontScale } = useWindowDimensions();
   const enabled = useReaderSettingsStore((state) => state.autoCacheEnabled);
   const nextCount = useReaderSettingsStore((state) => state.autoCacheCount);
   const previousCount = useReaderSettingsStore((state) => state.autoCachePreviousCount);
   const setEnabled = useReaderSettingsStore((state) => state.setAutoCacheEnabled);
   const setNextCount = useReaderSettingsStore((state) => state.setAutoCacheCount);
   const setPreviousCount = useReaderSettingsStore((state) => state.setAutoCachePreviousCount);
+  const stacked = width < 380 * fontScale;
 
-  return (
-    <Section title="阅读时预读" footer={<Text>关闭自动缓存会保留预读章数，不影响手动离线。</Text>}>
-      <Toggle label="自动缓存" isOn={enabled} onIsOnChange={setEnabled} />
-      {enabled ? (
-        <>
-          <Picker
-            label="后续预读章数"
-            selection={nextCount}
-            onSelectionChange={setNextCount}
-            modifiers={[pickerStyle('menu')]}
+  function countMenu(direction: '前' | '后', value: number, onChange: (count: number) => void) {
+    const label = `向${direction}预读章数`;
+    return (
+      <Menu
+        label={
+          <HStack
+            spacing={spacing.xs}
+            modifiers={[
+              frame({ minHeight: layout.minTouchTarget }),
+              contentShape(shapes.rectangle()),
+            ]}
           >
-            {AUTO_CACHE_COUNT_OPTIONS.map((count) => (
-              <Text key={count} modifiers={[tag(count)]}>{`${count} 章`}</Text>
-            ))}
-          </Picker>
-          <Picker
-            label="前向预读章数"
-            selection={previousCount}
-            onSelectionChange={setPreviousCount}
-            modifiers={[pickerStyle('menu')]}
-          >
-            {AUTO_CACHE_COUNT_OPTIONS.map((count) => (
-              <Text key={count} modifiers={[tag(count)]}>{`${count} 章`}</Text>
-            ))}
-          </Picker>
-        </>
-      ) : null}
-    </Section>
-  );
-}
-
-const CHAPTER_PRESETS = [1, 5, 10, 20, 50, 100, 200, 500];
-
-function ChapterCountMenu({
-  item,
-  count,
-  busy,
-  onSelect,
-  onCustom,
-}: {
-  item: OfflineBookItem;
-  count: number;
-  busy: boolean;
-  onSelect: (value: number) => void;
-  onCustom: () => void;
-}) {
-  const needsCatalog = item.totalChapters === 0;
-  const selection = needsCatalog || count < item.pendingChapters ? count : 0;
-  const remaining = needsCatalog ? '全部章节' : `全部剩余 ${item.pendingChapters} 章`;
-  const value = selection ? `${selection} 章` : remaining;
-  const options = CHAPTER_PRESETS.filter((preset) => needsCatalog || preset < item.pendingChapters);
-  if (selection && !options.includes(selection)) {
-    options.push(selection);
-    options.sort((a, b) => a - b);
+            <Text modifiers={[font({ textStyle: 'subheadline' }), foregroundStyle(colors.accent)]}>
+              {`${direction} ${value} 章`}
+            </Text>
+            <Image systemName="chevron.down" size={10} color={colors.accent} />
+          </HStack>
+        }
+        modifiers={[
+          buttonStyle('plain'),
+          menuIndicator('hidden'),
+          menuOrder('fixed'),
+          accessibilityLabel(label),
+          accessibilityValue(`${value} 章`),
+        ]}
+      >
+        <Picker
+          label={label}
+          selection={value}
+          onSelectionChange={onChange}
+          modifiers={[pickerStyle('inline')]}
+        >
+          {AUTO_CACHE_COUNT_OPTIONS.map((count) => (
+            <Text key={count} modifiers={[tag(count)]}>
+              {count ? `${count} 章` : '不预读'}
+            </Text>
+          ))}
+        </Picker>
+      </Menu>
+    );
   }
 
-  return (
-    <Menu
-      label={`本次离线 · ${value}`}
-      systemImage="chevron.up.chevron.down"
-      modifiers={[
-        menuOrder('fixed'),
-        disabled(busy),
-        accessibilityLabel(`${item.title} 本次离线章数`),
-        accessibilityValue(value),
-      ]}
-    >
-      <Picker
-        label="本次离线章数"
-        selection={selection}
-        onSelectionChange={onSelect}
-        modifiers={[pickerStyle('inline')]}
-      >
-        <Text modifiers={[tag(0)]}>{remaining}</Text>
-        {options.map((option) => (
-          <Text key={option} modifiers={[tag(option)]}>{`${option} 章`}</Text>
-        ))}
-      </Picker>
-      <Button label="自定义章数…" systemImage="number" onPress={onCustom} />
-    </Menu>
-  );
-}
-
-function OfflineStat({ label, value }: { label: string; value: string }) {
-  const theme = useAppTheme();
+  const counts = enabled ? (
+    <HStack spacing={spacing.lg}>
+      {countMenu('前', previousCount, setPreviousCount)}
+      {countMenu('后', nextCount, setNextCount)}
+    </HStack>
+  ) : null;
 
   return (
     <VStack
       alignment="leading"
-      spacing={theme.spacing.xs}
-      modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}
+      spacing={0}
+      modifiers={[
+        listRowBackground(colors.fill),
+        listRowSeparatorTint(colors.separator),
+        listRowInsets({
+          top: spacing.xs,
+          bottom: spacing.xs,
+          leading: layout.cardPadding,
+          trailing: layout.cardPadding,
+        }),
+      ]}
     >
-      <Text
-        modifiers={[font({ textStyle: 'caption' }), foregroundStyle(theme.colors.secondaryLabel)]}
-      >
-        {label}
-      </Text>
-      <Text modifiers={[font({ textStyle: 'subheadline' }), lineLimit(1), minimumScaleFactor(0.7)]}>
-        {value}
+      <HStack spacing={spacing.md} modifiers={[frame({ minHeight: layout.minTouchTarget })]}>
+        <Text modifiers={[foregroundStyle(colors.label)]}>自动缓存</Text>
+        <Spacer minLength={0} />
+        {stacked ? null : counts}
+        <Toggle
+          label="阅读时自动缓存"
+          isOn={enabled}
+          onIsOnChange={setEnabled}
+          modifiers={[labelsHidden(), tint(colors.accent), accessibilityLabel('阅读时自动缓存')]}
+        />
+      </HStack>
+      {stacked ? counts : null}
+    </VStack>
+  );
+}
+
+function CacheOverview({ state }: { state: ScreenState }) {
+  const { colors, layout, spacing } = useAppTheme();
+  const { summary, exportingAll, clearingAll, hasActiveTasks, cancelingAll, canStartAll } = state;
+  if (!summary) return null;
+  const detail = [font({ textStyle: 'footnote' }), foregroundStyle(colors.secondaryLabel)];
+  const action = hasActiveTasks ? (cancelingAll ? '取消中' : '取消全部') : '全部离线';
+  const books = `已离线 ${summary.offlineBooks} / ${summary.totalBooks} 本`;
+  const chapters = `已缓存 ${summary.cachedChapters} / ${summary.totalChapters} 章`;
+
+  return (
+    <VStack
+      alignment="leading"
+      spacing={spacing.sm}
+      modifiers={[listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)]}
+    >
+      <HStack spacing={spacing.md}>
+        <VStack alignment="leading" spacing={spacing.xxs}>
+          <Text modifiers={detail}>正文占用</Text>
+          <Text
+            modifiers={[
+              font({ textStyle: 'title2', weight: 'semibold' }),
+              foregroundStyle(colors.label),
+            ]}
+          >
+            {formatFileSize(summary.cachedBytes)}
+          </Text>
+        </VStack>
+        <Spacer minLength={0} />
+        {exportingAll || clearingAll ? (
+          <ProgressView modifiers={[tint(colors.accent)]}>
+            <Text modifiers={detail}>{exportingAll ? '正在导出缓存' : '正在清除全部缓存'}</Text>
+          </ProgressView>
+        ) : !hasActiveTasks && summary.offlineBooks === summary.totalBooks ? (
+          <Text modifiers={detail}>全部已离线</Text>
+        ) : (
+          <Button
+            onPress={hasActiveTasks ? state.cancelAll : state.handleStartAll}
+            modifiers={[
+              buttonStyle('plain'),
+              disabled(hasActiveTasks ? cancelingAll : !canStartAll),
+              accessibilityLabel(hasActiveTasks ? action : '全部离线，下载所有书的剩余章节'),
+            ]}
+          >
+            <HStack
+              spacing={spacing.xs}
+              modifiers={[
+                frame({ minHeight: layout.minTouchTarget }),
+                contentShape(shapes.rectangle()),
+              ]}
+            >
+              <Image
+                systemName={hasActiveTasks ? 'xmark.circle' : 'arrow.down.circle'}
+                color={colors.accent}
+              />
+              <Text
+                modifiers={[
+                  font({ textStyle: 'subheadline', weight: 'semibold' }),
+                  foregroundStyle(colors.accent),
+                ]}
+              >
+                {action}
+              </Text>
+            </HStack>
+          </Button>
+        )}
+      </HStack>
+      <Text modifiers={[...detail, fixedSize({ horizontal: false, vertical: true })]}>
+        {`${books}  ·  ${chapters}`}
       </Text>
     </VStack>
   );
 }
 
-export default function OfflineBooksScreen() {
-  const theme = useAppTheme();
-  const searchBar = useRef<SearchBarCommands>(null);
-  const {
-    ready,
-    summary,
-    error,
-    retry,
-    setKeyword,
-    filter,
-    setFilter,
-    filtering,
-    filteredBooks,
-    getBookRow,
-    busy,
-    hasActiveTasks,
-    cancelingAll,
-    cancelAll,
-    canStartAll,
-    handleStartAll,
-    canExportAll,
-    exportingAll,
-    handleExportAll,
-    canClearAll,
-    clearingAll,
-    handleClearAll,
-  } = useOfflineBooksScreen();
-  const hasBooks = summary !== null && summary.totalBooks > 0;
-  const size = theme.layout.minTouchTarget;
-  const detailStyle = [
-    font({ textStyle: 'footnote' }),
-    foregroundStyle(theme.colors.secondaryLabel),
-  ];
-
-  const renderBook = ({ item }: { item: OfflineBookItem }) => {
-    const row = getBookRow(item);
-    const author = item.author ?? '未知作者';
-    const meta =
-      item.totalChapters === 0
-        ? '离线时自动加载目录'
-        : `${item.cachedChapters} / ${item.totalChapters} 章 · ${formatFileSize(item.cachedBytes)}`;
-    const action = row.task ? (row.task.canceling ? '取消中' : '取消') : row.startLabel;
-
+function OfflineFilters({ filter, setFilter }: Pick<ScreenState, 'filter' | 'setFilter'>) {
+  const { colors, layout, radius, spacing } = useAppTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width < 300 * fontScale;
+  const selectedBackground = background(
+    colors.accent,
+    shapes.roundedRectangle({ cornerRadius: radius.sm }),
+  );
+  const buttons = OFFLINE_FILTER_OPTIONS.map(({ value, label }) => {
+    const selected = value === filter;
     return (
-      <VStack alignment="leading" spacing={theme.spacing.sm}>
-        <HStack spacing={theme.spacing.xs}>
-          <Button
-            onPress={row.onOpen}
-            modifiers={[
-              buttonStyle('plain'),
-              accessibilityLabel(`打开 ${item.title}`),
-              accessibilityValue(`${author}，${meta}`),
-            ]}
-          >
-            <HStack
-              spacing={theme.spacing.md}
-              modifiers={[
-                frame({ maxWidth: Infinity, alignment: 'leading' }),
-                contentShape(shapes.rectangle()),
-              ]}
-            >
-              <RNHostView matchContents>
-                <View collapsable={false} pointerEvents="none" accessibilityElementsHidden>
-                  <BookCover
-                    key={item.bookId}
-                    title={item.title}
-                    author={item.author ?? undefined}
-                    coverUrl={item.coverUrl}
-                    toneIndex={coverToneIndex(item.bookId, theme.coverTones.length)}
-                    width={44}
-                    height={60}
-                    borderRadius={theme.radius.sm}
-                  />
-                </View>
-              </RNHostView>
-              <VStack alignment="leading" spacing={theme.spacing.xxs}>
-                <Text modifiers={[font({ textStyle: 'body' }), lineLimit(1)]}>{item.title}</Text>
-                <Text modifiers={[...detailStyle, lineLimit(1)]}>{author}</Text>
-                <Text modifiers={detailStyle}>{meta}</Text>
-              </VStack>
-            </HStack>
-          </Button>
-          {!row.task && item.cachedChapters > 0 ? (
-            <Menu
-              label={
-                <Image
-                  systemName="ellipsis.circle"
-                  color={theme.colors.accent}
-                  modifiers={[
-                    frame({ width: size, height: size }),
-                    contentShape(shapes.rectangle()),
-                  ]}
-                />
-              }
-              modifiers={[
-                menuOrder('fixed'),
-                accessibilityLabel(`管理 ${item.title} 的缓存`),
-                disabled(busy),
-              ]}
-            >
-              <Button label="导出缓存" systemImage="square.and.arrow.up" onPress={row.onExport} />
-              <Button
-                label="清除缓存"
-                systemImage="trash"
-                role="destructive"
-                onPress={row.onClear}
-              />
-            </Menu>
-          ) : null}
-        </HStack>
-        {row.progress !== null ? (
-          <ProgressView
-            value={row.progress}
-            modifiers={[progressViewStyle('linear'), accessibilityLabel(`${item.title} 离线进度`)]}
-          />
-        ) : null}
-        {row.startLabel && (item.totalChapters === 0 || item.pendingChapters > 1) ? (
-          <ChapterCountMenu
-            key={item.bookId}
-            item={item}
-            count={row.chapterLimit}
-            busy={busy}
-            onSelect={row.selectChapterLimit}
-            onCustom={row.onCustomChapterLimit}
-          />
-        ) : null}
-        <HStack spacing={theme.spacing.sm}>
-          <Text modifiers={[...detailStyle, frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-            {row.clearing ? '正在清除缓存' : row.exporting ? '正在导出' : row.statusLabel}
-          </Text>
-          {action ? (
-            <Button
-              onPress={row.task ? row.onCancel : row.onStart}
-              modifiers={[
-                buttonStyle('borderless'),
-                disabled(row.task ? row.task.canceling : busy),
-                accessibilityLabel(`${action} ${item.title}`),
-              ]}
-            >
-              <Text
-                modifiers={[
-                  font({ textStyle: 'subheadline' }),
-                  frame({ minWidth: size, minHeight: size }),
-                ]}
-              >
-                {action}
-              </Text>
-            </Button>
-          ) : null}
-        </HStack>
-      </VStack>
+      <Button
+        key={value}
+        onPress={() => setFilter(value)}
+        modifiers={[
+          buttonStyle('plain'),
+          accessibilityLabel(value === 'partial' ? '筛选部分缓存的书籍' : `筛选${label}书籍`),
+          ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
+        ]}
+      >
+        <Text
+          modifiers={[
+            font({ textStyle: 'subheadline', weight: selected ? 'semibold' : 'regular' }),
+            foregroundStyle(selected ? colors.onAccent : colors.secondaryLabel),
+            padding({ vertical: spacing.sm }),
+            frame({ maxWidth: Infinity }),
+            ...(selected ? [selectedBackground] : []),
+            frame({ minHeight: layout.minTouchTarget }),
+            contentShape(shapes.rectangle()),
+          ]}
+        >
+          {label}
+        </Text>
+      </Button>
     );
-  };
+  });
 
-  const emptyTitle = error ? '离线书籍加载失败' : '还没有在线书籍';
-  const emptyDescription = error ?? '将在线书加入书架后，就可以在这里选择离线章数和管理缓存。';
-  const emptyAction = error ? <Button label="重试" onPress={retry} /> : undefined;
+  return (
+    <VStack
+      spacing={0}
+      modifiers={[
+        listRowBackground(colors.fill),
+        listRowSeparatorTint(colors.separator),
+        listRowInsets({
+          top: spacing.xs,
+          bottom: spacing.xs,
+          leading: spacing.sm,
+          trailing: spacing.sm,
+        }),
+      ]}
+    >
+      <HStack spacing={spacing.xs}>{stacked ? buttons.slice(0, 2) : buttons}</HStack>
+      {stacked ? <HStack spacing={spacing.xs}>{buttons.slice(2)}</HStack> : null}
+    </VStack>
+  );
+}
+
+function showOfflineHelp() {
+  Alert.alert(
+    '离线说明',
+    [
+      '自动缓存会在阅读时预读当前章节前后的内容。关闭后保留章数设置，仍可手动离线。',
+      '单本按目录顺序下载所选章数。全部离线会补齐书架上所有在线书的剩余章节，取消后保留已下载的章节。',
+      '单本导出为 TXT，批量导出为 ZIP。未缓存章节会标记为 [未缓存章节]，不会额外下载。',
+      '清除缓存会保留手动编辑的正文、阅读进度、书签和划线，不影响本地书籍和 RSS 文章。',
+    ].join('\n\n'),
+  );
+}
+
+export default function OfflineBooksScreen() {
+  return (
+    <MainPageTheme accentOnFill>
+      <OfflineBooksContent />
+    </MainPageTheme>
+  );
+}
+
+function OfflineBooksContent() {
+  const theme = useAppTheme();
+  const { colors, spacing } = theme;
+  const searchBar = useRef<SearchBarCommands>(null);
+  const state = useOfflineBooksScreen();
+  const { ready, summary, error, retry, setKeyword, filtering, filteredBooks } = state;
+  const hasBooks = summary !== null && summary.totalBooks > 0;
+  const detail = [font({ textStyle: 'footnote' }), foregroundStyle(colors.secondaryLabel)];
+  const renderBook = ({ item }: { item: OfflineBookItem }) => (
+    <OfflineBookRow item={item} row={state.getBookRow(item)} busy={state.busy} />
+  );
 
   return (
     <>
       <Stack.Screen
         options={{
+          ...mainPageStackOptions(theme),
           headerSearchBarOptions: hasBooks
             ? {
                 ref: searchBar,
                 placeholder: '搜索书名或作者',
                 placement: 'stacked',
                 autoCapitalize: 'none',
-                tintColor: theme.colors.accent,
+                barTintColor: colors.fill,
+                textColor: colors.label,
+                tintColor: colors.accent,
                 hideNavigationBar: false,
                 hideWhenScrolling: false,
                 obscureBackground: false,
@@ -344,21 +339,28 @@ export default function OfflineBooksScreen() {
             : undefined,
         }}
       />
-      {hasBooks ? (
+      {ready ? (
         <Stack.Toolbar placement="right">
-          <Stack.Toolbar.Menu icon="ellipsis" accessibilityLabel="批量管理缓存">
+          <Stack.Toolbar.Menu
+            icon="ellipsis"
+            tintColor={colors.accent}
+            accessibilityLabel="离线管理更多操作"
+          >
             <Stack.Toolbar.MenuAction
               icon="square.and.arrow.up"
-              disabled={!canExportAll}
-              onPress={handleExportAll}
+              disabled={!state.canExportAll}
+              onPress={state.handleExportAll}
             >
-              {filtering ? '导出筛选结果' : '导出缓存'}
+              {filtering ? '导出筛选结果' : '导出缓存为 ZIP'}
+            </Stack.Toolbar.MenuAction>
+            <Stack.Toolbar.MenuAction icon="questionmark.circle" onPress={showOfflineHelp}>
+              离线说明
             </Stack.Toolbar.MenuAction>
             <Stack.Toolbar.MenuAction
               icon="trash"
               destructive
-              disabled={!canClearAll}
-              onPress={handleClearAll}
+              disabled={!state.canClearAll}
+              onPress={state.handleClearAll}
             >
               清除全部缓存
             </Stack.Toolbar.MenuAction>
@@ -367,108 +369,82 @@ export default function OfflineBooksScreen() {
       ) : null}
 
       <Host
-        style={{ flex: 1 }}
+        style={{
+          flex: 1,
+          alignSelf: 'center',
+          width: '100%',
+          maxWidth: theme.layout.maxContentWidth,
+          backgroundColor: colors.background,
+        }}
         alignment="center"
         colorScheme={theme.scheme}
-        seedColor={theme.colors.accent}
+        seedColor={colors.accent}
       >
-        <List modifiers={[listStyle('insetGrouped')]}>
-          {ready ? <AutoCacheSection /> : null}
+        <List
+          modifiers={[
+            listStyle('insetGrouped'),
+            scrollContentBackground('hidden'),
+            scrollDismissesKeyboard('immediately'),
+            tint(colors.accent),
+          ]}
+        >
+          {ready ? (
+            <Section>
+              {hasBooks ? <CacheOverview state={state} /> : null}
+              <AutoCacheRow />
+            </Section>
+          ) : null}
           {!ready || (!summary && !error) ? (
-            <ProgressView>
-              <Text>正在读取离线书籍</Text>
+            <ProgressView modifiers={[listRowBackground(colors.background), tint(colors.accent)]}>
+              <Text modifiers={detail}>正在读取离线书籍</Text>
             </ProgressView>
           ) : !hasBooks ? (
-            IOS_MAJOR_VERSION >= 17 ? (
-              <ContentUnavailableView
-                systemImage={error ? 'exclamationmark.triangle' : 'arrow.down.circle'}
-                title={emptyTitle}
-                description={emptyDescription}
-                actions={emptyAction}
+            <VStack
+              spacing={spacing.md}
+              modifiers={[listRowBackground(colors.background), padding({ vertical: spacing.xxl })]}
+            >
+              <Image
+                systemName={error ? 'exclamationmark.triangle' : 'arrow.down.circle'}
+                color={colors.accent}
+                size={36}
               />
-            ) : (
-              <VStack spacing={theme.spacing.md}>
-                <Text modifiers={[font({ textStyle: 'headline' })]}>{emptyTitle}</Text>
-                <Text modifiers={detailStyle}>{emptyDescription}</Text>
-                {emptyAction}
-              </VStack>
-            )
+              <Text modifiers={[font({ textStyle: 'headline' }), foregroundStyle(colors.label)]}>
+                {error ? '离线书籍加载失败' : '还没有在线书籍'}
+              </Text>
+              <Text modifiers={detail}>
+                {error ?? '将在线书加入书架后，就可以在这里选择离线章数和管理缓存。'}
+              </Text>
+              {error ? (
+                <Button label="重试" onPress={retry} modifiers={[buttonStyle('bordered')]} />
+              ) : null}
+            </VStack>
           ) : (
-            <>
-              <Section
-                title="离线缓存"
-                footer={
-                  <Text>
-                    单本按目录顺序下载所选章数。「全部离线」会补齐所有书的剩余章节，取消后保留已下载的章节。
-                  </Text>
-                }
-              >
-                <HStack spacing={theme.spacing.sm}>
-                  <OfflineStat
-                    label="已离线"
-                    value={`${summary.offlineBooks} / ${summary.totalBooks} 本`}
-                  />
-                  <OfflineStat
-                    label="已缓存章节"
-                    value={`${summary.cachedChapters} / ${summary.totalChapters} 章`}
-                  />
-                  <OfflineStat label="正文占用" value={formatFileSize(summary.cachedBytes)} />
-                </HStack>
-                {exportingAll || clearingAll ? (
-                  <ProgressView>
-                    <Text>{exportingAll ? '正在导出缓存' : '正在清除全部缓存'}</Text>
-                  </ProgressView>
-                ) : hasActiveTasks ? (
-                  <Button
-                    label={cancelingAll ? '取消中' : '取消全部'}
-                    systemImage="xmark.circle"
-                    onPress={cancelAll}
-                    modifiers={[disabled(cancelingAll)]}
-                  />
-                ) : (
-                  <Button
-                    label="全部离线"
-                    systemImage="arrow.down.circle"
-                    onPress={handleStartAll}
-                    modifiers={[disabled(!canStartAll)]}
-                  />
-                )}
-              </Section>
-              <Section
-                title={
-                  filtering
+            <Section
+              header={
+                <Text modifiers={detail}>
+                  {filtering
                     ? `匹配 ${filteredBooks.length} 本 / 共 ${summary.totalBooks} 本`
-                    : '在线书籍'
-                }
-                footer={
-                  <Text>
-                    清除缓存会保留手动编辑的正文、阅读进度、书签与划线，不影响本地书籍和 RSS
-                    文章。单本导出为 TXT，批量导出为 ZIP，未缓存章节会标记为
-                    [未缓存章节]，不会额外下载。
-                  </Text>
-                }
-              >
-                <Picker
-                  label="离线状态"
-                  selection={filter}
-                  onSelectionChange={setFilter}
-                  modifiers={[pickerStyle('segmented')]}
+                    : '在线书籍'}
+                </Text>
+              }
+            >
+              <OfflineFilters filter={state.filter} setFilter={state.setFilter} />
+              {filteredBooks.length === 0 ? (
+                <Text
+                  modifiers={[
+                    ...detail,
+                    listRowBackground(colors.fill),
+                    padding({ vertical: spacing.lg }),
+                  ]}
                 >
-                  {OFFLINE_FILTER_OPTIONS.map(({ value, label }) => (
-                    <Text key={value} modifiers={[tag(value)]}>
-                      {label}
-                    </Text>
-                  ))}
-                </Picker>
-                {filteredBooks.length === 0 ? (
-                  <Text modifiers={detailStyle}>没有匹配的书籍，换个关键词或筛选条件试试</Text>
-                ) : (
-                  <List.ForEach data={filteredBooks} keyExtractor={bookKey}>
-                    {renderBook}
-                  </List.ForEach>
-                )}
-              </Section>
-            </>
+                  没有匹配的书籍，换个关键词或筛选条件试试
+                </Text>
+              ) : (
+                <List.ForEach data={filteredBooks} keyExtractor={bookKey}>
+                  {renderBook}
+                </List.ForEach>
+              )}
+            </Section>
           )}
         </List>
       </Host>

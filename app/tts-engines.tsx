@@ -13,12 +13,18 @@ import {
   accessibilityLabel,
   buttonStyle,
   contentShape,
+  fixedSize,
   font,
   foregroundStyle,
   frame,
   lineLimit,
+  listRowBackground,
+  listRowSeparatorTint,
   listStyle,
+  scrollContentBackground,
+  scrollDismissesKeyboard,
   shapes,
+  tint,
   truncationMode,
 } from '@expo/ui/swift-ui/modifiers';
 import { Stack } from 'expo-router';
@@ -26,15 +32,34 @@ import { Stack } from 'expo-router';
 import { MimoTtsSection } from '@/features/reader/tts/MimoTtsSection';
 import { TtsEngineEditor } from '@/features/reader/tts/TtsEngineEditor';
 import { useTtsEnginesScreen } from '@/features/reader/tts/useTtsEnginesScreen';
+import { useTtsFormStyles } from '@/features/reader/tts/useTtsFormStyles';
 import type { HttpTtsEngineRecord } from '@/stores/readerSettingsStore';
-import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 
 function engineKey(engine: HttpTtsEngineRecord) {
   return engine.id;
 }
 
+// 列表只展示服务地址，完整的查询参数和模板留在编辑器中。
+function endpointSummary(url: string) {
+  try {
+    const { host, pathname } = new URL(url);
+    return pathname === '/' ? host : host + pathname;
+  } catch {
+    return '请检查接口地址';
+  }
+}
+
 export default function TtsEnginesScreen() {
-  const theme = useAppTheme();
+  return (
+    <MainPageTheme>
+      <TtsEnginesList />
+    </MainPageTheme>
+  );
+}
+
+function TtsEnginesList() {
+  const { theme, colors, row, heading, caption } = useTtsFormStyles();
   const {
     engines,
     selectedId,
@@ -46,13 +71,19 @@ export default function TtsEnginesScreen() {
     handleSave,
     handleDelete,
   } = useTtsEnginesScreen();
-  const openCreate = () => openEditor(null);
 
   const renderEngine = ({ item: engine }: { item: HttpTtsEngineRecord }) => {
     const title = engine.name || '未命名接口';
+    const selected = selectedId === engine.id;
     const size = theme.layout.minTouchTarget;
     return (
-      <HStack spacing={theme.spacing.md}>
+      <HStack
+        spacing={theme.spacing.md}
+        modifiers={[
+          listRowBackground(selected ? colors.accentSoft : colors.fill),
+          listRowSeparatorTint(colors.separator),
+        ]}
+      >
         <Button
           onPress={() => openEditor(engine)}
           modifiers={[buttonStyle('plain'), accessibilityLabel(`编辑引擎 ${title}`)]}
@@ -65,35 +96,45 @@ export default function TtsEnginesScreen() {
               contentShape(shapes.rectangle()),
             ]}
           >
-            <Text modifiers={[lineLimit(1)]}>{title}</Text>
+            <HStack spacing={theme.spacing.xs}>
+              <Text modifiers={[foregroundStyle(colors.label), lineLimit(1)]}>{title}</Text>
+              <Image systemName="pencil" size={13} color={colors.secondaryLabel} />
+            </HStack>
             <Text
               modifiers={[
                 font({ textStyle: 'footnote' }),
-                foregroundStyle(theme.colors.secondaryLabel),
+                foregroundStyle(colors.secondaryLabel),
                 lineLimit(1),
                 truncationMode('middle'),
               ]}
             >
-              {`${engine.method} · ${engine.url}`}
+              {`${engine.method} · ${endpointSummary(engine.url)}`}
             </Text>
           </VStack>
         </Button>
-        {selectedId === engine.id ? (
-          <HStack spacing={theme.spacing.xs}>
-            <Image systemName="checkmark" color={theme.colors.accent} />
-            <Text
-              modifiers={[font({ textStyle: 'subheadline' }), foregroundStyle(theme.colors.accent)]}
-            >
-              已选接口
+        {selected ? (
+          <HStack spacing={theme.spacing.xs} modifiers={[fixedSize()]}>
+            <Image systemName="checkmark" color={colors.accent} />
+            <Text modifiers={[font({ textStyle: 'subheadline' }), foregroundStyle(colors.accent)]}>
+              已选
             </Text>
           </HStack>
         ) : (
           <Button
             onPress={() => setHttpTtsEngineId(engine.id)}
-            modifiers={[buttonStyle('borderless'), accessibilityLabel(`设为当前引擎 ${title}`)]}
+            modifiers={[
+              buttonStyle('borderless'),
+              fixedSize(),
+              accessibilityLabel(`选择 HTTP 接口 ${title}`),
+            ]}
           >
-            <Text modifiers={[font({ textStyle: 'subheadline' }), frame({ minHeight: size })]}>
-              设为当前
+            <Text
+              modifiers={[
+                font({ textStyle: 'subheadline' }),
+                frame({ minWidth: size, minHeight: size }),
+              ]}
+            >
+              选择
             </Text>
           </Button>
         )}
@@ -103,33 +144,40 @@ export default function TtsEnginesScreen() {
 
   return (
     <>
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button icon="plus" onPress={openCreate}>
-          新建 HTTP 引擎
-        </Stack.Toolbar.Button>
-      </Stack.Toolbar>
-
-      <Host style={{ flex: 1 }} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
-        <List modifiers={[listStyle('insetGrouped')]}>
+      <Stack.Screen options={mainPageStackOptions(theme)} />
+      <Host
+        style={{ flex: 1, backgroundColor: colors.background }}
+        colorScheme={theme.scheme}
+        seedColor={colors.accent}
+      >
+        <List
+          modifiers={[
+            listStyle('insetGrouped'),
+            scrollContentBackground('hidden'),
+            scrollDismissesKeyboard('interactively'),
+            tint(colors.accent),
+          ]}
+        >
           <MimoTtsSection />
           <Section
-            title={engines.length ? 'HTTP 接口' : '还没有 HTTP 朗读引擎'}
-            footer={
-              <Text>
-                {engines.length
-                  ? '点引擎名称可编辑配置。'
-                  : '添加后，在朗读面板选择「HTTP 接口」即可使用。'}
-                接口需直接返回 MP3、WAV、M4A 或 OGG 音频，每段不超过 8 MB。
-              </Text>
-            }
+            header={heading('HTTP 接口')}
+            footer={caption(
+              engines.length
+                ? '在朗读面板切换到「HTTP 接口」后，将使用这里选中的接口。'
+                : '添加后，在朗读面板选择「HTTP 接口」即可使用。',
+            )}
           >
+            <Button
+              label="添加 HTTP 接口"
+              systemImage="plus"
+              onPress={() => openEditor(null)}
+              modifiers={row}
+            />
             {engines.length ? (
-              <List.ForEach data={engines} keyExtractor={engineKey}>
+              <List.ForEach data={engines} keyExtractor={engineKey} recycling={false}>
                 {renderEngine}
               </List.ForEach>
-            ) : (
-              <Button label="新建 HTTP 引擎" systemImage="plus" onPress={openCreate} />
-            )}
+            ) : null}
           </Section>
         </List>
         <BottomSheet

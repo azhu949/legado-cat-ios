@@ -1,13 +1,13 @@
 import { create } from 'zustand';
 
-/**
- * 主题模式状态。system 表示跟随 iOS 系统外观。
- * Phase 1 仅保存在内存中，后续阶段会写入 app_settings 表做持久化。
- */
+import {
+  loadThemeMode,
+  queueThemeModeSave,
+  THEME_MODE_ORDER,
+  type ThemeMode,
+} from '@/services/preferences';
 
-export type ThemeMode = 'system' | 'light' | 'dark';
-
-export const THEME_MODE_ORDER: readonly ThemeMode[] = ['system', 'light', 'dark'];
+export { THEME_MODE_ORDER, type ThemeMode };
 
 export const THEME_MODE_LABELS: Record<ThemeMode, string> = {
   system: '跟随系统',
@@ -21,15 +21,24 @@ export interface ThemeState {
   cycleMode: () => void;
 }
 
-export const useThemeStore = create<ThemeState>((set) => ({
+export const useThemeStore = create<ThemeState>((set, get) => ({
   mode: 'system',
 
-  setMode: (mode) => set({ mode }),
+  setMode: (mode) => {
+    set({ mode });
+    queueThemeModeSave(mode);
+  },
 
-  cycleMode: () =>
-    set((state) => {
-      const index = THEME_MODE_ORDER.indexOf(state.mode);
-      const next = THEME_MODE_ORDER[(index + 1) % THEME_MODE_ORDER.length];
-      return { mode: next };
-    }),
+  cycleMode: () => {
+    const { mode, setMode } = get();
+    const index = THEME_MODE_ORDER.indexOf(mode);
+    setMode(THEME_MODE_ORDER[(index + 1) % THEME_MODE_ORDER.length]);
+  },
 }));
+
+/** 启动和恢复备份时只读回偏好，不回写，也不覆盖读取期间的新选择。 */
+export async function hydrateThemeMode() {
+  const previous = useThemeStore.getState();
+  const mode = await loadThemeMode();
+  if (mode && previous === useThemeStore.getState()) useThemeStore.setState({ mode });
+}

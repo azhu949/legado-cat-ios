@@ -16,16 +16,23 @@ import {
 import {
   accessibilityLabel,
   autocorrectionDisabled,
+  background,
   disabled,
+  foregroundStyle,
   interactiveDismissDisabled,
   lineLimit,
+  listRowBackground,
+  listRowSeparatorTint,
   navigationBarTitleDisplayMode,
   navigationTitle,
   preferredColorScheme,
+  presentationBackground,
   presentationDetents,
   presentationDragIndicator,
+  scrollContentBackground,
   scrollDismissesKeyboard,
   textInputAutocapitalization,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Alert } from 'react-native';
@@ -71,19 +78,28 @@ function RuleForm({
   busy = false,
   children,
 }: RuleFormProps) {
-  const theme = useAppTheme();
+  const { colors, scheme } = useAppTheme();
 
   return (
     <NavigationStack
       modifiers={[
-        preferredColorScheme(theme.scheme),
+        preferredColorScheme(scheme),
+        presentationBackground(colors.background),
+        tint(colors.accent),
         presentationDetents(compact ? ['medium', 'large'] : ['large']),
         presentationDragIndicator('visible'),
         interactiveDismissDisabled(busy),
       ]}
     >
       <Toolbar modifiers={[navigationTitle(title), navigationBarTitleDisplayMode('inline')]}>
-        <Form modifiers={[scrollDismissesKeyboard('interactively'), disabled(busy)]}>
+        <Form
+          modifiers={[
+            scrollContentBackground('hidden'),
+            background(colors.background),
+            scrollDismissesKeyboard('interactively'),
+            disabled(busy),
+          ]}
+        >
           {children}
         </Form>
         <Toolbar.Content>
@@ -103,6 +119,15 @@ function RuleForm({
   );
 }
 
+function useTxtTocRuleFormStyles() {
+  const { colors } = useAppTheme();
+  const row = [listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)];
+  const caption = (text: string) => (
+    <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>{text}</Text>
+  );
+  return { colors, row, caption };
+}
+
 interface RuleFieldProps {
   title: string;
   placeholder: string;
@@ -113,20 +138,28 @@ interface RuleFieldProps {
 }
 
 function RuleField({ title, placeholder, text, onTextChange, multiline, hint }: RuleFieldProps) {
+  const { colors, row, caption } = useTxtTocRuleFormStyles();
+
   return (
-    <Section title={title} footer={hint ? <Text>{hint}</Text> : undefined}>
+    <Section header={caption(title)} footer={hint ? caption(hint) : undefined}>
       <TextField
         text={text}
         placeholder={placeholder}
         axis={multiline ? 'vertical' : 'horizontal'}
         onTextChange={onTextChange}
         modifiers={[
+          ...row,
+          foregroundStyle(colors.label),
           accessibilityLabel(title),
           autocorrectionDisabled(),
           textInputAutocapitalization('never'),
           ...(multiline ? [lineLimit({ min: 3, max: 8 })] : []),
         ]}
-      />
+      >
+        <TextField.Placeholder>
+          <Text modifiers={[foregroundStyle(colors.tertiaryLabel)]}>{placeholder}</Text>
+        </TextField.Placeholder>
+      </TextField>
     </Section>
   );
 }
@@ -138,6 +171,7 @@ export function TxtTocRuleEditor({
   rule: TxtTocRule | null;
   onClose: () => void;
 }) {
+  const { colors, row } = useTxtTocRuleFormStyles();
   const addRule = useTxtTocRulesStore((state) => state.addRule);
   const updateRule = useTxtTocRulesStore((state) => state.updateRule);
   const removeRule = useTxtTocRulesStore((state) => state.removeRule);
@@ -235,14 +269,18 @@ export function TxtTocRuleEditor({
       />
       {previewTitles === null ? null : previewTitles.length === 0 ? (
         <Section>
-          <Text>这段内容里没有识别到章节标题。</Text>
+          <Text modifiers={[...row, foregroundStyle(colors.secondaryLabel)]}>
+            这段内容里没有识别到章节标题。
+          </Text>
         </Section>
       ) : (
         <Section
           title={`识别出 ${previewTitles.length} 章，显示前 ${Math.min(PREVIEW_TITLE_LIMIT, previewTitles.length)} 个标题`}
         >
           {previewTitles.slice(0, PREVIEW_TITLE_LIMIT).map((title, index) => (
-            <Text key={index} modifiers={[lineLimit(1)]}>{`${index + 1}. ${title}`}</Text>
+            <Text key={index} modifiers={[...row, foregroundStyle(colors.label), lineLimit(1)]}>
+              {`${index + 1}. ${title}`}
+            </Text>
           ))}
         </Section>
       )}
@@ -260,6 +298,7 @@ export function TxtTocRuleEditor({
                 role="destructive"
                 systemImage="trash"
                 onPress={() => setConfirmDelete(true)}
+                modifiers={[tint(colors.danger)]}
               />
             </ConfirmationDialog.Trigger>
             <ConfirmationDialog.Actions>

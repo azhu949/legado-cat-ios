@@ -1,4 +1,5 @@
 import { Button, ContentUnavailableView, Host } from '@expo/ui/swift-ui';
+import { foregroundStyle, tint } from '@expo/ui/swift-ui/modifiers';
 import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Modal, StyleSheet, View } from 'react-native';
@@ -12,6 +13,7 @@ import { BookmarkList, type BookmarkGroup } from '@/features/bookmarks/BookmarkL
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { loadAllBookmarks, type BookmarkWithBook } from '@/services/bookmarks';
 import { useAppTheme } from '@/theme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
 import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
@@ -23,6 +25,14 @@ import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
  * 右侧可编辑备注与样式或删除书签。
  */
 export default function BookmarksScreen() {
+  return (
+    <MainPageTheme>
+      <BookmarksContent />
+    </MainPageTheme>
+  );
+}
+
+function BookmarksContent() {
   const theme = useAppTheme();
   const router = useRouter();
   const searchBar = useRef<SearchBarCommands>(null);
@@ -153,6 +163,7 @@ export default function BookmarksScreen() {
     <>
       <Stack.Screen
         options={{
+          ...mainPageStackOptions(theme),
           headerSearchBarOptions:
             totalCount > 0
               ? {
@@ -160,6 +171,8 @@ export default function BookmarksScreen() {
                   placeholder: '搜索书名、作者、章节、摘录或备注',
                   placement: 'stacked',
                   autoCapitalize: 'none',
+                  barTintColor: theme.colors.fill,
+                  textColor: theme.colors.label,
                   tintColor: theme.colors.accent,
                   hideWhenScrolling: false,
                   obscureBackground: false,
@@ -189,6 +202,7 @@ export default function BookmarksScreen() {
               systemImage={emptySymbol}
               title={emptyTitle}
               description={emptyDescription}
+              modifiers={[foregroundStyle(theme.colors.label), tint(theme.colors.accent)]}
               actions={error ? <Button label="重试" onPress={retry} /> : undefined}
             />
           </Host>

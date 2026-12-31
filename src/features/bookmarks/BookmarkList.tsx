@@ -21,6 +21,7 @@ import {
   lineLimit,
   listRowBackground,
   listRowInsets,
+  listRowSeparatorTint,
   listStyle,
   padding,
   scrollContentBackground,
@@ -54,6 +55,9 @@ interface BookmarkListProps {
 /** 每本书一个系统分区，列表独占页面的纵向滚动。 */
 export function BookmarkList({ groups, summary, onOpen, onEdit }: BookmarkListProps) {
   const theme = useAppTheme();
+  const caption = (text: string) => (
+    <Text modifiers={[foregroundStyle(theme.colors.secondaryLabel)]}>{text}</Text>
+  );
   const renderRow = useCallback(
     ({ item }: { item: BookmarkWithBook }) => (
       <BookmarkRow entry={item} onOpen={onOpen} onEdit={onEdit} />
@@ -73,17 +77,18 @@ export function BookmarkList({ groups, summary, onOpen, onEdit }: BookmarkListPr
         {groups.map((group, index) => (
           <Section
             key={group.bookId}
-            header={index === 0 ? <Text>{summary}</Text> : undefined}
+            header={index === 0 ? caption(summary) : undefined}
             footer={
-              index === groups.length - 1 ? (
-                <Text>点按书签跳转到对应章节，点按铅笔编辑备注和样式。</Text>
-              ) : undefined
+              index === groups.length - 1
+                ? caption('点按书签跳转到对应章节，点按铅笔编辑备注和样式。')
+                : undefined
             }
           >
             <HStack
               spacing={theme.spacing.md}
               modifiers={[
-                listRowBackground(theme.colors.surface),
+                listRowBackground(theme.colors.fill),
+                listRowSeparatorTint(theme.colors.separator),
                 accessibilityElement('ignore'),
                 accessibilityLabel(
                   `${group.bookTitle}，${group.bookAuthor ?? '未知作者'}，${group.items.length} 条书签`,
@@ -165,7 +170,8 @@ function BookmarkRow({
     <HStack
       spacing={0}
       modifiers={[
-        listRowBackground(theme.colors.surface),
+        listRowBackground(theme.colors.fill),
+        listRowSeparatorTint(theme.colors.separator),
         listRowInsets({
           top: 0,
           bottom: 0,
