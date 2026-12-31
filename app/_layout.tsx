@@ -153,6 +153,8 @@ function RootNavigator() {
   });
   const profileHeader = (title: string) => ({
     ...nativeHeader(title),
+    // 返回无导航栏的「我的」时，让 UIKit 随页面一起收起标题和工具栏按钮。
+    animation: 'default' as const,
     headerLeft: profileHeaderLeft,
   });
 

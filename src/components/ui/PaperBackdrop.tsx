@@ -16,7 +16,7 @@ export function usePaperLayout() {
   return { top, artWidth, sceneHeight: artWidth / SCENE_ASPECT };
 }
 
-/** 贴在滚动内容右上角，半透明纸纹透出页面的主题色。 */
+/** 内置插画贴在滚动内容右上角，只用内存缓存，避免升级后读到同路径的旧图。 */
 export function PaperBackdrop({
   source,
   right = 0,
@@ -37,7 +37,9 @@ export function PaperBackdrop({
       <Image
         accessible={false}
         source={source}
+        cachePolicy="memory"
         contentFit="contain"
+        contentPosition="top right"
         style={StyleSheet.absoluteFill}
       />
     </View>

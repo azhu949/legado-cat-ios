@@ -25,7 +25,7 @@ export function ProfileBackdrop({
         source={
           scheme === 'dark'
             ? require('../../../../assets/images/profile-landscape-night.webp')
-            : require('../../../../assets/images/profile-landscape.webp')
+            : require('../../../../assets/images/profile-landscape-day.webp')
         }
       />
       {children}
