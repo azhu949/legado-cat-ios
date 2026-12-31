@@ -1,0 +1,9 @@
+{
+  "name": "readflow-bookshelf",
+  "version": "1.0.0",
+  "description": "Local bookshelf photo storage for LegadoCat on iOS",
+  "license": "MIT",
+  "author": "LegadoCat",
+  "homepage": "https://github.com/azhu949/legado-cat-ios",
+  "private": true
+}

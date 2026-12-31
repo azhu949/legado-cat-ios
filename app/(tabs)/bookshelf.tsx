@@ -23,6 +23,7 @@ import {
 } from '@/features/bookshelf/components/BookContextMenu';
 import { BookGridItem } from '@/features/bookshelf/components/BookGridItem';
 import { BookListItem } from '@/features/bookshelf/components/BookListItem';
+import { BookshelfBackdrop } from '@/features/bookshelf/components/BookshelfBackdrop';
 import { BookshelfEmptyState } from '@/features/bookshelf/components/BookshelfEmptyState';
 import {
   BookshelfFilterTabs,
@@ -616,6 +617,7 @@ export default function BookshelfScreen() {
             },
           ]}
         >
+          <BookshelfBackdrop />
           <View style={[styles.header, { paddingTop: theme.spacing.md }]}>
             <View style={[styles.heading, { marginRight: theme.spacing.sm }]}>
               <AppText

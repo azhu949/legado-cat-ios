@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
 import { checkAndNotifyAppUpdate } from '@/features/profile/appUpdateAlerts';
+import { loadBookshelfBackgrounds } from '@/services/bookshelfBackground';
 import { runStartupBookshelfUpdate } from '@/services/bookshelfUpdate';
 import { bootstrapDatabase } from '@/services/database';
 import { loadNetworkSettings } from '@/services/networkSettings';
@@ -33,7 +34,7 @@ export function useDatabaseBootstrap() {
 
     try {
       const result = await bootstrapDatabase();
-      const [readerSettings, shelfPreferences, networkSettings, startupSettings] =
+      const [readerSettings, shelfPreferences, networkSettings, startupSettings, backgrounds] =
         await Promise.all([
           loadReaderSettings(),
           loadBookshelfPreferences(),
@@ -41,6 +42,7 @@ export function useDatabaseBootstrap() {
           loadNetworkSettings(),
           // 预热启动行为设置：根路径重定向在启动阶段就要决定进入哪个 Tab
           loadStartupSettings(),
+          loadBookshelfBackgrounds(),
         ]);
 
       if (readerSettings) {
@@ -51,6 +53,7 @@ export function useDatabaseBootstrap() {
 
       useBookshelfStore.setState({
         ...(shelfPreferences ?? {}),
+        backgrounds,
         sortKey: initialSortKey,
         sortCustomized: shelfPreferences?.sortCustomized ?? false,
       });

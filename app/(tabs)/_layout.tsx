@@ -1,17 +1,14 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 
-import { useThemeStore } from '@/stores/themeStore';
 import { useAppTheme } from '@/theme';
-import { ReaderPageTheme } from '@/theme/ReaderPageTheme';
+import { MainPageTheme } from '@/theme/ReaderPageTheme';
 
 /** 四个主页和底栏共用阅读配色，离开 Tab 后由目标页面接管状态栏。 */
 export default function TabsLayout() {
-  const mode = useThemeStore((state) => state.mode);
-
   return (
-    <ReaderPageTheme forcedScheme={mode === 'system' ? undefined : mode}>
+    <MainPageTheme>
       <MainTabs />
-    </ReaderPageTheme>
+    </MainPageTheme>
   );
 }
 

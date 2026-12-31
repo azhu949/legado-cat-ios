@@ -5,6 +5,7 @@ import { useMemo, type ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
 
 import { useReaderSettingsStore } from '@/stores/readerSettingsStore';
+import { useThemeStore } from '@/stores/themeStore';
 import {
   createTheme,
   resolveEffectiveReaderTheme,
@@ -75,6 +76,16 @@ export function useReaderPageTheme(forcedScheme?: ColorSchemeName) {
       ? createReaderPageTheme(resolveReaderPalette('paper'))
       : theme;
   }, [effective, background, forcedScheme]);
+}
+
+/** 主页和书架设置共用同一个外观优先级。 */
+export function MainPageTheme({ children }: { children: ReactNode }) {
+  const mode = useThemeStore((state) => state.mode);
+  return (
+    <ReaderPageTheme forcedScheme={mode === 'system' ? undefined : mode}>
+      {children}
+    </ReaderPageTheme>
+  );
 }
 
 export function ReaderPageTheme({

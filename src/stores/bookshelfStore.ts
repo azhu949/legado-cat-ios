@@ -1,6 +1,13 @@
 import { create } from 'zustand';
 
+import { changeBookshelfBackground } from '@/services/bookshelfBackground';
 import { queueBookshelfPreferencesSave, type PersistedShelfLayout } from '@/services/preferences';
+import type { ColorSchemeName } from '@/theme';
+import {
+  DEFAULT_BACKGROUND,
+  type BackgroundAction,
+  type BookshelfBackgrounds,
+} from '@/theme/bookshelfBackgrounds';
 import type { BookSortKey } from '@/types';
 
 /**
@@ -30,6 +37,9 @@ export const BOOKSHELF_SORT_ORDER: readonly BookshelfSortKey[] = [
 export const BOOKSHELF_GROUP_ALL = 'all';
 
 export interface BookshelfState {
+  backgrounds: BookshelfBackgrounds;
+  changingBackground: ColorSchemeName | null;
+  changeBackground: (scheme: ColorSchemeName, action: BackgroundAction) => Promise<void>;
   viewMode: BookshelfViewMode;
   /** 页面布局与网格、列表视图独立切换。 */
   shelfLayout: BookshelfLayout;
@@ -49,7 +59,21 @@ export interface BookshelfState {
   resetFilters: () => void;
 }
 
-export const useBookshelfStore = create<BookshelfState>((set) => ({
+export const useBookshelfStore = create<BookshelfState>((set, get) => ({
+  backgrounds: { light: DEFAULT_BACKGROUND, dark: DEFAULT_BACKGROUND },
+  changingBackground: null,
+  changeBackground: async (scheme, action) => {
+    if (get().changingBackground) return;
+    set({ changingBackground: scheme });
+    try {
+      const background = await changeBookshelfBackground(scheme, action);
+      if (background !== null) {
+        set((state) => ({ backgrounds: { ...state.backgrounds, [scheme]: background } }));
+      }
+    } finally {
+      set({ changingBackground: null });
+    }
+  },
   viewMode: 'grid',
   shelfLayout: 'classic',
   sortKey: 'lastReadAt',
