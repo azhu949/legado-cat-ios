@@ -106,6 +106,12 @@ export const coverTones: readonly string[] = [
   '#44607A',
 ];
 
+/** 「我的」三个快捷入口用朱红、藤黄和草绿区分，文字仍跟随阅读纸面。 */
+export const profileInks = {
+  light: { bookmark: '#C95540', highlight: '#D88925', folder: '#788E44' },
+  dark: { bookmark: '#F38D79', highlight: '#F5B85F', folder: '#ACC47B' },
+} as const;
+
 /** 印在封布上的文字、书脊与木料反光。书封材质独立于纸面，夜间仍保留原书配色。 */
 export const bookMaterials = {
   title: '#FFFAEA',

@@ -2,6 +2,7 @@ import {
   bookMaterials,
   coverTones,
   getColors,
+  profileInks,
   type ColorSchemeName,
   type ThemeColors,
 } from './colors';
@@ -17,6 +18,7 @@ export interface AppTheme {
   radius: typeof radius;
   typography: typeof typography;
   coverTones: readonly string[];
+  profileInks: (typeof profileInks)[ColorSchemeName];
   bookMaterials: typeof bookMaterials;
 }
 
@@ -33,6 +35,7 @@ export function createTheme(scheme: ColorSchemeName): AppTheme {
     radius,
     typography,
     coverTones,
+    profileInks: profileInks[scheme],
     bookMaterials,
   };
 }
