@@ -568,6 +568,7 @@ export function ExplorePane({ active }: ExplorePaneProps) {
                   styles.bannerItem,
                   {
                     width: bannerWidth,
+                    backgroundColor: theme.colors.fill,
                     opacity: pressed ? 0.7 : canOpen ? 1 : 0.6,
                   },
                 ]}
@@ -1190,7 +1191,6 @@ const styles = StyleSheet.create({
     gap: 14,
     padding: 12,
     borderRadius: 16,
-    backgroundColor: 'rgba(127, 127, 127, 0.10)',
   },
   cardText: {
     flex: 1,

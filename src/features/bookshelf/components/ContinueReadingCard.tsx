@@ -7,13 +7,15 @@ import { useAppTheme } from '@/theme';
 import { formatPercent } from '@/utils/format';
 import { BookshelfCover } from './BookshelfCover';
 
-/** 封面比三列网格里的书封略大，突出最近在读的一本 */
-const COVER_WIDTH = 104;
-const COVER_HEIGHT = Math.round(COVER_WIDTH * 1.42);
-const BUTTON_HEIGHT = 32;
+export const CONTINUE_READING_HEIGHT = 84;
+const COVER_WIDTH = 42;
+const COVER_HEIGHT = 60;
+const CLASSIC_COVER_WIDTH = 104;
+const CLASSIC_COVER_HEIGHT = Math.round(CLASSIC_COVER_WIDTH * 1.42);
 
 interface ContinueReadingCardProps {
   book: BookWithProgress;
+  classic?: boolean;
   zoomOnOpen?: boolean;
   /**
    * 点按打开阅读页。
@@ -22,146 +24,187 @@ interface ContinueReadingCardProps {
   onPress?: () => void;
 }
 
-/**
- * 书架顶部的「继续阅读」卡片：大封面配书名、作者与阅读进度。
- * 整张卡片都可以点，「继续阅读」按钮只是视觉上的入口。
- */
-export function ContinueReadingCard({ book, zoomOnOpen, onPress }: ContinueReadingCardProps) {
+/** 顶部续读卡与底部续读栏共用点按跳转和长按菜单。 */
+export function ContinueReadingCard({
+  book,
+  classic = false,
+  zoomOnOpen,
+  onPress,
+}: ContinueReadingCardProps) {
   const theme = useAppTheme();
   const percentText = formatPercent(book.percent);
-  // 目录还没拉下来时章节总数为 0，只显示百分比
+  const chapter = Math.min(book.progressChapterIndex + 1, book.totalChapters);
   const chapterText =
-    book.totalChapters > 0
-      ? `第 ${Math.min(book.progressChapterIndex + 1, book.totalChapters)} / ${book.totalChapters} 章`
-      : null;
+    book.totalChapters > 0 ? `，第 ${chapter} 章，共 ${book.totalChapters} 章` : '';
+  const action = {
+    onPress,
+    accessibilityRole: 'button',
+    accessibilityLabel: `继续阅读《${book.title}》${chapterText}，已读 ${percentText}`,
+    accessibilityHint: '长按显示更多操作',
+  } as const;
+
+  if (classic) {
+    const { colors, layout, radius, spacing } = theme;
+    return (
+      <Pressable
+        {...action}
+        style={({ pressed }) => ({
+          flexDirection: 'row',
+          gap: spacing.lg,
+          padding: layout.cardPadding,
+          borderRadius: radius.card,
+          backgroundColor: colors.fill,
+          opacity: pressed ? 0.85 : 1,
+        })}
+      >
+        <View style={[styles.classicCover, { shadowColor: colors.shadow }]}>
+          <BookshelfCover
+            book={book}
+            width={CLASSIC_COVER_WIDTH}
+            height={CLASSIC_COVER_HEIGHT}
+            showAuthor
+            zoomOnOpen={zoomOnOpen}
+          />
+        </View>
+        <View style={styles.classicInfo}>
+          <View style={{ gap: spacing.xxs }}>
+            <AppText variant="footnote" color="secondaryLabel">
+              最近阅读
+            </AppText>
+            <AppText variant="title3" numberOfLines={2}>
+              {book.title}
+            </AppText>
+            <AppText variant="subheadline" color="secondaryLabel" numberOfLines={1}>
+              {book.author ?? '未知作者'}
+            </AppText>
+          </View>
+          <View style={{ marginTop: spacing.md }}>
+            <View style={[styles.meta, { gap: spacing.sm }]}>
+              <View style={{ flex: 1 }}>
+                <ProgressBar ratio={book.percent} height={4} />
+              </View>
+              <AppText variant="caption1" color="secondaryLabel">
+                {percentText}
+              </AppText>
+            </View>
+            {book.totalChapters > 0 ? (
+              <AppText variant="caption1" color="tertiaryLabel" style={{ marginTop: spacing.xxs }}>
+                第 {chapter} / {book.totalChapters} 章
+              </AppText>
+            ) : null}
+            <View
+              style={[
+                styles.classicButton,
+                {
+                  marginTop: spacing.md,
+                  paddingHorizontal: spacing.lg,
+                  backgroundColor: colors.accent,
+                  borderRadius: radius.pill,
+                },
+              ]}
+            >
+              <AppText variant="subheadline" color="onAccent" style={{ fontWeight: '600' }}>
+                继续阅读
+              </AppText>
+            </View>
+          </View>
+        </View>
+      </Pressable>
+    );
+  }
 
   return (
     <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`继续阅读《${book.title}》，已读 ${percentText}`}
-      accessibilityHint="长按显示更多操作"
+      {...action}
       style={({ pressed }) => [
         styles.card,
         {
-          padding: theme.layout.cardPadding,
-          borderRadius: theme.radius.card,
-          backgroundColor: theme.colors.surface,
-          opacity: pressed ? 0.85 : 1,
+          paddingHorizontal: theme.layout.screenPadding,
+          backgroundColor: pressed ? theme.colors.fill : theme.colors.surface,
+          gap: theme.spacing.md,
         },
       ]}
     >
-      {/* 外层垫同尺寸底色只为投影，封面本身仍由 BookCover 负责圆角与兜底色块 */}
-      <View
-        style={[
-          styles.cover,
-          {
-            borderRadius: theme.radius.xs,
-            backgroundColor: theme.colors.surface,
-            shadowColor: theme.colors.shadow,
-          },
-        ]}
-      >
+      <View style={[styles.cover, { shadowColor: theme.colors.shadow }]}>
         <BookshelfCover
           book={book}
           width={COVER_WIDTH}
           height={COVER_HEIGHT}
-          showAuthor
           zoomOnOpen={zoomOnOpen}
         />
       </View>
-
-      <View style={[styles.info, { marginLeft: theme.spacing.lg }]}>
-        <AppText variant="footnote" color="secondaryLabel">
-          最近阅读
-        </AppText>
-
-        <AppText variant="title3" numberOfLines={2} style={{ marginTop: theme.spacing.xxs }}>
+      <View style={styles.info}>
+        <AppText variant="headline" numberOfLines={1} maxFontSizeMultiplier={1.25}>
           {book.title}
         </AppText>
-
+        <View style={styles.meta}>
+          {book.author ? (
+            <AppText
+              variant="footnote"
+              color="secondaryLabel"
+              maxFontSizeMultiplier={1.2}
+              numberOfLines={1}
+              style={styles.author}
+            >
+              {book.author}
+            </AppText>
+          ) : null}
+          <AppText
+            variant="footnote"
+            color="secondaryLabel"
+            maxFontSizeMultiplier={1.2}
+            numberOfLines={1}
+          >
+            {book.author ? ' · ' : ''}已读 {percentText}
+          </AppText>
+        </View>
+        <View style={{ marginTop: theme.spacing.xs }}>
+          <ProgressBar ratio={book.percent} height={3} />
+        </View>
+      </View>
+      <View
+        style={[
+          styles.button,
+          { backgroundColor: theme.colors.label, borderRadius: theme.radius.pill },
+        ]}
+      >
         <AppText
           variant="subheadline"
-          color="secondaryLabel"
           numberOfLines={1}
-          style={{ marginTop: theme.spacing.xxs }}
+          maxFontSizeMultiplier={1.15}
+          style={{ fontWeight: '600', color: theme.colors.background }}
         >
-          {book.author ?? '未知作者'}
+          继续阅读
         </AppText>
-
-        {/* 书名较短时把进度与按钮压到底部，与封面底边对齐 */}
-        <View style={styles.spacer} />
-
-        <View style={[styles.progressRow, { gap: theme.spacing.sm, marginTop: theme.spacing.md }]}>
-          <View style={styles.progressBar}>
-            <ProgressBar ratio={book.percent} height={4} />
-          </View>
-
-          <AppText variant="caption1" color="secondaryLabel">
-            {percentText}
-          </AppText>
-        </View>
-
-        {chapterText ? (
-          <AppText
-            variant="caption1"
-            color="tertiaryLabel"
-            style={{ marginTop: theme.spacing.xxs }}
-          >
-            {chapterText}
-          </AppText>
-        ) : null}
-
-        <View
-          style={[
-            styles.button,
-            {
-              marginTop: theme.spacing.md,
-              paddingHorizontal: theme.spacing.lg,
-              borderRadius: theme.radius.pill,
-              backgroundColor: theme.colors.accent,
-            },
-          ]}
-        >
-          <AppText variant="subheadline" color="onAccent" style={styles.buttonLabel}>
-            继续阅读
-          </AppText>
-        </View>
       </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  classicCover: {
+    width: CLASSIC_COVER_WIDTH,
+    height: CLASSIC_COVER_HEIGHT,
+    shadowOpacity: 1,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+  },
+  classicInfo: { flex: 1, justifyContent: 'space-between' },
+  classicButton: { alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' },
   card: {
+    height: CONTINUE_READING_HEIGHT,
     flexDirection: 'row',
+    alignItems: 'center',
   },
   cover: {
     width: COVER_WIDTH,
     height: COVER_HEIGHT,
     shadowOpacity: 1,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 3,
+    shadowOffset: { width: 1, height: 2 },
   },
-  info: {
-    flex: 1,
-  },
-  spacer: {
-    flex: 1,
-  },
-  progressRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  progressBar: {
-    flex: 1,
-  },
-  button: {
-    alignSelf: 'flex-start',
-    height: BUTTON_HEIGHT,
-    justifyContent: 'center',
-  },
-  buttonLabel: {
-    fontWeight: '600',
-  },
+  info: { flex: 1, gap: 3 },
+  meta: { flexDirection: 'row', alignItems: 'center' },
+  author: { flexShrink: 1 },
+  button: { paddingHorizontal: 15, height: 38, justifyContent: 'center' },
 });

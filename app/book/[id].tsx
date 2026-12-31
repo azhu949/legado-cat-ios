@@ -1282,7 +1282,7 @@ function ShelfBookDetail() {
               title={book.title}
               author={book.author}
               coverUrl={book.coverUrl}
-              toneKey={book.originUrl ?? book.id}
+              toneKey={book.id}
               kind={isOnlineBook ? null : book.kind}
               tags={
                 isOnlineBook

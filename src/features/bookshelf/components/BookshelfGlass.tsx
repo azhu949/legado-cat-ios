@@ -13,8 +13,7 @@ interface BookshelfGlassProps {
 }
 
 /**
- * 书架页的玻璃底板，右上角操作胶囊与批量操作工具栏共用。
- * 复用阅读页的 ReaderGlass：iOS 26 及以上是系统液态玻璃，更早的系统回退为毛玻璃；深浅跟随 App 外观。
+ * 批量选择时顶部和底部工具栏共用的玻璃底板，深浅跟随阅读纸面。
  */
 export function BookshelfGlass({ style, children }: BookshelfGlassProps) {
   const theme = useAppTheme();

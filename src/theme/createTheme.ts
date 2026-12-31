@@ -1,4 +1,10 @@
-import { coverTones, getColors, type ColorSchemeName, type ThemeColors } from './colors';
+import {
+  bookMaterials,
+  coverTones,
+  getColors,
+  type ColorSchemeName,
+  type ThemeColors,
+} from './colors';
 import { layout, spacing, type AppLayout } from './spacing';
 import { radius } from './radius';
 import { typography } from './typography';
@@ -11,6 +17,7 @@ export interface AppTheme {
   radius: typeof radius;
   typography: typeof typography;
   coverTones: readonly string[];
+  bookMaterials: typeof bookMaterials;
 }
 
 /**
@@ -26,5 +33,6 @@ export function createTheme(scheme: ColorSchemeName): AppTheme {
     radius,
     typography,
     coverTones,
+    bookMaterials,
   };
 }

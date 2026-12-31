@@ -33,12 +33,16 @@ import {
   BOOKSHELF_CONTROL_SIZE,
   BookshelfHeaderActions,
 } from '@/features/bookshelf/components/BookshelfHeaderActions';
+import { BookshelfRows } from '@/features/bookshelf/components/BookshelfRows';
 import { BookshelfSearchBar } from '@/features/bookshelf/components/BookshelfSearchBar';
 import {
   BOOKSHELF_SELECTION_TOOLBAR_HEIGHT,
   BookshelfSelectionToolbar,
 } from '@/features/bookshelf/components/BookshelfSelectionToolbar';
-import { ContinueReadingCard } from '@/features/bookshelf/components/ContinueReadingCard';
+import {
+  CONTINUE_READING_HEIGHT,
+  ContinueReadingCard,
+} from '@/features/bookshelf/components/ContinueReadingCard';
 import { useBookshelfData } from '@/features/bookshelf/hooks/useBookshelfData';
 import { useStartupTabReady } from '@/hooks/useStartupSplash';
 import { moveBooksToGroup } from '@/services/bookGroups';
@@ -62,13 +66,6 @@ const BOOKSHELF_GROUP_UNGROUPED = '__ungrouped__';
 /** 标签行里「收藏」的键，与分组 id 区分开 */
 const FAVORITE_TAB_KEY = '__favorite__';
 
-/**
- * 书架。
- *
- * 版式仿 Apple Books：大标题与右上角玻璃胶囊（搜索、添加、更多）随内容一起滚动；
- * 视图、排序、批量选择、管理分组收进「更多」的系统下拉菜单，下拉刷新即检查更新；
- * 没有筛选时顶部显示最近在读的一本，长按书籍弹出系统上下文菜单。
- */
 export default function BookshelfScreen() {
   const theme = useAppTheme();
   const router = useRouter();
@@ -76,12 +73,15 @@ export default function BookshelfScreen() {
   const { width } = useWindowDimensions();
 
   const viewMode = useBookshelfStore((state) => state.viewMode);
+  const shelfLayout = useBookshelfStore((state) => state.shelfLayout);
+  const classic = shelfLayout === 'classic';
   const sortKey = useBookshelfStore((state) => state.sortKey);
   const activeGroupId = useBookshelfStore((state) => state.activeGroupId);
   const keyword = useBookshelfStore((state) => state.keyword);
   const favoriteOnly = useBookshelfStore((state) => state.favoriteOnly);
   const updateRefreshTick = useBookshelfUpdateStore((state) => state.refreshTick);
   const setViewMode = useBookshelfStore((state) => state.setViewMode);
+  const setShelfLayout = useBookshelfStore((state) => state.setShelfLayout);
   const setSortKey = useBookshelfStore((state) => state.setSortKey);
   const setActiveGroup = useBookshelfStore((state) => state.setActiveGroup);
   const setKeyword = useBookshelfStore((state) => state.setKeyword);
@@ -105,7 +105,7 @@ export default function BookshelfScreen() {
         ? null
         : activeGroupId;
 
-  const { status, books, groups, error, reload } = useBookshelfData({
+  const { status, books, groups, continueBook, hasFilters, error, reload } = useBookshelfData({
     keyword,
     groupId: groupFilter,
     sortKey,
@@ -131,24 +131,16 @@ export default function BookshelfScreen() {
     [activeGroupId, favoriteOnly, groups],
   );
 
-  const hasFilters =
-    keyword.trim().length > 0 || activeGroupId !== BOOKSHELF_GROUP_ALL || favoriteOnly;
   const isInitialLoading = status === 'idle' || (status === 'loading' && books.length === 0);
   useStartupTabReady(!isInitialLoading);
 
-  /** 最近读过的一本；书架没有筛选时放进顶部的继续阅读卡片，网格里照常保留 */
-  const continueBook = useMemo(
-    () =>
-      books.reduce<BookWithProgress | null>((latest, book) => {
-        if (book.lastReadAt === null) {
-          return latest;
-        }
-
-        return latest === null || (latest.lastReadAt ?? 0) < book.lastReadAt ? book : latest;
-      }, null),
-    [books],
-  );
-  const showContinueCard = !selecting && !hasFilters && status !== 'error' && continueBook !== null;
+  const showContinueCard =
+    !selecting && !searchOpen && !hasFilters && status !== 'error' && continueBook !== null;
+  const dockHeight = selecting
+    ? BOOKSHELF_SELECTION_TOOLBAR_HEIGHT + theme.spacing.sm
+    : !classic && showContinueCard
+      ? CONTINUE_READING_HEIGHT
+      : 0;
 
   const activeGroupName =
     activeGroupId === BOOKSHELF_GROUP_UNGROUPED
@@ -270,8 +262,6 @@ export default function BookshelfScreen() {
 
   const contentWidth =
     Math.min(width, theme.layout.maxContentWidth) - theme.layout.screenPadding * 2;
-  const gridGap = theme.spacing.md;
-  const gridItemWidth = Math.floor((contentWidth - gridGap * 2) / 3);
 
   const openDetail = (bookId: string) => {
     router.push({ pathname: '/book/[id]', params: { id: bookId } });
@@ -550,6 +540,40 @@ export default function BookshelfScreen() {
     </BookContextMenu>
   );
 
+  const continueCard =
+    showContinueCard && continueBook
+      ? withBookMenu(continueBook, (props) => <ContinueReadingCard {...props} classic={classic} />)
+      : null;
+
+  const renderBookList = () => {
+    const items = books.map((book, index) => {
+      const row = {
+        index,
+        contentWidth,
+        classic,
+        showDivider: classic && index < books.length - 1,
+      };
+      return selecting ? (
+        <BookListItem
+          key={book.id}
+          {...row}
+          book={book}
+          selectionMode
+          selected={selectedIds.has(book.id)}
+          onPress={() => toggleSelect(book.id)}
+        />
+      ) : (
+        withBookMenu(book, (props) => <BookListItem {...props} {...row} />)
+      );
+    });
+
+    return classic ? (
+      <Card padded={false}>{items}</Card>
+    ) : (
+      <View style={{ marginHorizontal: -theme.layout.screenPadding }}>{items}</View>
+    );
+  };
+
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
       <ScrollView
@@ -560,10 +584,8 @@ export default function BookshelfScreen() {
           styles.scrollContent,
           {
             paddingTop: theme.spacing.xs,
-            // 选择模式下底部多出悬浮工具栏，留够空间让最后一行能滚到它上方
-            paddingBottom:
-              theme.spacing.huge +
-              (selecting ? BOOKSHELF_SELECTION_TOOLBAR_HEIGHT + theme.spacing.sm : 0),
+            // 系统处理 Tab 栏，额外让出续读栏或批量工具栏的高度。
+            paddingBottom: theme.spacing.huge + dockHeight,
           },
         ]}
         showsVerticalScrollIndicator={false}
@@ -595,13 +617,23 @@ export default function BookshelfScreen() {
           ]}
         >
           <View style={[styles.header, { paddingTop: theme.spacing.md }]}>
-            <AppText
-              variant="largeTitle"
-              numberOfLines={1}
-              style={[styles.title, { marginRight: theme.spacing.md }]}
-            >
-              {selecting ? `已选 ${selectedCount} 本` : '书架'}
-            </AppText>
+            <View style={[styles.heading, { marginRight: theme.spacing.sm }]}>
+              <AppText
+                accessibilityRole="header"
+                variant={selecting ? 'title2' : 'largeTitle'}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.65}
+                style={[styles.title, !classic && !selecting && styles.shelfTitle]}
+              >
+                {selecting ? `已选 ${selectedCount} 本` : '书架'}
+              </AppText>
+              {!classic && !selecting && !hasFilters && books.length > 0 && contentWidth >= 320 ? (
+                <AppText variant="footnote" color="secondaryLabel" maxFontSizeMultiplier={1.2}>
+                  {books.length} 本
+                </AppText>
+              ) : null}
+            </View>
 
             {selecting ? (
               <BookshelfGlass
@@ -647,12 +679,14 @@ export default function BookshelfScreen() {
             ) : (
               <BookshelfHeaderActions
                 viewMode={viewMode}
+                shelfLayout={shelfLayout}
                 sortKey={sortKey}
                 onSearch={toggleSearch}
                 onImportFile={() => void handleImport()}
                 onImportUrl={() => router.push('/book/import-url')}
                 onSelectBooks={enterSelecting}
                 onViewModeChange={setViewMode}
+                onLayoutChange={setShelfLayout}
                 onSortKeyChange={setSortKey}
                 onManageGroups={() => router.push('/group/manage')}
               />
@@ -670,7 +704,11 @@ export default function BookshelfScreen() {
           ) : null}
 
           <View style={{ marginTop: theme.spacing.md }}>
-            <BookshelfFilterTabs tabs={filterTabs} onSelect={handleSelectFilter} />
+            <BookshelfFilterTabs
+              tabs={filterTabs}
+              classic={classic}
+              onSelect={handleSelectFilter}
+            />
           </View>
 
           {importing ? (
@@ -693,12 +731,8 @@ export default function BookshelfScreen() {
             </View>
           ) : null}
 
-          {showContinueCard && continueBook ? (
-            <View style={{ marginTop: theme.spacing.lg }}>
-              {withBookMenu(continueBook, (props) => (
-                <ContinueReadingCard {...props} />
-              ))}
-            </View>
+          {classic && continueCard ? (
+            <View style={{ marginTop: theme.spacing.lg }}>{continueCard}</View>
           ) : null}
 
           {status === 'error' ? (
@@ -729,87 +763,76 @@ export default function BookshelfScreen() {
               <BookshelfEmptyState
                 symbol="books.vertical"
                 title="书架还是空的"
-                description="导入 TXT 文件后，书籍与章节目录会出现在这里"
-                actionLabel="导入 TXT 文件"
+                description="导入 TXT 或 EPUB 文件，开始阅读第一本书"
+                actionLabel="导入书籍"
                 onAction={() => void handleImport()}
               />
             )
           ) : (
             <>
-              <View
-                style={[
-                  styles.sectionHeader,
-                  { marginTop: theme.spacing.xl, marginBottom: theme.spacing.md },
-                ]}
-              >
-                <View style={[styles.sectionTitle, { gap: theme.spacing.sm }]}>
-                  <AppText variant="title3" numberOfLines={1} style={styles.sectionTitleText}>
-                    {sectionTitle}
-                  </AppText>
-
-                  <AppText variant="footnote" color="secondaryLabel">
-                    {books.length} 本
-                  </AppText>
+              {classic || hasFilters ? (
+                <View
+                  style={[
+                    styles.sectionHeader,
+                    {
+                      marginTop: classic ? theme.spacing.xl : theme.spacing.lg,
+                      marginBottom: classic ? theme.spacing.md : theme.spacing.sm,
+                    },
+                  ]}
+                >
+                  <View style={[styles.sectionTitle, { gap: theme.spacing.sm }]}>
+                    <AppText variant="title3" numberOfLines={1} style={styles.sectionTitleText}>
+                      {sectionTitle}
+                    </AppText>
+                    <AppText variant="footnote" color="secondaryLabel">
+                      {books.length} 本
+                    </AppText>
+                  </View>
+                  {hasFilters ? (
+                    <Pressable onPress={clearFilters} hitSlop={8} accessibilityRole="button">
+                      {({ pressed }) => (
+                        <AppText
+                          variant="subheadline"
+                          color="accent"
+                          style={{ opacity: pressed ? 0.5 : 1 }}
+                        >
+                          清除筛选
+                        </AppText>
+                      )}
+                    </Pressable>
+                  ) : null}
                 </View>
-
-                {hasFilters ? (
-                  <Pressable onPress={clearFilters} hitSlop={8} accessibilityRole="button">
-                    {({ pressed }) => (
-                      <AppText
-                        variant="subheadline"
-                        color="accent"
-                        style={{ opacity: pressed ? 0.5 : 1 }}
-                      >
-                        清除筛选
-                      </AppText>
-                    )}
-                  </Pressable>
-                ) : null}
-              </View>
+              ) : null}
 
               {viewMode === 'grid' ? (
-                <View style={[styles.grid, { columnGap: gridGap, rowGap: theme.spacing.xl }]}>
-                  {books.map((book) => (
-                    // 每本书包一层固定宽度：长按菜单的链接会把它内部的触发视图和菜单视图一起摊平成网格子项，
-                    // 看不见的菜单子项是 0 宽但也会占一份列间距，直接放网格里一行只能摆两本
-                    <View key={book.id} style={{ width: gridItemWidth }}>
-                      {selecting ? (
-                        <BookGridItem
-                          book={book}
-                          width={gridItemWidth}
-                          selectionMode
-                          selected={selectedIds.has(book.id)}
-                          onPress={() => toggleSelect(book.id)}
-                        />
-                      ) : (
-                        withBookMenu(book, (props) => (
-                          <BookGridItem {...props} width={gridItemWidth} />
-                        ))
-                      )}
-                    </View>
-                  ))}
-                </View>
-              ) : (
-                <Card padded={false}>
-                  {books.map((book, index) => {
-                    const showDivider = index < books.length - 1;
-
-                    return selecting ? (
-                      <BookListItem
-                        key={book.id}
+                <BookshelfRows
+                  books={books}
+                  classic={classic}
+                  contentWidth={contentWidth}
+                  renderBook={(book, coverWidth) =>
+                    selecting ? (
+                      <BookGridItem
                         book={book}
-                        showDivider={showDivider}
+                        width={coverWidth}
+                        classic={classic}
                         selectionMode
                         selected={selectedIds.has(book.id)}
                         onPress={() => toggleSelect(book.id)}
                       />
                     ) : (
                       withBookMenu(book, (props) => (
-                        <BookListItem {...props} showDivider={showDivider} />
+                        <BookGridItem
+                          {...props}
+                          width={coverWidth}
+                          classic={classic}
+                          current={showContinueCard && book.id === continueBook?.id}
+                        />
                       ))
-                    );
-                  })}
-                </Card>
+                    )
+                  }
+                />
+              ) : (
+                renderBookList()
               )}
             </>
           )}
@@ -834,6 +857,23 @@ export default function BookshelfScreen() {
             />
           </View>
         </View>
+      ) : !classic && continueCard ? (
+        <View
+          style={[
+            styles.toolbarDock,
+            styles.readingDock,
+            {
+              paddingBottom: insets.bottom,
+              backgroundColor: theme.colors.surface,
+              borderTopColor: theme.colors.separator,
+              shadowColor: theme.colors.shadow,
+            },
+          ]}
+        >
+          <View style={{ width: '100%', maxWidth: theme.layout.maxContentWidth }}>
+            {continueCard}
+          </View>
+        </View>
       ) : null}
     </View>
   );
@@ -855,9 +895,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  title: {
-    flexShrink: 1,
+  heading: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
   },
+  title: { flexShrink: 1 },
+  shelfTitle: { fontFamily: 'Songti SC', letterSpacing: 1 },
   selectionCapsule: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -882,9 +927,12 @@ const styles = StyleSheet.create({
   sectionTitleText: {
     flexShrink: 1,
   },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+  readingDock: {
+    bottom: 0,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    shadowOpacity: 0.45,
+    shadowRadius: 9,
+    shadowOffset: { width: 0, height: -2 },
   },
   loading: {
     alignItems: 'center',

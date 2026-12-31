@@ -1,6 +1,19 @@
 import { NativeTabs } from 'expo-router/native-tabs';
 
+import { useThemeStore } from '@/stores/themeStore';
 import { useAppTheme } from '@/theme';
+import { ReaderPageTheme } from '@/theme/ReaderPageTheme';
+
+/** 四个主页和底栏共用阅读配色，离开 Tab 后由目标页面接管状态栏。 */
+export default function TabsLayout() {
+  const mode = useThemeStore((state) => state.mode);
+
+  return (
+    <ReaderPageTheme forcedScheme={mode === 'system' ? undefined : mode}>
+      <MainTabs />
+    </ReaderPageTheme>
+  );
+}
 
 /**
  * 底部 Tab 使用系统原生 Tab 栏。
@@ -12,7 +25,7 @@ import { useAppTheme } from '@/theme';
  *
  * 四个 Tab 都在此声明 Trigger；根路径 `/` 由 `app/index.tsx` 按启动页面设置重定向到对应 Tab。
  */
-export default function TabsLayout() {
+function MainTabs() {
   const theme = useAppTheme();
 
   return (

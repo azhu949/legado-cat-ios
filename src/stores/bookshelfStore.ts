@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import { queueBookshelfPreferencesSave } from '@/services/preferences';
+import { queueBookshelfPreferencesSave, type PersistedShelfLayout } from '@/services/preferences';
 import type { BookSortKey } from '@/types';
 
 /**
@@ -8,6 +8,7 @@ import type { BookSortKey } from '@/types';
  */
 
 export type BookshelfViewMode = 'grid' | 'list';
+export type BookshelfLayout = PersistedShelfLayout;
 
 export type BookshelfSortKey = BookSortKey;
 
@@ -30,6 +31,8 @@ export const BOOKSHELF_GROUP_ALL = 'all';
 
 export interface BookshelfState {
   viewMode: BookshelfViewMode;
+  /** 页面布局与网格、列表视图独立切换。 */
+  shelfLayout: BookshelfLayout;
   sortKey: BookshelfSortKey;
   /** 用户是否在书架手动切换过排序；为 false 时启动使用「书架设置」里的默认排序 */
   sortCustomized: boolean;
@@ -38,6 +41,7 @@ export interface BookshelfState {
   /** 只看收藏书籍 */
   favoriteOnly: boolean;
   setViewMode: (mode: BookshelfViewMode) => void;
+  setShelfLayout: (layout: BookshelfLayout) => void;
   setSortKey: (key: BookshelfSortKey) => void;
   setActiveGroup: (groupId: string) => void;
   setKeyword: (keyword: string) => void;
@@ -47,6 +51,7 @@ export interface BookshelfState {
 
 export const useBookshelfStore = create<BookshelfState>((set) => ({
   viewMode: 'grid',
+  shelfLayout: 'classic',
   sortKey: 'lastReadAt',
   sortCustomized: false,
   activeGroupId: BOOKSHELF_GROUP_ALL,
@@ -54,6 +59,7 @@ export const useBookshelfStore = create<BookshelfState>((set) => ({
   favoriteOnly: false,
 
   setViewMode: (viewMode) => set({ viewMode }),
+  setShelfLayout: (shelfLayout) => set({ shelfLayout }),
   setSortKey: (sortKey) => set({ sortKey, sortCustomized: true }),
   setActiveGroup: (activeGroupId) => set({ activeGroupId }),
   setKeyword: (keyword) => set({ keyword }),
@@ -62,12 +68,13 @@ export const useBookshelfStore = create<BookshelfState>((set) => ({
 }));
 
 /**
- * 视图模式、排序与收藏筛选变化后写入数据库。
+ * 视图模式、布局、排序与收藏筛选变化后写入数据库。
  * 分组筛选与搜索关键词只在当前会话有效，不持久化。
  */
 useBookshelfStore.subscribe((state, previous) => {
   if (
     state.viewMode === previous.viewMode &&
+    state.shelfLayout === previous.shelfLayout &&
     state.sortKey === previous.sortKey &&
     state.sortCustomized === previous.sortCustomized &&
     state.favoriteOnly === previous.favoriteOnly
@@ -77,6 +84,7 @@ useBookshelfStore.subscribe((state, previous) => {
 
   queueBookshelfPreferencesSave({
     viewMode: state.viewMode,
+    shelfLayout: state.shelfLayout,
     sortKey: state.sortKey,
     favoriteOnly: state.favoriteOnly,
     sortCustomized: state.sortCustomized,

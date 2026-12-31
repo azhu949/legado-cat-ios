@@ -1,219 +1,266 @@
+import { SymbolView } from 'expo-symbols';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import type { BookWithProgress } from '@/domain';
 import { useAppTheme } from '@/theme';
 import { formatPercent, formatRelativeTime } from '@/utils/format';
-import { BookshelfCover } from './BookshelfCover';
+import { BookshelfCover, BoundBookshelfCover } from './BookshelfCover';
 import { BOOK_SELECTION_MARK_SIZE, BookSelectionMark } from './BookSelectionMark';
+import { LIST_LEDGE_HEIGHT, ShelfLedge } from './BookshelfRows';
 
-// 列表封面稍微加宽，并减少行内上下留白，让封面在信息密集的列表里更醒目。
-const COVER_WIDTH = 60;
-const COVER_HEIGHT = 82;
+const COVER_HEIGHT = 142;
+const CLASSIC_COVER_WIDTH = 60;
+const LINE_PROPS = { numberOfLines: 1, ellipsizeMode: 'tail', maxFontSizeMultiplier: 1.2 } as const;
+const FORMAT_NAMES = { txt: '本地 TXT', epub: '本地 EPUB', rss: 'RSS 订阅' };
 
 interface BookListItemProps {
   book: BookWithProgress;
-  /** 行底分隔线，从书名起始处开始；分组里最后一行不显示 */
+  index: number;
+  classic?: boolean;
   showDivider?: boolean;
+  /** 扣除页面左右留白后的可用宽度，与网格共用。 */
+  contentWidth: number;
   zoomOnOpen?: boolean;
-  /**
-   * 点按。普通模式下由外层长按菜单的链接注入（打开阅读页），不必再传；
-   * 批量选择模式下传入，用于切换选中。
-   */
+  /** 普通模式由长按菜单的链接注入，批量选择时切换选中。 */
   onPress?: () => void;
-  /** 批量选择模式：行首显示勾选标记 */
   selectionMode?: boolean;
   selected?: boolean;
 }
 
 export function BookListItem({
   book,
+  index,
+  classic = false,
   showDivider = false,
+  contentWidth,
   zoomOnOpen,
   onPress,
   selectionMode = false,
   selected = false,
 }: BookListItemProps) {
-  const theme = useAppTheme();
-  const isOnlineBook = book.format === 'online';
+  const { colors, layout, radius, spacing } = useAppTheme();
+  const narrow = contentWidth < 320;
+  const coverWidth = Math.min(112, Math.round(contentWidth * 0.32));
+  const author = book.author?.trim() || '未知作者';
   const chapterLabel =
-    isOnlineBook && book.totalChapters === 0 ? '目录未加载' : `共 ${book.totalChapters} 章`;
-  // 打开过就算开始阅读，哪怕进度四舍五入后还是 0%
+    book.format === 'online' && book.totalChapters === 0
+      ? '目录未加载'
+      : `共 ${book.totalChapters} 章`;
+  const sourceName =
+    book.format === 'online' ? book.sourceName?.trim() || '未知来源' : FORMAT_NAMES[book.format];
+  const latestChapter = book.latestChapterTitle?.trim();
+  const updateTime =
+    book.format === 'online' && latestChapter
+      ? formatRelativeTime(book.latestChapterUpdatedAt ?? book.updatedAt)
+      : null;
+  const updates = book.format === 'online' || book.format === 'rss' ? book.newChapterCount : 0;
+  // 打开过就算开始阅读，哪怕进度四舍五入后还是 0%。
   const started = book.lastReadAt !== null || book.percent > 0;
-  const progressText = started ? `已读 ${formatPercent(book.percent)}` : '未读';
-  const detailText =
-    !isOnlineBook && book.latestChapterTitle
-      ? `${progressText} · ${book.latestChapterTitle}`
-      : progressText;
-  const unreadChapterCount = Math.max(0, book.newChapterCount);
-  const unreadChapterLabel = unreadChapterCount > 99 ? '99+' : `${unreadChapterCount}`;
-  const latestChapterText = book.latestChapterTitle
-    ? `${formatRelativeTime(book.latestChapterUpdatedAt ?? book.updatedAt).replace(/\s+/g, '')}：${book.latestChapterTitle}`
-    : null;
-  const contentPaddingRight = !selectionMode && isOnlineBook && unreadChapterCount > 0 ? 42 : 0;
-  // 分隔线与 iOS 列表一样从书名起始处开始，选择模式下行首多出勾选标记
-  const markInset = selectionMode ? BOOK_SELECTION_MARK_SIZE + theme.spacing.md : 0;
-  const dividerInset = theme.layout.cardPadding + markInset + COVER_WIDTH + theme.spacing.md;
+  const progress = started ? `已读 ${formatPercent(book.percent)}` : '未读';
+  const label = [
+    book.title,
+    author,
+    chapterLabel,
+    updates > 0 && `新增 ${updates} 章`,
+    latestChapter,
+    updateTime && `${updateTime}更新`,
+    sourceName,
+    progress,
+  ]
+    .filter(Boolean)
+    .join('，');
 
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={`${book.title}，${book.author ?? '未知作者'}，${chapterLabel}，${progressText}`}
-      accessibilityHint={selectionMode ? '点击选择或取消选择' : '长按显示更多操作'}
-      accessibilityState={selectionMode ? { selected } : undefined}
-      style={({ pressed }) => [
-        styles.container,
-        {
-          paddingHorizontal: theme.layout.cardPadding,
-          paddingVertical: theme.spacing.sm,
-          // 与所在卡片同色，按下时换成填充色；长按弹出菜单时被抬起的整行也带着这层底色
-          backgroundColor: pressed ? theme.colors.fill : theme.colors.surface,
-        },
-      ]}
-    >
-      {selectionMode ? (
-        <View style={{ marginRight: theme.spacing.md }}>
-          <BookSelectionMark selected={selected} />
-        </View>
-      ) : null}
-
-      <BookshelfCover
-        book={book}
-        width={COVER_WIDTH}
-        height={COVER_HEIGHT}
-        zoomOnOpen={zoomOnOpen}
-      />
-
+  const action = {
+    onPress,
+    accessibilityRole: 'button',
+    accessibilityLabel: label,
+    accessibilityHint: selectionMode ? '点击选择或取消选择' : '长按显示更多操作',
+    accessibilityState: selectionMode ? { selected } : undefined,
+  } as const;
+  const badge =
+    !selectionMode && updates > 0 ? (
       <View
-        style={[
-          styles.content,
+        style={[styles.updateBadge, { borderRadius: radius.pill, backgroundColor: colors.accent }]}
+      >
+        <AppText {...LINE_PROPS} variant="caption2" color="onAccent" style={styles.badgeLabel}>
+          {updates > 99 ? '99+' : String(updates)}
+        </AppText>
+      </View>
+    ) : null;
+  const authorLine = (
+    <View style={styles.line}>
+      <AppText {...LINE_PROPS} variant="footnote" color="secondaryLabel" style={styles.author}>
+        {author}
+      </AppText>
+      <AppText {...LINE_PROPS} variant="footnote" color="secondaryLabel">
+        · {chapterLabel}
+      </AppText>
+    </View>
+  );
+
+  if (classic) {
+    const markInset = selectionMode ? BOOK_SELECTION_MARK_SIZE + spacing.md : 0;
+    const online = book.format === 'online';
+    return (
+      <Pressable
+        {...action}
+        style={({ pressed }) => [
+          styles.classicRow,
           {
-            marginLeft: theme.spacing.md,
-            paddingRight: contentPaddingRight,
+            paddingHorizontal: layout.cardPadding,
+            paddingVertical: spacing.sm,
+            gap: spacing.md,
+            backgroundColor: pressed ? colors.accentSoft : colors.fill,
           },
         ]}
       >
-        <AppText variant="headline" numberOfLines={1}>
-          {book.title}
-        </AppText>
-
-        <View style={styles.authorRow}>
-          <AppText variant="footnote" color="tertiaryLabel" numberOfLines={1} style={styles.author}>
-            {book.author ?? '未知作者'}
-          </AppText>
-
-          <AppText variant="footnote" color="tertiaryLabel" style={styles.authorSeparator}>
-            ·
-          </AppText>
-          <AppText variant="footnote" color="tertiaryLabel" numberOfLines={1}>
-            {chapterLabel}
-          </AppText>
-        </View>
-
-        <AppText
-          variant="footnote"
-          color="tertiaryLabel"
-          numberOfLines={1}
-          style={{ marginTop: theme.spacing.xs }}
-        >
-          {detailText}
-        </AppText>
-
-        {isOnlineBook ? (
-          <>
-            <AppText
-              variant="footnote"
-              color="tertiaryLabel"
-              numberOfLines={1}
-              style={{ marginTop: theme.spacing.xs }}
-            >
-              来源：{book.sourceName ?? '未知来源'}
+        {selectionMode ? <BookSelectionMark selected={selected} /> : null}
+        <BookshelfCover
+          book={book}
+          width={CLASSIC_COVER_WIDTH}
+          height={82}
+          zoomOnOpen={zoomOnOpen}
+        />
+        <View style={styles.flex}>
+          <View style={styles.line}>
+            <AppText {...LINE_PROPS} variant="headline" style={styles.flex}>
+              {book.title}
             </AppText>
-
-            {latestChapterText ? (
-              <AppText
-                variant="footnote"
-                color="tertiaryLabel"
-                numberOfLines={1}
-                style={{ marginTop: theme.spacing.xs }}
-              >
-                {latestChapterText}
+            {badge}
+          </View>
+          <View style={{ marginTop: spacing.xxs }}>{authorLine}</View>
+          <View style={{ marginTop: spacing.xs, gap: spacing.xs }}>
+            <AppText {...LINE_PROPS} variant="footnote" color="secondaryLabel">
+              {!online && latestChapter ? `${progress} · ${latestChapter}` : progress}
+            </AppText>
+            {online ? (
+              <AppText {...LINE_PROPS} variant="footnote" color="secondaryLabel">
+                来源：{sourceName}
               </AppText>
             ) : null}
-          </>
+            {online && latestChapter && updateTime ? (
+              <AppText {...LINE_PROPS} variant="footnote" color="secondaryLabel">
+                {`${updateTime.replace(/\s+/g, '')}：${latestChapter}`}
+              </AppText>
+            ) : null}
+          </View>
+        </View>
+        {showDivider ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.divider,
+              {
+                left: layout.cardPadding + markInset + CLASSIC_COVER_WIDTH + spacing.md,
+                height: layout.hairline,
+                backgroundColor: colors.separator,
+              },
+            ]}
+          />
         ) : null}
-      </View>
+      </Pressable>
+    );
+  }
 
-      {!selectionMode && isOnlineBook && unreadChapterCount > 0 ? (
-        <View
-          style={[
-            styles.updateBadge,
-            {
-              top: theme.spacing.sm,
-              right: theme.layout.cardPadding,
-              borderRadius: theme.radius.pill,
-              backgroundColor: theme.colors.accent,
-            },
-          ]}
-        >
-          <AppText variant="caption2" color="onAccent" style={styles.badgeLabel}>
-            {unreadChapterLabel}
+  return (
+    <Pressable
+      {...action}
+      style={({ pressed }) => [
+        styles.container,
+        {
+          paddingTop: spacing.md,
+          paddingLeft: layout.screenPadding + (narrow ? 0 : spacing.sm),
+          paddingRight: layout.screenPadding,
+          gap: narrow ? spacing.lg : spacing.xxl,
+          backgroundColor: pressed ? colors.fill : 'transparent',
+        },
+      ]}
+    >
+      <ShelfLedge index={index} compact />
+      <BoundBookshelfCover
+        book={book}
+        width={coverWidth}
+        height={COVER_HEIGHT}
+        zoomOnOpen={zoomOnOpen}
+        selectionMode={selectionMode}
+        selected={selected}
+      />
+
+      <View style={styles.content}>
+        <View style={styles.line}>
+          <AppText {...LINE_PROPS} variant="title2" style={styles.title}>
+            {book.title}
+          </AppText>
+          {badge}
+        </View>
+
+        <View style={styles.details}>
+          {authorLine}
+          {latestChapter ? (
+            <View style={styles.line}>
+              <SymbolView name="bookmark.fill" size={13} tintColor={colors.accent} />
+              <AppText
+                {...LINE_PROPS}
+                variant="footnote"
+                color="secondaryLabel"
+                style={styles.flex}
+              >
+                {latestChapter}
+              </AppText>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.line}>
+          <AppText {...LINE_PROPS} variant="footnote" color="secondaryLabel" style={styles.flex}>
+            {sourceName}
+          </AppText>
+          <AppText {...LINE_PROPS} variant="footnote" color="accent" style={styles.progress}>
+            {progress}
           </AppText>
         </View>
-      ) : null}
-
-      {showDivider ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.divider,
-            {
-              left: dividerInset,
-              height: theme.layout.hairline,
-              backgroundColor: theme.colors.separator,
-            },
-          ]}
-        />
-      ) : null}
+      </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
+  classicRow: { flexDirection: 'row', alignItems: 'center' },
+  divider: { position: 'absolute', right: 0, bottom: 0 },
   container: {
     flexDirection: 'row',
-    alignItems: 'center',
-    position: 'relative',
+    alignItems: 'flex-end',
+    // 书底压住台面 2pt，字号放大撑高文字区时仍贴着层板。
+    paddingBottom: LIST_LEDGE_HEIGHT - 2,
   },
   content: {
     flex: 1,
+    minHeight: COVER_HEIGHT,
+    paddingTop: 8,
+    paddingBottom: 12,
+    justifyContent: 'space-between',
+    gap: 4,
   },
-  author: {
-    flexShrink: 1,
-  },
-  authorSeparator: {
-    marginHorizontal: 6,
-  },
-  authorRow: {
+  line: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: 2,
+    gap: 6,
+  },
+  title: {
+    fontFamily: 'Songti SC',
+    flexShrink: 1,
   },
   updateBadge: {
-    position: 'absolute',
-    minWidth: 22,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
+    minWidth: 18,
+    minHeight: 18,
+    paddingHorizontal: 4,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeLabel: {
-    fontWeight: '600',
-  },
-  divider: {
-    position: 'absolute',
-    right: 0,
-    bottom: 0,
-  },
+  badgeLabel: { fontWeight: '600' },
+  details: { gap: 8 },
+  author: { flexShrink: 1 },
+  flex: { flex: 1 },
+  progress: { fontWeight: '500' },
 });

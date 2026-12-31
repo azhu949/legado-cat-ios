@@ -105,3 +105,25 @@ export const coverTones: readonly string[] = [
   '#8A6A3C',
   '#44607A',
 ];
+
+/** 印在封布上的文字、书脊与木料反光。书封材质独立于纸面，夜间仍保留原书配色。 */
+export const bookMaterials = {
+  title: '#FFFAEA',
+  foil: '#FFE7B9',
+  frame: 'rgba(255, 232, 184, 0.62)',
+  pageEdge: 'rgba(0, 0, 0, 0.30)',
+  pages: { light: '#F3E5C8', dark: '#A39278' },
+  // 横梁书名随木纹明暗取色，避免自定义纸面的正文色给刻痕染色。
+  engraving: {
+    light: {
+      ink: '#4D2B15',
+      shadow: 'rgba(32, 12, 3, 0.52)',
+      highlight: 'rgba(255, 249, 222, 0.88)',
+    },
+    dark: {
+      ink: '#F4D6A6',
+      shadow: 'rgba(19, 9, 3, 0.95)',
+      highlight: 'rgba(255, 235, 194, 0.46)',
+    },
+  },
+} as const;

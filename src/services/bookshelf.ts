@@ -25,17 +25,22 @@ async function withRepositories<T>(task: (repositories: Repositories) => Promise
 export interface BookshelfData {
   books: BookWithProgress[];
   groups: BookGroup[];
+  continueBook: BookWithProgress | null;
 }
 
-export async function loadBookshelf(query: BookQuery = {}): Promise<BookshelfData> {
+export async function loadBookshelf({
+  includeContinueBook = false,
+  ...query
+}: BookQuery & { includeContinueBook?: boolean } = {}): Promise<BookshelfData> {
   try {
     return await withRepositories(async (repositories) => {
-      const [books, groups] = await Promise.all([
+      const [books, groups, continueBook] = await Promise.all([
         repositories.books.listWithProgress(query),
         repositories.groups.list(),
+        includeContinueBook ? repositories.books.getLastReadWithProgress() : null,
       ]);
 
-      return { books, groups };
+      return { books, groups, continueBook };
     });
   } catch (error) {
     throw toAppError(error, 'DATABASE_QUERY_FAILED', '读取书架数据失败');

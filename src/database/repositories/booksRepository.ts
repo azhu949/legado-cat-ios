@@ -20,6 +20,25 @@ import type {
 
 const DEFAULT_LIMIT = 200;
 
+const SELECT_BOOK_WITH_PROGRESS = `
+  SELECT ${BOOK_COLUMNS_ALIASED},
+         p.percent AS percent,
+         COALESCE(p.chapter_index, 0) AS progress_chapter_index,
+         s.name AS source_name,
+         COALESCE(
+           (
+             SELECT c.updated_at
+             FROM chapters c
+             WHERE c.book_id = b.id
+             ORDER BY c.chapter_index DESC
+             LIMIT 1
+           ),
+           b.updated_at
+         ) AS latest_chapter_updated_at
+  FROM books b
+  LEFT JOIN reading_progress p ON p.book_id = b.id
+  LEFT JOIN book_sources s ON s.id = b.source_id`;
+
 /**
  * 排序白名单。
  * 只允许映射表内的固定 SQL 片段，绝不把外部输入拼进 ORDER BY。
@@ -98,23 +117,7 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
       const { where, params } = buildFilters(query);
 
       const rows = await db.getAllAsync<BookWithProgressRow>(
-        `SELECT ${BOOK_COLUMNS_ALIASED},
-           p.percent AS percent,
-           COALESCE(p.chapter_index, 0) AS progress_chapter_index,
-           s.name AS source_name,
-           COALESCE(
-             (
-               SELECT c.updated_at
-               FROM chapters c
-               WHERE c.book_id = b.id
-               ORDER BY c.chapter_index DESC
-               LIMIT 1
-             ),
-             b.updated_at
-           ) AS latest_chapter_updated_at
-         FROM books b
-         LEFT JOIN reading_progress p ON p.book_id = b.id
-         LEFT JOIN book_sources s ON s.id = b.source_id
+        `${SELECT_BOOK_WITH_PROGRESS}
          ${where}
          ORDER BY ${resolveOrderBy(query.sortKey)}
          LIMIT ?`,
@@ -122,6 +125,18 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
       );
 
       return rows.map(mapBookWithProgressRow);
+    },
+
+    async getLastReadWithProgress(): Promise<BookWithProgress | null> {
+      // 同一毫秒读过多本时沿用索引中的 rowid 顺序，避免为取一条记录额外排序。
+      const row = await db.getFirstAsync<BookWithProgressRow>(
+        `${SELECT_BOOK_WITH_PROGRESS}
+         WHERE b.is_temporary = 0 AND b.last_read_at IS NOT NULL
+         ORDER BY b.last_read_at DESC, b.rowid ASC
+         LIMIT 1`,
+      );
+
+      return row ? mapBookWithProgressRow(row) : null;
     },
 
     async getById(id: string): Promise<Book | null> {

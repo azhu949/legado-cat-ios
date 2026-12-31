@@ -1,8 +1,7 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { BookGroup, BookWithProgress } from '@/domain';
-import { loadBookshelf } from '@/services/bookshelf';
+import { loadBookshelf, type BookshelfData } from '@/services/bookshelf';
 import { useAppStore } from '@/stores/appStore';
 import type { BookshelfSortKey } from '@/stores/bookshelfStore';
 import type { AsyncStatus } from '@/types';
@@ -18,10 +17,8 @@ export interface UseBookshelfDataInput {
   refreshKey?: number;
 }
 
-export interface BookshelfDataState {
+export interface BookshelfDataState extends BookshelfData {
   status: AsyncStatus;
-  books: BookWithProgress[];
-  groups: BookGroup[];
   error: string | null;
 }
 
@@ -29,6 +26,7 @@ const initialState: BookshelfDataState = {
   status: 'idle',
   books: [],
   groups: [],
+  continueBook: null,
   error: null,
 };
 
@@ -45,6 +43,7 @@ export function useBookshelfData({
   const bootstrapStatus = useAppStore((state) => state.bootstrapStatus);
   const [state, setState] = useState<BookshelfDataState>(initialState);
   const requestRef = useRef(0);
+  const hasFilters = keyword.trim().length > 0 || groupId !== undefined || favoriteOnly;
 
   const load = useCallback(async () => {
     const requestId = requestRef.current + 1;
@@ -58,13 +57,14 @@ export function useBookshelfData({
         groupId,
         sortKey,
         favoriteOnly,
+        includeContinueBook: !hasFilters,
       });
 
       if (requestRef.current !== requestId) {
         return;
       }
 
-      setState({ status: 'success', books: data.books, groups: data.groups, error: null });
+      setState({ ...data, status: 'success', error: null });
     } catch (error) {
       if (requestRef.current !== requestId) {
         return;
@@ -74,10 +74,11 @@ export function useBookshelfData({
         ...previous,
         status: 'error',
         books: [],
+        continueBook: null,
         error: getErrorMessage(error),
       }));
     }
-  }, [favoriteOnly, groupId, keyword, sortKey]);
+  }, [favoriteOnly, groupId, hasFilters, keyword, sortKey]);
 
   useFocusEffect(
     useCallback(() => {
@@ -113,5 +114,5 @@ export function useBookshelfData({
     void loadRef.current();
   }, [bootstrapStatus, refreshKey]);
 
-  return { ...state, reload: load };
+  return { ...state, hasFilters, reload: load };
 }

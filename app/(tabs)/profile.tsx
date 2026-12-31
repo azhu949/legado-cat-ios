@@ -116,6 +116,7 @@ export default function ProfileScreen() {
 
   const greeting = getGreeting(visit?.focusedAt ?? null);
   const quote = visit?.quote ?? pickDailyQuote(null);
+  const sectionStyle = { backgroundColor: theme.colors.fill, marginTop: theme.spacing.lg };
   const openGithub = useCallback(() => {
     void Linking.openURL(GITHUB_URL).catch(() => {
       Alert.alert('无法打开 GitHub', '请检查网络或稍后重试。');
@@ -224,7 +225,7 @@ export default function ProfileScreen() {
         </AppText>
       </View>
 
-      <Card>
+      <Card style={{ backgroundColor: theme.colors.fill }}>
         <SymbolView name="quote.opening" size={18} tintColor={theme.colors.accent} />
         <AppText variant="callout" style={{ marginTop: theme.spacing.sm }}>
           {quote.text}
@@ -238,14 +239,11 @@ export default function ProfileScreen() {
         </AppText>
       </Card>
 
-      <Card
-        padded={false}
-        style={{ marginTop: theme.spacing.lg, paddingVertical: theme.spacing.sm }}
-      >
+      <Card padded={false} style={[sectionStyle, { paddingVertical: theme.spacing.sm }]}>
         <FeatureGrid items={quickItems} />
       </Card>
 
-      <Card padded={false} style={{ marginTop: theme.spacing.lg }}>
+      <Card padded={false} style={sectionStyle}>
         <CardTitle title="最近阅读" />
 
         {recentBooks === null ? (
@@ -321,12 +319,12 @@ export default function ProfileScreen() {
         )}
       </Card>
 
-      <Card padded={false} style={{ marginTop: theme.spacing.lg, paddingBottom: theme.spacing.sm }}>
+      <Card padded={false} style={[sectionStyle, { paddingBottom: theme.spacing.sm }]}>
         <CardTitle title="更多功能" />
         <FeatureGrid items={toolItems} />
       </Card>
 
-      <Card padded={false} style={{ marginTop: theme.spacing.lg, paddingBottom: theme.spacing.sm }}>
+      <Card padded={false} style={[sectionStyle, { paddingBottom: theme.spacing.sm }]}>
         <CardTitle title="系统设置" />
         <FeatureGrid items={systemItems} />
       </Card>

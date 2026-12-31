@@ -156,6 +156,7 @@ export function SourceListItem({
           matchContents
           ignoreSafeArea="container"
           colorScheme={theme.scheme}
+          seedColor={theme.colors.accent}
           alignment="trailing"
           style={{ marginRight: trailingAction ? theme.spacing.xs : theme.layout.cardPadding }}
         >

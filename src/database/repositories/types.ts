@@ -52,6 +52,8 @@ export interface BookRepository {
   list(query?: BookQuery): Promise<Book[]>;
   /** 联查阅读进度，供书架展示进度条 */
   listWithProgress(query?: BookQuery): Promise<BookWithProgress[]>;
+  /** 正式书架中最近读过的一本，不受列表排序和条数限制影响。 */
+  getLastReadWithProgress(): Promise<BookWithProgress | null>;
   getById(id: string): Promise<Book | null>;
   /** 按 id 批量读取书籍；ids 数量大时分批查询 */
   getByIds(ids: string[]): Promise<Book[]>;

@@ -2,17 +2,16 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import type { BookWithProgress } from '@/domain';
-import { useAppTheme } from '@/theme';
+import { useAppTheme, withReaderColorAlpha } from '@/theme';
 import { formatPercent } from '@/utils/format';
-import { BookshelfCover } from './BookshelfCover';
-import { BookSelectionMark } from './BookSelectionMark';
-
-/** 更新角标与勾选标记离封面边缘的距离 */
-const OVERLAY_INSET = 6;
+import { BoundBookshelfCover } from './BookshelfCover';
+import { ShelfBookTitle } from './BookshelfRows';
 
 interface BookGridItemProps {
   book: BookWithProgress;
   width: number;
+  classic?: boolean;
+  current?: boolean;
   zoomOnOpen?: boolean;
   /**
    * 点按。普通模式下由外层长按菜单的链接注入（打开阅读页），不必再传；
@@ -27,97 +26,117 @@ interface BookGridItemProps {
 export function BookGridItem({
   book,
   width,
+  classic = false,
+  current = false,
   zoomOnOpen,
   onPress,
   selectionMode = false,
   selected = false,
 }: BookGridItemProps) {
   const theme = useAppTheme();
-  const coverHeight = Math.round(width * 1.42);
+  const coverHeight = Math.round(width * (classic ? 1.42 : 1.48));
+  const shadow = withReaderColorAlpha(theme.colors.shadow, 1);
   // 打开过就算开始阅读，哪怕进度四舍五入后还是 0%
   const started = book.lastReadAt !== null || book.percent > 0;
   const percentText = formatPercent(book.percent);
+  const updates = book.newChapterCount > 0 ? `，新增 ${book.newChapterCount} 章` : '';
 
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${book.title}，${book.author ?? '未知作者'}${started ? `，已读 ${percentText}` : ''}`}
+      accessibilityLabel={`${book.title}，${book.author ?? '未知作者'}${started ? `，已读 ${percentText}` : ''}${updates}`}
       accessibilityHint={selectionMode ? '点击选择或取消选择' : '长按显示更多操作'}
       accessibilityState={selectionMode ? { selected } : undefined}
-      style={({ pressed }) => ({ width, opacity: pressed ? 0.7 : 1 })}
+      style={({ pressed }) => ({ width, opacity: pressed ? 0.76 : 1 })}
     >
-      <View>
-        <BookshelfCover
-          book={book}
-          width={width}
-          height={coverHeight}
-          showAuthor
-          zoomOnOpen={zoomOnOpen}
-        />
+      <BoundBookshelfCover
+        book={book}
+        width={width}
+        height={coverHeight}
+        flat={classic}
+        showAuthor
+        zoomOnOpen={zoomOnOpen}
+        selectionMode={selectionMode}
+        selected={selected}
+      >
+        {current && !classic ? (
+          <View
+            pointerEvents="none"
+            style={[styles.ribbon, { backgroundColor: theme.colors.accent, shadowColor: shadow }]}
+          />
+        ) : null}
 
-        {selectionMode ? (
-          <View style={styles.mark}>
-            <BookSelectionMark selected={selected} />
-          </View>
-        ) : book.newChapterCount > 0 ? (
+        {book.newChapterCount > 0 ? (
           <View
             style={[
               styles.updateBadge,
               { backgroundColor: theme.colors.accent, borderRadius: theme.radius.pill },
             ]}
           >
-            <AppText variant="caption2" color="onAccent" style={styles.badgeLabel}>
-              +{book.newChapterCount}
+            <AppText
+              variant="caption2"
+              color="onAccent"
+              maxFontSizeMultiplier={1.2}
+              style={styles.badgeLabel}
+            >
+              {book.newChapterCount > 99 ? '99+' : `+${book.newChapterCount}`}
             </AppText>
           </View>
         ) : null}
-      </View>
-
-      <AppText variant="subheadline" numberOfLines={1} style={{ marginTop: theme.spacing.sm }}>
-        {book.title}
-      </AppText>
-
-      <View style={[styles.meta, { gap: theme.spacing.xs }]}>
-        <AppText variant="caption1" color="secondaryLabel" numberOfLines={1} style={styles.author}>
-          {book.author ?? '未知作者'}
-        </AppText>
-
-        {started ? (
-          <AppText variant="caption1" color="tertiaryLabel">
-            {percentText}
+      </BoundBookshelfCover>
+      {classic ? (
+        <>
+          <AppText variant="subheadline" numberOfLines={1} style={{ marginTop: theme.spacing.sm }}>
+            {book.title}
           </AppText>
-        ) : null}
-      </View>
+          <View style={[styles.meta, { gap: theme.spacing.xs }]}>
+            <AppText
+              variant="caption1"
+              color="secondaryLabel"
+              numberOfLines={1}
+              style={styles.author}
+            >
+              {book.author ?? '未知作者'}
+            </AppText>
+            {started ? (
+              <AppText variant="caption1" color="tertiaryLabel" numberOfLines={1}>
+                {percentText}
+              </AppText>
+            ) : null}
+          </View>
+        </>
+      ) : (
+        <ShelfBookTitle title={book.title} />
+      )}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  mark: {
+  meta: { flexDirection: 'row', alignItems: 'center', marginTop: 2 },
+  author: { flex: 1 },
+  ribbon: {
     position: 'absolute',
-    right: OVERLAY_INSET,
-    bottom: OVERLAY_INSET,
+    top: -4,
+    left: 11,
+    width: 9,
+    height: 18,
+    borderTopLeftRadius: 2,
+    borderTopRightRadius: 2,
+    shadowOpacity: 0.22,
+    shadowRadius: 1,
+    shadowOffset: { width: 1, height: 1 },
   },
   updateBadge: {
     position: 'absolute',
-    top: OVERLAY_INSET,
-    right: OVERLAY_INSET,
+    top: 6,
+    right: 6,
     minWidth: 22,
     paddingHorizontal: 6,
     paddingVertical: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeLabel: {
-    fontWeight: '600',
-  },
-  meta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  author: {
-    flex: 1,
-  },
+  badgeLabel: { fontWeight: '600' },
 });

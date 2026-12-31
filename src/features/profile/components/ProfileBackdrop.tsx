@@ -21,7 +21,7 @@ export function ProfileBackdrop() {
         source={require('../../../../assets/images/profile-landscape.webp')}
         contentFit="cover"
         contentPosition="right center"
-        style={[StyleSheet.absoluteFill, { opacity: scheme === 'dark' ? 0.3 : 1 }]}
+        style={[StyleSheet.absoluteFill, { opacity: scheme === 'dark' ? 0.3 : 0.55 }]}
       />
       <Svg style={StyleSheet.absoluteFill}>
         <Defs>

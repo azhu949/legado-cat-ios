@@ -217,10 +217,12 @@ export interface PersistedReaderSettings {
 }
 
 export type PersistedShelfViewMode = 'grid' | 'list';
+export type PersistedShelfLayout = 'maple' | 'classic';
 export type PersistedShelfSortKey = 'lastReadAt' | 'addedAt' | 'title' | 'author';
 
 export interface PersistedBookshelfPreferences {
   viewMode: PersistedShelfViewMode;
+  shelfLayout: PersistedShelfLayout;
   sortKey: PersistedShelfSortKey;
   favoriteOnly: boolean;
   /** 用户是否在书架手动切换过排序；为 false 时启动使用默认书架排序 */
@@ -651,6 +653,7 @@ async function loadBookshelfPreferencesInternal(): Promise<PersistedBookshelfPre
 
   return {
     viewMode: isOneOf(SHELF_VIEW_MODES, value.viewMode) ? value.viewMode : 'grid',
+    shelfLayout: value.shelfLayout === 'maple' ? 'maple' : 'classic',
     sortKey,
     favoriteOnly: typeof value.favoriteOnly === 'boolean' ? value.favoriteOnly : false,
     // 旧记录没有该标记：非默认排序视为用户手动切换过，避免升级后被默认排序覆盖
