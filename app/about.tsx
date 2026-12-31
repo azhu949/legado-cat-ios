@@ -232,7 +232,8 @@ function AboutIntro() {
       </View>
       <View style={[styles.row, { gap: spacing.xl }]}>
         <Image
-          source={require('../assets/images/icon.png')}
+          source={require('../assets/images/legado-cat-icon.png')}
+          cachePolicy="memory"
           accessible={false}
           style={{
             width: iconSize,

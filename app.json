@@ -5,7 +5,7 @@
     "version": "0.1.23",
     "platforms": ["ios"],
     "orientation": "default",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/legado-cat-icon.png",
     "scheme": ["legadocat", "readflow", "legado"],
     "userInterfaceStyle": "automatic",
     "ios": {
