@@ -2,7 +2,7 @@
  * 阅读设置面板的 iOS 风格控件：分组列表、普通行、开关行、步进器、滑块行、分段控件与圆形按钮。
  *
  * 面板跟随阅读主题配色：颜色都由 ReaderPalette 派生（useReaderPanelColors），
- * 朗读面板使用阅读主题强调色，其余面板沿用 App 强调色。
+ * 朗读面板与纸面外观控件使用阅读主题强调色，其余面板沿用 App 强调色。
  */
 
 import { SymbolView } from 'expo-symbols';
@@ -10,13 +10,17 @@ import {
   Children,
   Fragment,
   isValidElement,
+  useEffect,
   useMemo,
+  useRef,
+  useState,
   type ComponentProps,
   type ReactNode,
 } from 'react';
 import { Pressable, StyleSheet, Switch, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { RateSlider } from '@/features/reader/components/RateSlider';
 import { useAppTheme } from '@/theme';
 import {
@@ -292,7 +296,7 @@ interface SettingsStepperRowProps {
   onIncrease: () => void;
 }
 
-/** 带步进器的一行：标签、当前值与 iOS 胶囊步进器 */
+/** 同一行显示设置项、当前值和步进按钮。 */
 export function SettingsStepperRow({
   colors,
   label,
@@ -303,18 +307,28 @@ export function SettingsStepperRow({
   onIncrease,
 }: SettingsStepperRowProps) {
   return (
-    <View style={styles.row}>
-      <AppText
-        variant="callout"
-        numberOfLines={1}
-        style={[styles.rowLabel, { color: colors.text }]}
-      >
-        {label}
-      </AppText>
+    <View style={styles.stepperRow}>
+      <View style={styles.stepperInfo} accessible accessibilityLabel={`${label}，${value}`}>
+        <AppText
+          variant="callout"
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          maxFontSizeMultiplier={1.3}
+          style={[styles.rowLabel, { color: colors.text }]}
+        >
+          {label}
+        </AppText>
 
-      <AppText variant="callout" style={[styles.numericValue, { color: colors.secondary }]}>
-        {value}
-      </AppText>
+        <AppText
+          variant="callout"
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          maxFontSizeMultiplier={1.3}
+          style={[styles.numericValue, { color: colors.accent, fontWeight: '600' }]}
+        >
+          {value}
+        </AppText>
+      </View>
 
       <View style={[styles.stepper, { backgroundColor: colors.control }]}>
         <Pressable
@@ -322,6 +336,7 @@ export function SettingsStepperRow({
           disabled={!canDecrease}
           accessibilityRole="button"
           accessibilityLabel={`减小${label}`}
+          accessibilityValue={{ text: value }}
           accessibilityState={{ disabled: !canDecrease }}
           style={({ pressed }) => [
             styles.stepperButton,
@@ -339,6 +354,7 @@ export function SettingsStepperRow({
           disabled={!canIncrease}
           accessibilityRole="button"
           accessibilityLabel={`增大${label}`}
+          accessibilityValue={{ text: value }}
           accessibilityState={{ disabled: !canIncrease }}
           style={({ pressed }) => [
             styles.stepperButton,
@@ -353,12 +369,40 @@ export function SettingsStepperRow({
   );
 }
 
+/** 拖动时只预览，松手时提交。若底栏在拖动中收起，卸载时保存最后一次预览。 */
+export function useSliderDraft(value: number, save: (next: number) => void) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const pending = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pending.current !== null) {
+        save(pending.current);
+      }
+    };
+  }, [save]);
+
+  const preview = (next: number) => {
+    pending.current = next;
+    setDraft(next);
+  };
+
+  const commit = (next: number) => {
+    pending.current = null;
+    setDraft(null);
+    save(next);
+  };
+
+  return [draft ?? value, preview, commit] as const;
+}
+
 interface ReaderPanelSliderProps {
   colors: ReaderPanelColors;
   value: number;
   min: number;
   max: number;
   step: number;
+  minHeight?: number;
   accessibilityLabel: string;
   onPreview: (value: number) => void;
   onCommit: (value: number) => void;
@@ -381,6 +425,7 @@ export function ReaderPanelSlider({ colors, ...slider }: ReaderPanelSliderProps)
 interface SettingsSliderRowProps {
   colors: ReaderPanelColors;
   label: string;
+  accessibilityLabel?: string;
   /** 当前取值的展示文字 */
   valueText: string;
   value: number;
@@ -394,7 +439,13 @@ interface SettingsSliderRowProps {
 }
 
 /** 带滑块的一行：上方标签与取值，下方整宽滑块 */
-export function SettingsSliderRow({ colors, label, valueText, ...slider }: SettingsSliderRowProps) {
+export function SettingsSliderRow({
+  colors,
+  label,
+  accessibilityLabel = label,
+  valueText,
+  ...slider
+}: SettingsSliderRowProps) {
   return (
     <View style={styles.sliderRow}>
       <View style={styles.sliderHeader}>
@@ -412,7 +463,7 @@ export function SettingsSliderRow({ colors, label, valueText, ...slider }: Setti
       </View>
 
       <View style={styles.sliderControl}>
-        <ReaderPanelSlider colors={colors} accessibilityLabel={label} {...slider} />
+        <ReaderPanelSlider colors={colors} accessibilityLabel={accessibilityLabel} {...slider} />
       </View>
     </View>
   );
@@ -429,63 +480,45 @@ interface ReaderSegmentedControlProps<T extends string | number> {
   value: T;
   onChange: (value: T) => void;
   disabled?: boolean;
+  roomy?: boolean;
   /** 读屏时作为每个选项的前缀 */
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
 }
 
-/** iOS 胶囊分段控件，配色跟随阅读主题 */
+/** iOS 原生分段控件，配色跟随阅读主题 */
 export function ReaderSegmentedControl<T extends string | number>({
   colors,
   options,
   value,
   onChange,
   disabled = false,
+  roomy = false,
   accessibilityLabel,
   style,
 }: ReaderSegmentedControlProps<T>) {
-  return (
-    <View style={[styles.segmented, { backgroundColor: colors.control }, style]}>
-      {options.map((option) => {
-        const active = option.value === value;
+  const nativeStyle = style ? [style, { width: 'auto' as const }] : undefined;
 
-        return (
-          <Pressable
-            key={String(option.value)}
-            onPress={() => onChange(option.value)}
-            disabled={disabled}
-            accessibilityRole="button"
-            accessibilityLabel={
-              accessibilityLabel ? `${accessibilityLabel}：${option.label}` : option.label
-            }
-            accessibilityState={{ selected: active, disabled }}
-            style={[
-              styles.segment,
-              disabled && styles.disabled,
-              active && { backgroundColor: colors.raised },
-              active && !colors.dark && [styles.segmentShadow, { shadowColor: colors.shadow }],
-            ]}
-          >
-            <AppText
-              variant="footnote"
-              numberOfLines={1}
-              style={{
-                color: active ? colors.text : colors.secondary,
-                fontWeight: active ? '600' : '400',
-              }}
-            >
-              {option.label}
-            </AppText>
-          </Pressable>
-        );
-      })}
-    </View>
+  return (
+    <SegmentedControl
+      label={accessibilityLabel}
+      colorScheme={colors.dark ? 'dark' : 'light'}
+      accentColor={colors.accent}
+      selectedBackgroundColor={colors.raised}
+      disabled={disabled}
+      minHeight={roomy ? 40 : undefined}
+      style={nativeStyle}
+      options={options}
+      value={value}
+      onChange={onChange}
+    />
   );
 }
 
 interface SettingsSegmentedRowProps<T extends string | number> {
   colors: ReaderPanelColors;
   label: string;
+  accessibilityLabel?: string;
   options: readonly ReaderSegmentOption<T>[];
   value: T;
   onChange: (value: T) => void;
@@ -497,6 +530,7 @@ interface SettingsSegmentedRowProps<T extends string | number> {
 export function SettingsSegmentedRow<T extends string | number>({
   colors,
   label,
+  accessibilityLabel = label,
   options,
   value,
   onChange,
@@ -508,7 +542,8 @@ export function SettingsSegmentedRow<T extends string | number>({
       options={options}
       value={value}
       onChange={onChange}
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
+      roomy
       style={stacked ? null : styles.inlineSegmented}
     />
   );
@@ -649,16 +684,30 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     textAlign: 'right',
   },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    paddingHorizontal: 14,
+    minHeight: 50,
+  },
+  stepperInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    height: 32,
-    borderRadius: 16,
+    width: 104,
+    height: 44,
+    borderRadius: 12,
     overflow: 'hidden',
   },
   stepperButton: {
-    width: 46,
-    height: 32,
+    flex: 1,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -679,24 +728,6 @@ const styles = StyleSheet.create({
   sliderControl: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  segmented: {
-    flexDirection: 'row',
-    padding: 2,
-    borderRadius: 999,
-  },
-  segment: {
-    flex: 1,
-    height: 30,
-    paddingHorizontal: 6,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentShadow: {
-    shadowOpacity: 1,
-    shadowRadius: 3,
-    shadowOffset: { width: 0, height: 1 },
   },
   inlineSegmented: {
     flexBasis: 176,

@@ -1,5 +1,5 @@
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import {
   ActionSheetIOS,
   ActivityIndicator,
@@ -12,11 +12,22 @@ import {
 } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
-import { ReaderFontDownloads } from '@/features/reader/components/ReaderFontDownloads';
-import { READER_FONT_LICENSE } from '@/features/reader/fontLicenses';
+import {
+  ReaderMoreSettings,
+  ReaderPageModeSettings,
+  type MorePage,
+} from '@/features/reader/components/ReaderMoreSettings';
+import { ReaderSectionReset } from '@/features/reader/components/ReaderSectionReset';
+import {
+  ReaderTypographySettings,
+  TYPOGRAPHY_SECTIONS,
+} from '@/features/reader/components/ReaderTypographySettings';
+import { ReaderFontSettings } from '@/features/reader/components/ReaderFontSettings';
+import { ReaderFontLicense } from '@/features/reader/components/ReaderFontLicense';
 import {
   ReaderSettingsSheet,
   useReaderSettingsPages,
+  type ReaderSettingsLayout,
 } from '@/features/reader/components/ReaderSettingsSheet';
 import {
   PanelIconButton,
@@ -24,15 +35,15 @@ import {
   ReaderSegmentedControl,
   SettingsGroup,
   SettingsRow,
-  SettingsSegmentedRow,
   SettingsSliderRow,
-  SettingsStepperRow,
   SettingsSwitchRow,
   useReaderPanelColors,
+  useSliderDraft,
+  type ReaderPanelColors,
+  type ReaderSegmentOption,
 } from '@/features/reader/components/ReaderSettingsControls';
 import { useSystemBrightness } from '@/features/reader/useReaderBrightness';
 import { useAppTheme } from '@/theme';
-import { deleteReaderFontFile, pickReaderFontFile } from '@/services/readerFonts';
 import {
   deleteReaderBackgroundFile,
   pickReaderBackgroundFromLibrary,
@@ -40,31 +51,14 @@ import {
 import {
   BRIGHTNESS_RANGE,
   EYE_CARE_RANGE,
-  FIRST_LINE_INDENT_OPTIONS,
   FONT_SIZE_RANGE,
-  LETTER_SPACING_RANGE,
-  LINE_HEIGHT_RANGE,
-  PADDING_HORIZONTAL_RANGE,
-  PARAGRAPH_SPACING_RANGE,
-  READER_IMAGE_STYLE_LABELS,
-  READER_IMAGE_STYLE_ORDER,
-  READER_MODE_LABELS,
-  READER_MODE_ORDER,
   READER_THEME_LABELS,
   READER_THEME_ORDER,
   SYSTEM_BRIGHTNESS,
-  TITLE_SCALE_RANGE,
-  TITLE_WEIGHT_LABELS,
-  TITLE_WEIGHT_OPTIONS,
   getActiveReaderFont,
   useReaderSettingsStore,
   type ReaderThemeKey,
 } from '@/stores/readerSettingsStore';
-import {
-  READER_FONT_LIMIT,
-  READER_SYSTEM_FONT_ID,
-  type ReaderFontRecord,
-} from '@/theme/readerFonts';
 import {
   READER_BACKGROUND_SWATCHES,
   READER_CUSTOM_COLORS_DEFAULT,
@@ -94,35 +88,30 @@ import {
   READER_FIXED_BOTTOM_TOOLBAR_ACTIONS,
   READER_TOP_TOOLBAR_ACTIONS,
   READER_TOOLBAR_ACTION_LABELS,
+  getReaderMoreActions,
   type ReaderToolbarAction,
   type ReaderToolbarGroup,
 } from '@/theme/readerToolbar';
 
-interface ReaderSettingsPanelProps {
-  pages: ReturnType<typeof useReaderSettingsNavigation>;
+interface SharedSettingsProps {
   active: boolean;
   palette: ReaderPalette;
   eyeCareStrength: number;
   onEyeCareChange: (value: number) => void;
-  autoReadActive: boolean;
-  onToggleAutoRead: () => void;
   onOpenAutoReadSettings: () => void;
 }
 
-/** 步进器判断是否到达边界时的浮点容差 */
-const RANGE_EPSILON = 0.001;
+interface ReaderSettingsPanelProps extends SharedSettingsProps {
+  reduceMotion: boolean;
+  autoReadActive: boolean;
+  onToggleAutoRead: () => void;
+}
 
-/** 面板内的页面：首页、翻页方式、更多设置及各级子页 */
-type PanelPage =
-  | { name: 'main' }
-  | { name: 'pageMode' }
-  | { name: 'more' }
-  | { name: 'typography' }
-  | { name: 'appearance' }
-  | { name: 'pageTurn' }
-  | { name: 'toolbar' }
-  | { name: 'fonts' }
+type SheetRoot = 'more' | 'pageMode' | 'fonts';
+type SheetPage =
+  | { name: SheetRoot }
   | { name: 'fontLicense' }
+  | MorePage
   | { name: 'customThemes' }
   | { name: 'clickZones' }
   | { name: 'clickZone'; zone: number }
@@ -131,35 +120,28 @@ type PanelPage =
   | { name: 'swipe' }
   | { name: 'orientation' };
 
+const THEME_OPTION_WIDTH = 60;
+const THEME_ROW_INSET = 12;
+
 const MAIN_MENU_ENTRIES = [
-  { name: 'pageMode', label: '翻页方式' },
-  { name: 'more', label: '更多设置' },
+  { name: 'autoRead', label: '自动阅读', symbol: 'play.circle' },
+  { name: 'pageMode', label: '翻页方式', symbol: 'book' },
+  { name: 'more', label: '更多设置', symbol: 'slider.horizontal.3' },
 ] as const;
 
-const PAGE_MODE_SEGMENTS = READER_MODE_ORDER.map((value) => ({
-  value,
-  label: READER_MODE_LABELS[value],
-}));
-
-const FIRST_LINE_INDENT_SEGMENTS = FIRST_LINE_INDENT_OPTIONS.map((value) => ({
-  value,
-  label: value === 0 ? '无' : `${value} 字`,
-}));
-
-const TEXT_ALIGN_SEGMENTS = [
-  { value: 'start', label: '左对齐' },
-  { value: 'justify', label: '两端对齐' },
+const APPEARANCE_SECTIONS = [
+  { value: 'theme', label: '主题' },
+  { value: 'page', label: '页面' },
+  { value: 'screen', label: '屏幕' },
 ] as const;
-
-const TITLE_WEIGHT_SEGMENTS = TITLE_WEIGHT_OPTIONS.map((value) => ({
-  value,
-  label: TITLE_WEIGHT_LABELS[value],
-}));
-
-const IMAGE_STYLE_SEGMENTS = READER_IMAGE_STYLE_ORDER.map((value) => ({
-  value,
-  label: READER_IMAGE_STYLE_LABELS[value],
-}));
+const PAGE_TURN_SECTIONS = [
+  { value: 'turn', label: '翻页' },
+  { value: 'gesture', label: '手势' },
+] as const;
+const TOOLBAR_SECTIONS = [
+  { value: 'top', label: '顶栏与菜单' },
+  { value: 'bottom', label: '底栏' },
+] as const;
 
 /** 九宫格的行、列下标 */
 const CLICK_GRID_INDEXES = [0, 1, 2] as const;
@@ -167,27 +149,6 @@ const CLICK_GRID_INDEXES = [0, 1, 2] as const;
 /** 底栏固定保留的按钮，放宽成全部按钮类型便于判断 */
 const FIXED_BOTTOM_ACTIONS: readonly ReaderToolbarAction[] = READER_FIXED_BOTTOM_TOOLBAR_ACTIONS;
 
-/** 「更多设置」的四个分类入口 */
-const MORE_SETTINGS_CATEGORIES = [
-  { page: 'typography', label: '排版', symbol: 'textformat' },
-  { page: 'appearance', label: '主题与显示', symbol: 'circle.lefthalf.filled' },
-  { page: 'pageTurn', label: '翻页与手势', symbol: 'hand.tap.fill' },
-  { page: 'toolbar', label: '工具栏', symbol: 'menubar.dock.rectangle' },
-] as const;
-
-/**
- * 分类入口行首的图标位边长，与工具栏页的行首按钮一致。
- * expo-symbols 在 iOS 上固定按系统字号（14pt）生成图标，默认再等比缩放进方框，「Aa」这类宽图标会被压小；
- * 分类入口改为在图标位里居中、按原始尺寸绘制（大号比例），几个图标的视觉大小才一致。
- */
-const CATEGORY_ICON_SLOT = 32;
-/** 分类入口的分隔线从文字处开始：行内边距 16 + 图标位 + 图标与文字的间距 10 */
-const CATEGORY_SEPARATOR_INSET = 16 + CATEGORY_ICON_SLOT + 10;
-
-const CHINESE_TYPOGRAPHY_FOOTER =
-  '中文排版优化：规范中文标点、避免标点落在行首，并识别 [newpage] 分页与 <usehtml> 片段';
-const IMAGE_STYLE_FOOTER =
-  '只作用于在线书源正文的图片：铺满让图片占满正文宽度，单图让每张图片独占一页并自动切换为覆盖翻页；跟随书源时按书源规则与图片参数显示，图片样式不影响本地书籍';
 const DISPLAY_FOOTER = '状态栏与底部横条只在收起工具栏时隐藏';
 const VOLUME_KEY_FOOTER = '音量键翻页：加键上一页、减键下一页，开启期间系统音量固定在中档';
 const SWIPE_FOOTER = '横向滑动松手时，位移超过屏宽比例或速度超过阈值即翻页；仅作用于分页模式';
@@ -200,35 +161,30 @@ const LONG_PRESS_FOOTER =
 const ORIENTATION_FOOTER =
   '仅在阅读页生效，离开阅读页恢复竖屏；反向竖屏在不支持倒置的设备上不会生效';
 const CUSTOM_COLOR_FOOTER = '修改当前自定义主题的背景色，正文颜色按背景明暗自动适配';
-const TOP_TOOLBAR_FOOTER = '返回按钮与书名固定显示';
+const TOP_TOOLBAR_FOOTER = '换源仅适用于在线书籍。有可搜索的正文时，顶栏会显示搜索按钮。';
 const BOTTOM_TOOLBAR_FOOTER = '「外观」固定在底栏最右侧';
 
-export type ReaderSettingsLayout = 'main' | 'menu' | 'picker' | 'list';
-
-export function useReaderSettingsNavigation(visible: boolean, reduceMotion = false) {
-  return useReaderSettingsPages<PanelPage>(
-    visible,
-    { name: 'main' },
-    (from, to) => getPageLayout(from) === 'list' && getPageLayout(to) === 'list',
-    reduceMotion,
-  );
+function shouldSlide(from: SheetPage, to: SheetPage) {
+  return getPageLayout(from) === 'list' && getPageLayout(to) === 'list';
 }
 
-function getPageLayout(page: PanelPage): ReaderSettingsLayout {
+function getPageLayout(page: SheetPage): ReaderSettingsLayout {
   switch (page.name) {
-    case 'main':
-      return 'main';
     case 'pageMode':
-      return 'picker';
     case 'more':
       return 'menu';
+    case 'typography':
+    case 'appearance':
+    case 'pageTurn':
+    case 'toolbar':
+      return 'sections';
     default:
       return 'list';
   }
 }
 
 /** 滚动视图的 key：切换页面时重建，滚动位置回到顶部 */
-function getPageKey(page: PanelPage): string {
+function getPageKey(page: SheetPage): string {
   if (page.name === 'clickZone') {
     return `clickZone-${page.zone}`;
   }
@@ -236,10 +192,8 @@ function getPageKey(page: PanelPage): string {
   return page.name;
 }
 
-function getPageTitle(page: PanelPage): string | null {
+function getPageTitle(page: SheetPage): string {
   switch (page.name) {
-    case 'main':
-      return null;
     case 'pageMode':
       return '翻页方式';
     case 'more':
@@ -273,38 +227,44 @@ function getPageTitle(page: PanelPage): string | null {
   }
 }
 
-/** 拖动时只预览，松手时提交。若底栏在拖动中收起，卸载时保存最后一次预览。 */
-function useSliderDraft(value: number, save: (next: number) => void) {
-  const [draft, setDraft] = useState<number | null>(null);
-  const pending = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (pending.current !== null) {
-        save(pending.current);
-      }
-    };
-  }, [save]);
-
-  const preview = (next: number) => {
-    pending.current = next;
-    setDraft(next);
+/** 分区保持在面板内。从更深层的选择页返回时回到原分区。 */
+function useSection<T extends string>(
+  colors: ReaderPanelColors,
+  label: string,
+  options: readonly ReaderSegmentOption<T>[],
+) {
+  const [value, select] = useState<T>(options[0].value);
+  return {
+    value,
+    bar: (
+      <ReaderSegmentedControl
+        accessibilityLabel={label}
+        colors={colors}
+        options={options}
+        value={value}
+        onChange={select}
+      />
+    ),
   };
+}
 
-  const commit = (next: number) => {
-    pending.current = null;
-    setDraft(null);
-    save(next);
-  };
-
-  return [draft ?? value, preview, commit] as const;
+function useThemeSelection() {
+  const readerTheme = useReaderSettingsStore((state) => state.theme);
+  const setTheme = useReaderSettingsStore((state) => state.setTheme);
+  const customThemes = useReaderSettingsStore((state) => state.customThemes);
+  const activeCustomThemeId = useReaderSettingsStore((state) => state.activeCustomThemeId);
+  const activeCustomTheme =
+    customThemes.find((item) => item.id === activeCustomThemeId) ?? customThemes[0];
+  const activeCustomBackground =
+    activeCustomTheme?.background ?? READER_CUSTOM_COLORS_DEFAULT.background;
+  return { readerTheme, setTheme, customThemes, activeCustomTheme, activeCustomBackground };
 }
 
 /**
  * 阅读设置嵌入底栏，首页提供亮度、字号与字体、主题，以及自动阅读、翻页方式和更多设置入口。
  */
 export function ReaderSettingsPanel({
-  pages: { page, pushPage, navigation },
+  reduceMotion,
   active,
   palette,
   eyeCareStrength,
@@ -313,9 +273,10 @@ export function ReaderSettingsPanel({
   onToggleAutoRead,
   onOpenAutoReadSettings,
 }: ReaderSettingsPanelProps) {
-  const colors = useReaderPanelColors(palette);
-  const appTheme = useAppTheme();
-  const systemScheme = useColorScheme();
+  const [sheet, setSheet] = useState<SheetRoot | null>(null);
+  const colors = useReaderPanelColors(palette, 'tts');
+  const { readerTheme, setTheme, activeCustomBackground } = useThemeSelection();
+  const themeRowRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const brightness = useReaderSettingsStore((state) => state.brightness);
   const setBrightness = useReaderSettingsStore((state) => state.setBrightness);
   const followsSystem = brightness === SYSTEM_BRIGHTNESS;
@@ -324,55 +285,310 @@ export function ReaderSettingsPanel({
     BRIGHTNESS_RANGE.min,
     followsSystem ? systemBrightness : brightness,
   );
-  const mode = useReaderSettingsStore((state) => state.mode);
   const fontSize = useReaderSettingsStore((state) => state.fontSize);
-  const lineHeight = useReaderSettingsStore((state) => state.lineHeight);
-  const paragraphSpacing = useReaderSettingsStore((state) => state.paragraphSpacing);
-  const paddingHorizontal = useReaderSettingsStore((state) => state.paddingHorizontal);
-  const firstLineIndent = useReaderSettingsStore((state) => state.firstLineIndent);
-  const fullJustify = useReaderSettingsStore((state) => state.fullJustify);
-  const letterSpacing = useReaderSettingsStore((state) => state.letterSpacing);
-  const chineseTypography = useReaderSettingsStore((state) => state.chineseTypography);
-  const titleScale = useReaderSettingsStore((state) => state.titleScale);
-  const titleWeight = useReaderSettingsStore((state) => state.titleWeight);
   const activeFont = useReaderSettingsStore(getActiveReaderFont);
   const fontName = activeFont?.name ?? '系统字体';
-  const readerTheme = useReaderSettingsStore((state) => state.theme);
-  const themeOverride = useReaderSettingsStore((state) => state.themeOverride);
-  const setMode = useReaderSettingsStore((state) => state.setMode);
-  const setFontFamily = useReaderSettingsStore((state) => state.setFontFamily);
-  const setTheme = useReaderSettingsStore((state) => state.setTheme);
   const increaseFontSize = useReaderSettingsStore((state) => state.increaseFontSize);
   const decreaseFontSize = useReaderSettingsStore((state) => state.decreaseFontSize);
-  const increaseLineHeight = useReaderSettingsStore((state) => state.increaseLineHeight);
-  const decreaseLineHeight = useReaderSettingsStore((state) => state.decreaseLineHeight);
-  const increaseParagraphSpacing = useReaderSettingsStore(
-    (state) => state.increaseParagraphSpacing,
-  );
-  const decreaseParagraphSpacing = useReaderSettingsStore(
-    (state) => state.decreaseParagraphSpacing,
-  );
-  const increasePaddingHorizontal = useReaderSettingsStore(
-    (state) => state.increasePaddingHorizontal,
-  );
-  const decreasePaddingHorizontal = useReaderSettingsStore(
-    (state) => state.decreasePaddingHorizontal,
-  );
-  const setFirstLineIndent = useReaderSettingsStore((state) => state.setFirstLineIndent);
-  const setFullJustify = useReaderSettingsStore((state) => state.setFullJustify);
-  const setLetterSpacing = useReaderSettingsStore((state) => state.setLetterSpacing);
-  const setChineseTypography = useReaderSettingsStore((state) => state.setChineseTypography);
-  const setTitleScale = useReaderSettingsStore((state) => state.setTitleScale);
-  const setTitleWeight = useReaderSettingsStore((state) => state.setTitleWeight);
-  const imageStyle = useReaderSettingsStore((state) => state.imageStyle);
-  const setImageStyle = useReaderSettingsStore((state) => state.setImageStyle);
+  const canDecreaseFont = fontSize > FONT_SIZE_RANGE.min;
+  const canIncreaseFont = fontSize < FONT_SIZE_RANGE.max;
 
-  const customThemes = useReaderSettingsStore((state) => state.customThemes);
-  const activeCustomThemeId = useReaderSettingsStore((state) => state.activeCustomThemeId);
+  // 初次布局和转屏时让已选主题可见，点按换色时保持横向位置。
+  const positionThemeRow = (width: number) => {
+    const index = READER_THEME_ORDER.indexOf(readerTheme);
+    const center = THEME_ROW_INSET + (index + 0.5) * THEME_OPTION_WIDTH;
+    const contentWidth = THEME_ROW_INSET * 2 + READER_THEME_ORDER.length * THEME_OPTION_WIDTH;
+    const x = Math.max(0, Math.min(center - width / 2, contentWidth - width));
+    themeRowRef.current?.scrollTo({ x, animated: false });
+  };
+
+  const renderThemeOption = (key: ReaderThemeKey) => {
+    const preview = resolveReaderPalette(key, { background: activeCustomBackground });
+    const selected = readerTheme === key;
+    const label = READER_THEME_LABELS[key];
+
+    return (
+      <Pressable
+        key={key}
+        onPress={() => setTheme(key)}
+        accessibilityRole="button"
+        accessibilityLabel={`${label}主题`}
+        accessibilityState={{ selected }}
+        style={({ pressed }) => [styles.themeOption, pressed && styles.pressed]}
+      >
+        <View
+          style={[styles.themeRing, { borderColor: selected ? palette.accent : 'transparent' }]}
+        >
+          <View
+            style={[
+              styles.themeSwatch,
+              { backgroundColor: preview.background, borderColor: colors.separator },
+            ]}
+          >
+            {selected ? (
+              <SymbolView name="checkmark" size={17} weight="bold" tintColor={preview.text} />
+            ) : null}
+          </View>
+        </View>
+
+        <AppText
+          variant="caption1"
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          maxFontSizeMultiplier={1.3}
+          style={{
+            color: selected ? colors.accent : colors.text,
+            fontWeight: selected ? '600' : '500',
+            maxWidth: '100%',
+          }}
+        >
+          {label}
+        </AppText>
+      </Pressable>
+    );
+  };
+
+  const renderMainPage = () => (
+    <View style={styles.mainPage}>
+      <View style={styles.brightnessBar}>
+        <SymbolView name="sun.min" size={16} weight="medium" tintColor={colors.secondary} />
+        <ReaderPanelSlider
+          colors={colors}
+          minHeight={44}
+          value={sliderBrightness}
+          min={BRIGHTNESS_RANGE.min}
+          max={BRIGHTNESS_RANGE.max}
+          step={BRIGHTNESS_RANGE.step}
+          accessibilityLabel="亮度"
+          onPreview={setBrightness}
+          onCommit={setBrightness}
+        />
+        <SymbolView name="sun.max" size={22} weight="medium" tintColor={colors.secondary} />
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityLabel="亮度跟随系统"
+          accessibilityState={{ checked: followsSystem }}
+          onPress={() => setBrightness(followsSystem ? sliderBrightness : SYSTEM_BRIGHTNESS)}
+          style={({ pressed }) => [styles.followBrightness, pressed && styles.pressed]}
+        >
+          <SymbolView
+            name={followsSystem ? 'checkmark.circle.fill' : 'circle'}
+            size={18}
+            tintColor={followsSystem ? colors.accent : colors.secondary}
+          />
+          <AppText
+            variant="footnote"
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.3}
+            style={{ color: colors.text }}
+          >
+            跟随系统
+          </AppText>
+        </Pressable>
+      </View>
+
+      <View style={styles.controlRow}>
+        <View style={[styles.fontControl, styles.fontSizeBar, { backgroundColor: colors.group }]}>
+          <Pressable
+            onPress={decreaseFontSize}
+            disabled={!canDecreaseFont}
+            accessibilityRole="button"
+            accessibilityLabel="减小字号"
+            accessibilityState={{ disabled: !canDecreaseFont }}
+            style={({ pressed }) => [
+              styles.fontSizeButton,
+              pressed && { backgroundColor: colors.control },
+              !canDecreaseFont && styles.disabled,
+            ]}
+          >
+            <SymbolView name="minus" size={18} weight="semibold" tintColor={colors.text} />
+          </Pressable>
+
+          <View style={[styles.fontSizeDivider, { backgroundColor: colors.separator }]} />
+
+          <View style={styles.fontSizeValue} accessible accessibilityLabel={`字号 ${fontSize}`}>
+            <AppText
+              variant="headline"
+              numberOfLines={1}
+              maxFontSizeMultiplier={1.4}
+              style={[styles.tabularNumber, { color: colors.text }]}
+            >
+              {fontSize}
+            </AppText>
+          </View>
+
+          <View style={[styles.fontSizeDivider, { backgroundColor: colors.separator }]} />
+
+          <Pressable
+            onPress={increaseFontSize}
+            disabled={!canIncreaseFont}
+            accessibilityRole="button"
+            accessibilityLabel="增大字号"
+            accessibilityState={{ disabled: !canIncreaseFont }}
+            style={({ pressed }) => [
+              styles.fontSizeButton,
+              pressed && { backgroundColor: colors.control },
+              !canIncreaseFont && styles.disabled,
+            ]}
+          >
+            <SymbolView name="plus" size={18} weight="semibold" tintColor={colors.text} />
+          </Pressable>
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`字体，${fontName}`}
+          onPress={() => setSheet('fonts')}
+          style={({ pressed }) => [
+            styles.fontControl,
+            styles.fontPicker,
+            { backgroundColor: pressed ? colors.control : colors.group },
+          ]}
+        >
+          <SymbolView name="textformat" size={19} weight="medium" tintColor={colors.text} />
+          <AppText
+            variant="subheadline"
+            numberOfLines={1}
+            maxFontSizeMultiplier={1.3}
+            style={[styles.fontName, { color: colors.text }]}
+          >
+            {fontName}
+          </AppText>
+          <SymbolView
+            name="chevron.right"
+            size={12}
+            weight="semibold"
+            tintColor={colors.secondary}
+          />
+        </Pressable>
+      </View>
+
+      <ScrollView
+        ref={themeRowRef}
+        horizontal
+        directionalLockEnabled
+        showsHorizontalScrollIndicator={false}
+        onLayout={({ nativeEvent }) => positionThemeRow(nativeEvent.layout.width)}
+        style={styles.themeRow}
+        contentContainerStyle={styles.themeList}
+      >
+        {READER_THEME_ORDER.map(renderThemeOption)}
+      </ScrollView>
+
+      <View style={styles.mainMenu}>
+        {MAIN_MENU_ENTRIES.map(({ name, label, symbol }) => {
+          const autoRead = name === 'autoRead';
+          const selected = autoRead && autoReadActive;
+          return (
+            <Pressable
+              key={name}
+              accessibilityRole="button"
+              accessibilityLabel={selected ? '退出自动阅读' : label}
+              accessibilityState={autoRead ? { selected } : undefined}
+              accessibilityHint={autoRead ? '长按打开自动阅读设置' : undefined}
+              onPress={autoRead ? onToggleAutoRead : () => setSheet(name)}
+              onLongPress={autoRead ? onOpenAutoReadSettings : undefined}
+              style={({ pressed }) => [
+                styles.menuEntry,
+                { backgroundColor: pressed ? colors.control : colors.group },
+              ]}
+            >
+              <SymbolView
+                name={selected ? 'stop.circle' : symbol}
+                size={18}
+                weight="medium"
+                tintColor={selected ? colors.accent : colors.secondary}
+              />
+              <AppText
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                maxFontSizeMultiplier={1.3}
+                style={[styles.menuLabel, { color: selected ? colors.accent : colors.text }]}
+              >
+                {selected ? '停止自动' : label}
+              </AppText>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+
+  return (
+    <>
+      <ReaderSettingsSheet
+        presentation="embedded"
+        visible
+        colors={colors}
+        title={null}
+        pageKey="main"
+        layout="main"
+      >
+        {renderMainPage()}
+      </ReaderSettingsSheet>
+
+      {sheet ? (
+        <ReaderOptionsPanel
+          initialPage={sheet}
+          active={active}
+          palette={palette}
+          eyeCareStrength={eyeCareStrength}
+          onEyeCareChange={onEyeCareChange}
+          reduceMotion={reduceMotion}
+          onOpenAutoReadSettings={onOpenAutoReadSettings}
+          onDismiss={() => setSheet(null)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+interface ReaderOptionsPanelProps extends SharedSettingsProps {
+  initialPage: SheetRoot;
+  reduceMotion: boolean;
+  onDismiss: () => void;
+}
+
+/** 独立导航栈随原生面板一起卸载，关闭动画期间保留最后一页和分区。 */
+function ReaderOptionsPanel({
+  initialPage,
+  active,
+  palette,
+  eyeCareStrength,
+  onEyeCareChange,
+  reduceMotion,
+  onOpenAutoReadSettings,
+  onDismiss,
+}: ReaderOptionsPanelProps) {
+  const [dismissTo, setDismissTo] = useState<'main' | 'autoRead' | null>(null);
+  const visible = active && dismissTo === null;
+  const { page, pushPage, navigation } = useReaderSettingsPages<SheetPage>(
+    visible,
+    { name: initialPage },
+    shouldSlide,
+    reduceMotion,
+  );
+  const pageLayout = getPageLayout(page);
+  const colors = useReaderPanelColors(
+    palette,
+    pageLayout === 'list' && initialPage !== 'fonts' ? 'default' : 'tts',
+  );
+  const typography = useSection(colors, '排版', TYPOGRAPHY_SECTIONS);
+  const appearance = useSection(colors, '主题与显示', APPEARANCE_SECTIONS);
+  const pageTurn = useSection(colors, '翻页与手势', PAGE_TURN_SECTIONS);
+  const toolbar = useSection(colors, '工具栏', TOOLBAR_SECTIONS);
+  const sections = { typography, appearance, pageTurn, toolbar };
+  const section = page.name in sections ? sections[page.name as keyof typeof sections] : null;
+  const resetSection = page.name === 'swipe' ? 'swipe' : section?.value;
+
+  const appTheme = useAppTheme();
+  const systemScheme = useColorScheme();
+  const { readerTheme, setTheme, customThemes, activeCustomTheme, activeCustomBackground } =
+    useThemeSelection();
+  const themeOverride = useReaderSettingsStore((state) => state.themeOverride);
   const followSystemAppearance = useReaderSettingsStore((state) => state.followSystemAppearance);
   const backgroundImageUri = useReaderSettingsStore((state) => state.backgroundImageUri);
   const setBackgroundImageUri = useReaderSettingsStore((state) => state.setBackgroundImageUri);
-  const customFonts = useReaderSettingsStore((state) => state.customFonts);
   const setCustomColors = useReaderSettingsStore((state) => state.setCustomColors);
   const setActiveCustomTheme = useReaderSettingsStore((state) => state.setActiveCustomTheme);
   const addCustomTheme = useReaderSettingsStore((state) => state.addCustomTheme);
@@ -381,8 +597,6 @@ export function ReaderSettingsPanel({
   const setFollowSystemAppearance = useReaderSettingsStore(
     (state) => state.setFollowSystemAppearance,
   );
-  const addCustomFont = useReaderSettingsStore((state) => state.addCustomFont);
-  const removeCustomFont = useReaderSettingsStore((state) => state.removeCustomFont);
   const clickActions = useReaderSettingsStore((state) => state.clickActions);
   const setClickAction = useReaderSettingsStore((state) => state.setClickAction);
   const resetClickActions = useReaderSettingsStore((state) => state.resetClickActions);
@@ -418,7 +632,6 @@ export function ReaderSettingsPanel({
   const toolbarBottomActions = useReaderSettingsStore((state) => state.toolbarBottomActions);
   const toggleToolbarAction = useReaderSettingsStore((state) => state.toggleToolbarAction);
   const moveToolbarAction = useReaderSettingsStore((state) => state.moveToolbarAction);
-  const resetToolbarLayout = useReaderSettingsStore((state) => state.resetToolbarLayout);
 
   const [displayAnimationDuration, setAnimationDurationDraft, commitAnimationDuration] =
     useSliderDraft(animationDuration, setAnimationDuration);
@@ -430,25 +643,9 @@ export function ReaderSettingsPanel({
     swipeVelocityThreshold,
     setSwipeVelocityThreshold,
   );
-  const [displayLetterSpacing, setLetterSpacingDraft, commitLetterSpacing] = useSliderDraft(
-    letterSpacing,
-    setLetterSpacing,
-  );
-  const [displayTitleScale, setTitleScaleDraft, commitTitleScale] = useSliderDraft(
-    titleScale,
-    setTitleScale,
-  );
-  const [fontBusy, setFontBusy] = useState(false);
   const [backgroundBusy, setBackgroundBusy] = useState(false);
 
-  const activeCustomTheme =
-    customThemes.find((item) => item.id === activeCustomThemeId) ?? customThemes[0];
-  const activeCustomBackground =
-    activeCustomTheme?.background ?? READER_CUSTOM_COLORS_DEFAULT.background;
-  const fontLimitReached = customFonts.length >= READER_FONT_LIMIT;
   const customThemeLimitReached = customThemes.length >= READER_CUSTOM_THEME_LIMIT;
-  const canDecreaseFont = fontSize > FONT_SIZE_RANGE.min;
-  const canIncreaseFont = fontSize < FONT_SIZE_RANGE.max;
   const effectiveReaderTheme = resolveEffectiveReaderTheme(
     readerTheme,
     appTheme.scheme,
@@ -468,45 +665,6 @@ export function ReaderSettingsPanel({
     (followSystemAppearance
       ? '系统切为深色时自动使用夜间主题'
       : '开启后，应用或系统为深色时自动使用夜间主题');
-
-  const handlePickFont = async () => {
-    if (fontBusy || fontLimitReached) {
-      return;
-    }
-
-    setFontBusy(true);
-
-    try {
-      const result = await pickReaderFontFile();
-
-      if (result.status === 'error') {
-        Alert.alert('字体导入失败', result.message);
-        return;
-      }
-
-      if (result.status === 'cancelled') {
-        return;
-      }
-
-      addCustomFont(result.font);
-    } finally {
-      setFontBusy(false);
-    }
-  };
-
-  const handleRemoveFont = (font: ReaderFontRecord) => {
-    Alert.alert('删除字体', `删除「${font.name}」后需要重新导入字体文件。`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '删除',
-        style: 'destructive',
-        onPress: () => {
-          void deleteReaderFontFile(font.uri);
-          removeCustomFont(font.id);
-        },
-      },
-    ]);
-  };
 
   const handlePickBackground = async () => {
     if (backgroundBusy) {
@@ -658,366 +816,68 @@ export function ReaderSettingsPanel({
       />
     ));
 
-  const renderThemeOption = (key: ReaderThemeKey) => {
-    const preview =
-      key === 'custom'
-        ? resolveReaderPalette('custom', { background: activeCustomBackground })
-        : resolveReaderPalette(key);
-    const selected = readerTheme === key;
-    const label = READER_THEME_LABELS[key];
-
-    return (
-      <Pressable
-        key={key}
-        onPress={() => setTheme(key)}
-        accessibilityRole="button"
-        accessibilityLabel={`${label}主题`}
-        accessibilityState={{ selected }}
-        style={({ pressed }) => [styles.themeOption, pressed && styles.pressed]}
-      >
-        <View style={[styles.themeRing, { borderColor: selected ? colors.accent : 'transparent' }]}>
-          <View
-            style={[
-              styles.themeSwatch,
-              { backgroundColor: preview.background, borderColor: colors.separator },
-            ]}
-          >
-            <AppText style={[styles.themeSample, { color: preview.text }]}>Aa</AppText>
-          </View>
-        </View>
-
-        <AppText
-          variant="caption2"
-          numberOfLines={1}
-          style={{
-            color: selected ? colors.text : colors.secondary,
-            fontWeight: selected ? '600' : '400',
-          }}
-        >
-          {label}
-        </AppText>
-      </Pressable>
-    );
-  };
-
-  const renderMainPage = () => (
-    <>
-      <View style={[styles.brightnessBar, { backgroundColor: colors.group }]}>
-        <SymbolView name="sun.min" size={15} weight="medium" tintColor={colors.secondary} />
-        <ReaderPanelSlider
-          colors={colors}
-          value={sliderBrightness}
-          min={BRIGHTNESS_RANGE.min}
-          max={BRIGHTNESS_RANGE.max}
-          step={BRIGHTNESS_RANGE.step}
-          accessibilityLabel="亮度"
-          onPreview={setBrightness}
-          onCommit={setBrightness}
-        />
-        <SymbolView name="sun.max" size={20} weight="medium" tintColor={colors.secondary} />
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityLabel="亮度跟随系统"
-          accessibilityState={{ checked: followsSystem }}
-          onPress={() => setBrightness(followsSystem ? sliderBrightness : SYSTEM_BRIGHTNESS)}
-          style={({ pressed }) => [styles.followBrightness, pressed && styles.pressed]}
-        >
-          <SymbolView
-            name={followsSystem ? 'checkmark.circle.fill' : 'circle'}
-            size={17}
-            tintColor={followsSystem ? colors.accent : colors.secondary}
+  const renderAppearancePage = () => {
+    if (appearance.value === 'theme') {
+      return (
+        <SettingsGroup colors={colors} footer={followSystemFooter}>
+          <SettingsRow
+            colors={colors}
+            label="自定义主题"
+            value={activeCustomTheme?.name}
+            chevron
+            onPress={() => pushPage({ name: 'customThemes' })}
           />
-          <AppText variant="footnote" numberOfLines={1} style={{ color: colors.text }}>
-            跟随系统
-          </AppText>
-        </Pressable>
-      </View>
-
-      <View style={styles.controlRow}>
-        <View style={[styles.fontControl, styles.fontSizeBar, { backgroundColor: colors.group }]}>
-          <Pressable
-            onPress={decreaseFontSize}
-            disabled={!canDecreaseFont}
-            accessibilityRole="button"
-            accessibilityLabel="减小字号"
-            accessibilityState={{ disabled: !canDecreaseFont }}
-            style={({ pressed }) => [
-              styles.fontSizeButton,
-              pressed && { backgroundColor: colors.control },
-              !canDecreaseFont && styles.disabled,
-            ]}
-          >
-            <SymbolView name="minus" size={18} weight="semibold" tintColor={colors.text} />
-          </Pressable>
-
-          <View style={[styles.fontSizeDivider, { backgroundColor: colors.separator }]} />
-
-          <View style={styles.fontSizeValue} accessible accessibilityLabel={`字号 ${fontSize}`}>
-            <AppText variant="headline" style={[styles.tabularNumber, { color: colors.text }]}>
-              {fontSize}
-            </AppText>
-          </View>
-
-          <View style={[styles.fontSizeDivider, { backgroundColor: colors.separator }]} />
-
-          <Pressable
-            onPress={increaseFontSize}
-            disabled={!canIncreaseFont}
-            accessibilityRole="button"
-            accessibilityLabel="增大字号"
-            accessibilityState={{ disabled: !canIncreaseFont }}
-            style={({ pressed }) => [
-              styles.fontSizeButton,
-              pressed && { backgroundColor: colors.control },
-              !canIncreaseFont && styles.disabled,
-            ]}
-          >
-            <SymbolView name="plus" size={18} weight="semibold" tintColor={colors.text} />
-          </Pressable>
-        </View>
-
-        <View style={[styles.fontControl, styles.fontPicker, { backgroundColor: colors.group }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`字体，${fontName}`}
-            onPress={() => pushPage({ name: 'fonts' })}
-            style={({ pressed }) => [
-              styles.fontPickerButton,
-              pressed && { backgroundColor: colors.control },
-            ]}
-          >
-            <AppText variant="subheadline" numberOfLines={1} style={{ color: colors.text }}>
-              字体
-            </AppText>
-            <AppText
-              variant="footnote"
-              numberOfLines={1}
-              style={[styles.fontName, { color: colors.secondary }]}
-            >
-              {fontName}
-            </AppText>
-            <SymbolView
-              name="chevron.right"
-              size={12}
-              weight="semibold"
-              tintColor={colors.secondary}
-            />
-          </Pressable>
-        </View>
-      </View>
-
-      <View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.themeScroller}
-          contentContainerStyle={styles.themeList}
-        >
-          {READER_THEME_ORDER.map(renderThemeOption)}
-        </ScrollView>
-
-        {themeNote ? (
-          <AppText variant="footnote" style={[styles.inlineNote, { color: colors.secondary }]}>
-            {themeNote}
-          </AppText>
-        ) : null}
-      </View>
-
-      <View style={styles.controlRow}>
-        <View style={styles.menuEntry}>
-          <SettingsGroup colors={colors}>
-            <SettingsRow
-              colors={colors}
-              label={autoReadActive ? '退出自动阅读' : '自动阅读'}
-              tone={autoReadActive ? 'danger' : 'default'}
-              onPress={onToggleAutoRead}
-              onLongPress={onOpenAutoReadSettings}
-              accessibilityHint="长按打开自动阅读设置"
-            />
-          </SettingsGroup>
-        </View>
-        {MAIN_MENU_ENTRIES.map(({ name, label }) => (
-          <View key={name} style={styles.menuEntry}>
-            <SettingsGroup colors={colors}>
-              <SettingsRow
-                colors={colors}
-                label={label}
-                chevron
-                onPress={() => pushPage({ name })}
-              />
-            </SettingsGroup>
-          </View>
-        ))}
-      </View>
-    </>
-  );
-
-  /** 「更多设置」只做分类入口，行首用强调色图标，具体设置在各分类页 */
-  const renderMorePage = () => (
-    <SettingsGroup colors={colors} separatorInset={CATEGORY_SEPARATOR_INSET}>
-      {MORE_SETTINGS_CATEGORIES.map((category) => (
-        <SettingsRow
-          key={category.page}
-          colors={colors}
-          label={category.label}
-          leading={
-            <SymbolView
-              name={category.symbol}
-              size={CATEGORY_ICON_SLOT}
-              scale="large"
-              resizeMode="center"
-              tintColor={colors.accent}
-            />
-          }
-          chevron
-          onPress={() => pushPage({ name: category.page })}
-        />
-      ))}
-    </SettingsGroup>
-  );
-
-  const renderTypographyPage = () => (
-    <>
-      <SettingsGroup colors={colors} header="正文" footer={CHINESE_TYPOGRAPHY_FOOTER}>
-        <SettingsStepperRow
-          colors={colors}
-          label="行距"
-          value={lineHeight.toFixed(1)}
-          canDecrease={lineHeight > LINE_HEIGHT_RANGE.min + RANGE_EPSILON}
-          canIncrease={lineHeight < LINE_HEIGHT_RANGE.max - RANGE_EPSILON}
-          onDecrease={decreaseLineHeight}
-          onIncrease={increaseLineHeight}
-        />
-        <SettingsStepperRow
-          colors={colors}
-          label="段落间距"
-          value={paragraphSpacing.toFixed(1)}
-          canDecrease={paragraphSpacing > PARAGRAPH_SPACING_RANGE.min + RANGE_EPSILON}
-          canIncrease={paragraphSpacing < PARAGRAPH_SPACING_RANGE.max - RANGE_EPSILON}
-          onDecrease={decreaseParagraphSpacing}
-          onIncrease={increaseParagraphSpacing}
-        />
-        <SettingsStepperRow
-          colors={colors}
-          label="页边距"
-          value={String(paddingHorizontal)}
-          canDecrease={paddingHorizontal > PADDING_HORIZONTAL_RANGE.min}
-          canIncrease={paddingHorizontal < PADDING_HORIZONTAL_RANGE.max}
-          onDecrease={decreasePaddingHorizontal}
-          onIncrease={increasePaddingHorizontal}
-        />
-        <SettingsSegmentedRow
-          colors={colors}
-          label="首行缩进"
-          options={FIRST_LINE_INDENT_SEGMENTS}
-          value={firstLineIndent}
-          onChange={setFirstLineIndent}
-        />
-        <SettingsSegmentedRow
-          colors={colors}
-          label="对齐"
-          options={TEXT_ALIGN_SEGMENTS}
-          value={fullJustify ? 'justify' : 'start'}
-          onChange={(value) => setFullJustify(value === 'justify')}
-        />
-        <SettingsSliderRow
-          colors={colors}
-          label="字距"
-          valueText={`${displayLetterSpacing > 0 ? '+' : ''}${displayLetterSpacing.toFixed(2)}em`}
-          value={displayLetterSpacing}
-          min={LETTER_SPACING_RANGE.min}
-          max={LETTER_SPACING_RANGE.max}
-          step={LETTER_SPACING_RANGE.step}
-          onPreview={setLetterSpacingDraft}
-          onCommit={commitLetterSpacing}
-        />
-        <SettingsSwitchRow
-          colors={colors}
-          label="中文排版优化"
-          value={chineseTypography}
-          onValueChange={setChineseTypography}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup colors={colors} header="图片" footer={IMAGE_STYLE_FOOTER}>
-        <SettingsSegmentedRow
-          colors={colors}
-          label="图片样式"
-          stacked
-          options={IMAGE_STYLE_SEGMENTS}
-          value={imageStyle}
-          onChange={setImageStyle}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup colors={colors} header="标题">
-        <SettingsSliderRow
-          colors={colors}
-          label="字号"
-          valueText={`${displayTitleScale.toFixed(2)}×`}
-          value={displayTitleScale}
-          min={TITLE_SCALE_RANGE.min}
-          max={TITLE_SCALE_RANGE.max}
-          step={TITLE_SCALE_RANGE.step}
-          onPreview={setTitleScaleDraft}
-          onCommit={commitTitleScale}
-        />
-        <SettingsSegmentedRow
-          colors={colors}
-          label="字重"
-          stacked
-          options={TITLE_WEIGHT_SEGMENTS}
-          value={titleWeight}
-          onChange={setTitleWeight}
-        />
-      </SettingsGroup>
-    </>
-  );
-
-  const renderAppearancePage = () => (
-    <>
-      <SettingsGroup colors={colors} header="主题" footer={followSystemFooter}>
-        <SettingsRow
-          colors={colors}
-          label="自定义主题"
-          value={activeCustomTheme?.name}
-          chevron
-          onPress={() => pushPage({ name: 'customThemes' })}
-        />
-        <SettingsRow
-          colors={colors}
-          label="背景图"
-          value={backgroundImageUri ? '已设置' : '未设置'}
-          disabled={backgroundBusy}
-          accessory={
-            backgroundBusy ? <ActivityIndicator size="small" color={colors.secondary} /> : null
-          }
-          onPress={handleBackgroundPress}
-        />
-        <SettingsSwitchRow
-          colors={colors}
-          label="跟随系统外观"
-          value={followSystemAppearance}
-          onValueChange={setFollowSystemAppearance}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup colors={colors} header="页眉与页脚">
-        <SettingsSwitchRow
-          colors={colors}
-          label="显示页眉"
-          value={showPageHeader}
-          onValueChange={setShowPageHeader}
-        />
-        <SettingsSwitchRow
-          colors={colors}
-          label="显示页脚"
-          value={showPageFooter}
-          onValueChange={setShowPageFooter}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup colors={colors} header="显示" footer={DISPLAY_FOOTER}>
+          <SettingsRow
+            colors={colors}
+            label="背景图"
+            value={backgroundImageUri ? '已设置' : '未设置'}
+            disabled={backgroundBusy}
+            accessory={
+              backgroundBusy ? <ActivityIndicator size="small" color={colors.secondary} /> : null
+            }
+            onPress={handleBackgroundPress}
+          />
+          <SettingsSwitchRow
+            colors={colors}
+            label="跟随系统外观"
+            value={followSystemAppearance}
+            onValueChange={setFollowSystemAppearance}
+          />
+        </SettingsGroup>
+      );
+    }
+    if (appearance.value === 'page') {
+      return (
+        <SettingsGroup colors={colors} footer={DISPLAY_FOOTER}>
+          <SettingsSwitchRow
+            colors={colors}
+            label="显示页眉"
+            value={showPageHeader}
+            onValueChange={setShowPageHeader}
+          />
+          <SettingsSwitchRow
+            colors={colors}
+            label="显示页脚"
+            value={showPageFooter}
+            onValueChange={setShowPageFooter}
+          />
+          <SettingsSwitchRow
+            colors={colors}
+            label="隐藏状态栏"
+            value={hideStatusBar}
+            onValueChange={setHideStatusBar}
+          />
+          <SettingsSwitchRow
+            colors={colors}
+            label="隐藏底部横条"
+            value={hideNavigationBar}
+            onValueChange={setHideNavigationBar}
+          />
+        </SettingsGroup>
+      );
+    }
+    return (
+      <SettingsGroup colors={colors}>
         <SettingsSliderRow
           colors={colors}
           label="护眼"
@@ -1040,30 +900,18 @@ export function ReaderSettingsPanel({
           chevron
           onPress={() => pushPage({ name: 'orientation' })}
         />
-        <SettingsSwitchRow
-          colors={colors}
-          label="隐藏状态栏"
-          value={hideStatusBar}
-          onValueChange={setHideStatusBar}
-        />
-        <SettingsSwitchRow
-          colors={colors}
-          label="隐藏底部横条"
-          value={hideNavigationBar}
-          onValueChange={setHideNavigationBar}
-        />
       </SettingsGroup>
-    </>
-  );
+    );
+  };
 
-  const renderPageTurnPage = () => (
-    <>
-      <SettingsGroup colors={colors} header="翻页" footer={VOLUME_KEY_FOOTER}>
+  const renderPageTurnPage = () =>
+    pageTurn.value === 'turn' ? (
+      <SettingsGroup colors={colors} footer={VOLUME_KEY_FOOTER}>
         <SettingsRow
           colors={colors}
           label="自动阅读设置"
           chevron
-          onPress={onOpenAutoReadSettings}
+          onPress={() => setDismissTo('autoRead')}
         />
         <SettingsSliderRow
           colors={colors}
@@ -1095,8 +943,8 @@ export function ReaderSettingsPanel({
           onValueChange={setVolumeKeyPage}
         />
       </SettingsGroup>
-
-      <SettingsGroup colors={colors} header="手势">
+    ) : (
+      <SettingsGroup colors={colors}>
         <SettingsRow
           colors={colors}
           label="点击区域"
@@ -1124,8 +972,7 @@ export function ReaderSettingsPanel({
           onPress={() => pushPage({ name: 'swipe' })}
         />
       </SettingsGroup>
-    </>
-  );
+    );
 
   const renderSwipePage = () => (
     <SettingsGroup colors={colors} footer={SWIPE_FOOTER}>
@@ -1152,65 +999,6 @@ export function ReaderSettingsPanel({
         onCommit={commitSwipeVelocity}
       />
     </SettingsGroup>
-  );
-
-  const renderFontsPage = () => (
-    <>
-      <SettingsGroup colors={colors}>
-        <SettingsRow
-          colors={colors}
-          label="系统字体"
-          checked={!activeFont}
-          onPress={() => setFontFamily(READER_SYSTEM_FONT_ID)}
-        />
-      </SettingsGroup>
-
-      <ReaderFontDownloads colors={colors} />
-
-      <SettingsGroup
-        colors={colors}
-        header="本地导入"
-        footer={`已导入 ${customFonts.length}/${READER_FONT_LIMIT} 个字体`}
-      >
-        {customFonts.map((font) => (
-          <SettingsRow
-            key={font.id}
-            colors={colors}
-            label={font.name}
-            checked={activeFont?.id === font.id}
-            onPress={() => setFontFamily(font.id)}
-            accessory={
-              <PanelIconButton
-                symbol="trash"
-                color={colors.secondary}
-                label={`删除字体 ${font.name}`}
-                onPress={() => handleRemoveFont(font)}
-              />
-            }
-          />
-        ))}
-        <SettingsRow
-          colors={colors}
-          label={fontBusy ? '正在导入' : '导入字体'}
-          tone="accent"
-          disabled={fontBusy || fontLimitReached}
-          accessory={fontBusy ? <ActivityIndicator size="small" color={colors.secondary} /> : null}
-          onPress={() => {
-            void handlePickFont();
-          }}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup colors={colors}>
-        <SettingsRow
-          colors={colors}
-          label="字体许可"
-          value="SIL OFL 1.1"
-          chevron
-          onPress={() => pushPage({ name: 'fontLicense' })}
-        />
-      </SettingsGroup>
-    </>
   );
 
   const renderCustomThemesPage = () => (
@@ -1355,77 +1143,82 @@ export function ReaderSettingsPanel({
   /** 一条工具栏的编辑列表：已显示的按钮可移除、调整顺序，未显示的按钮单独一组，点按重新添加 */
   const renderToolbarGroup = (group: ReaderToolbarGroup) => {
     const actions: readonly ReaderToolbarAction[] =
-      group === 'top' ? toolbarTopActions : toolbarBottomActions;
+      group === 'top' ? getReaderMoreActions(toolbarTopActions) : toolbarBottomActions;
     const pool: readonly ReaderToolbarAction[] =
-      group === 'top' ? READER_TOP_TOOLBAR_ACTIONS : READER_BOTTOM_TOOLBAR_ACTIONS;
+      group === 'top'
+        ? getReaderMoreActions(READER_TOP_TOOLBAR_ACTIONS)
+        : READER_BOTTOM_TOOLBAR_ACTIONS;
     const hiddenActions = pool.filter((action) => !actions.includes(action));
-    const groupLabel = group === 'top' ? '顶栏' : '底栏';
+    const groupLabel = group === 'top' ? '更多菜单' : '底栏';
 
     return (
       <>
-        <SettingsGroup
-          colors={colors}
-          header={groupLabel}
-          footer={group === 'top' ? TOP_TOOLBAR_FOOTER : BOTTOM_TOOLBAR_FOOTER}
-        >
-          {actions.map((action, index) => {
-            const label = READER_TOOLBAR_ACTION_LABELS[action];
-            const locked =
-              group === 'bottom' && (FIXED_BOTTOM_ACTIONS.includes(action) || actions.length <= 1);
+        {actions.length > 0 ? (
+          <SettingsGroup
+            colors={colors}
+            header={groupLabel}
+            footer={group === 'bottom' ? BOTTOM_TOOLBAR_FOOTER : undefined}
+          >
+            {actions.map((action, index) => {
+              const label = READER_TOOLBAR_ACTION_LABELS[action];
+              const locked =
+                group === 'bottom' &&
+                (FIXED_BOTTOM_ACTIONS.includes(action) || actions.length <= 1);
 
-            return (
-              <SettingsRow
-                key={action}
-                colors={colors}
-                label={label}
-                leading={
-                  locked ? (
-                    <View
-                      style={styles.iconSlot}
-                      accessible
-                      accessibilityLabel={`${label}固定保留`}
-                    >
-                      <SymbolView name="lock.fill" size={15} tintColor={colors.secondary} />
+              return (
+                <SettingsRow
+                  key={action}
+                  colors={colors}
+                  label={label}
+                  leading={
+                    locked ? (
+                      <View
+                        style={styles.iconSlot}
+                        accessible
+                        accessibilityLabel={`${label}固定保留`}
+                      >
+                        <SymbolView name="lock.fill" size={15} tintColor={colors.secondary} />
+                      </View>
+                    ) : (
+                      <PanelIconButton
+                        symbol="minus.circle.fill"
+                        color={colors.danger}
+                        size={20}
+                        label={`移除${label}`}
+                        onPress={() => toggleToolbarAction(group, action)}
+                      />
+                    )
+                  }
+                  accessory={
+                    <View style={styles.rowActions}>
+                      <PanelIconButton
+                        symbol="chevron.up"
+                        color={colors.text}
+                        label={`上移${label}`}
+                        disabled={locked || index === 0}
+                        onPress={() => moveToolbarAction(group, action, -1)}
+                      />
+                      <PanelIconButton
+                        symbol="chevron.down"
+                        color={colors.text}
+                        label={`下移${label}`}
+                        disabled={
+                          locked ||
+                          index === actions.length - 1 ||
+                          FIXED_BOTTOM_ACTIONS.includes(actions[index + 1])
+                        }
+                        onPress={() => moveToolbarAction(group, action, 1)}
+                      />
                     </View>
-                  ) : (
-                    <PanelIconButton
-                      symbol="minus.circle.fill"
-                      color={colors.danger}
-                      size={20}
-                      label={`移除${label}`}
-                      onPress={() => toggleToolbarAction(group, action)}
-                    />
-                  )
-                }
-                accessory={
-                  <View style={styles.rowActions}>
-                    <PanelIconButton
-                      symbol="chevron.up"
-                      color={colors.text}
-                      label={`上移${label}`}
-                      disabled={locked || index === 0}
-                      onPress={() => moveToolbarAction(group, action, -1)}
-                    />
-                    <PanelIconButton
-                      symbol="chevron.down"
-                      color={colors.text}
-                      label={`下移${label}`}
-                      disabled={
-                        locked ||
-                        index === actions.length - 1 ||
-                        FIXED_BOTTOM_ACTIONS.includes(actions[index + 1])
-                      }
-                      onPress={() => moveToolbarAction(group, action, 1)}
-                    />
-                  </View>
-                }
-              />
-            );
-          })}
-        </SettingsGroup>
+                  }
+                />
+              );
+            })}
+          </SettingsGroup>
+        ) : null}
 
         {hiddenActions.length > 0 ? (
-          <SettingsGroup colors={colors} header={`${groupLabel}未显示`}>
+          <SettingsGroup colors={colors} header={group === 'top' ? '未显示的菜单项' : '底栏未显示'}>
             {hiddenActions.map((action) => {
               const label = READER_TOOLBAR_ACTION_LABELS[action];
 
@@ -1452,52 +1245,43 @@ export function ReaderSettingsPanel({
 
   const renderToolbarPage = () => (
     <>
-      {renderToolbarGroup('top')}
-      {renderToolbarGroup('bottom')}
-
-      <SettingsGroup colors={colors}>
-        <SettingsRow
-          colors={colors}
-          label="恢复默认工具栏"
-          tone="accent"
-          onPress={resetToolbarLayout}
-        />
-      </SettingsGroup>
+      {toolbar.value === 'top' ? (
+        <SettingsGroup colors={colors} header="顶栏" footer={TOP_TOOLBAR_FOOTER}>
+          <SettingsSwitchRow
+            colors={colors}
+            label="显示换源按钮"
+            value={toolbarTopActions.includes('switchSource')}
+            onValueChange={() => toggleToolbarAction('top', 'switchSource')}
+          />
+        </SettingsGroup>
+      ) : null}
+      {renderToolbarGroup(toolbar.value)}
     </>
   );
 
   const renderPage = () => {
     switch (page.name) {
-      case 'main':
-        return renderMainPage();
+      case 'more':
+        return <ReaderMoreSettings colors={colors} onOpen={pushPage} />;
       case 'pageMode':
+        return <ReaderPageModeSettings colors={colors} />;
+      case 'fonts':
         return (
-          <ReaderSegmentedControl
+          <ReaderFontSettings
             colors={colors}
-            options={PAGE_MODE_SEGMENTS}
-            value={mode}
-            onChange={setMode}
-            accessibilityLabel="翻页方式"
+            onOpenLicense={() => pushPage({ name: 'fontLicense' })}
           />
         );
-      case 'more':
-        return renderMorePage();
+      case 'fontLicense':
+        return <ReaderFontLicense colors={colors} />;
       case 'typography':
-        return renderTypographyPage();
+        return <ReaderTypographySettings colors={colors} section={typography.value} />;
       case 'appearance':
         return renderAppearancePage();
       case 'pageTurn':
         return renderPageTurnPage();
       case 'toolbar':
         return renderToolbarPage();
-      case 'fonts':
-        return renderFontsPage();
-      case 'fontLicense':
-        return (
-          <AppText selectable variant="footnote" style={{ color: colors.text }}>
-            {READER_FONT_LICENSE}
-          </AppText>
-        );
       case 'customThemes':
         return renderCustomThemesPage();
       case 'clickZones':
@@ -1544,53 +1328,82 @@ export function ReaderSettingsPanel({
 
   return (
     <ReaderSettingsSheet
-      visible
+      visible={visible}
       colors={colors}
-      presentation="embedded"
+      palette={palette}
+      presentation="native"
+      closeLabel={`关闭${getPageTitle({ name: initialPage })}`}
+      backOnRight={page.name === 'fontLicense'}
+      compactHeight={initialPage === 'fonts' ? 480 : undefined}
+      onClose={() => setDismissTo((target) => target ?? 'main')}
+      onDismiss={() => {
+        onDismiss();
+        if (active && dismissTo === 'autoRead') onOpenAutoReadSettings();
+      }}
       title={getPageTitle(page)}
-      pageKey={getPageKey(page)}
-      layout={getPageLayout(page)}
+      sectionBar={section?.bar}
+      pageKey={`${getPageKey(page)}-${section?.value ?? ''}`}
+      layout={pageLayout}
       navigation={navigation}
     >
       {renderPage()}
+      {resetSection ? <ReaderSectionReset palette={palette} section={resetSection} /> : null}
     </ReaderSettingsSheet>
   );
 }
 
 const styles = StyleSheet.create({
+  mainPage: {
+    paddingHorizontal: 4,
+    paddingTop: 2,
+    paddingBottom: 9,
+  },
   controlRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
+    marginTop: 8,
+    gap: 12,
+  },
+  mainMenu: {
+    flexDirection: 'row',
+    marginTop: 5,
+    gap: 8,
   },
   menuEntry: {
-    flexGrow: 1,
-    flexBasis: 130,
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingHorizontal: 4,
+    borderRadius: 14,
+    gap: 6,
+  },
+  menuLabel: {
+    flexShrink: 1,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: '500',
   },
   fontControl: {
+    flexDirection: 'row',
+    alignItems: 'center',
     minHeight: 48,
     justifyContent: 'center',
     borderRadius: 14,
     overflow: 'hidden',
   },
   fontSizeBar: {
-    flex: 3,
-    flexDirection: 'row',
-    alignItems: 'center',
+    width: '50%',
+    minWidth: 135,
   },
   fontPicker: {
-    flex: 2,
-  },
-  fontPickerButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 48,
-    paddingHorizontal: 10,
-    gap: 4,
+    flex: 1,
+    paddingHorizontal: 8,
+    gap: 6,
   },
   fontName: {
-    flex: 1,
-    textAlign: 'right',
+    flexShrink: 1,
+    fontWeight: '500',
   },
   fontSizeButton: {
     flex: 1,
@@ -1600,10 +1413,10 @@ const styles = StyleSheet.create({
   },
   fontSizeDivider: {
     width: StyleSheet.hairlineWidth,
-    height: 22,
+    height: 20,
   },
   fontSizeValue: {
-    width: 44,
+    width: '29%',
     alignItems: 'center',
   },
   tabularNumber: {
@@ -1612,53 +1425,46 @@ const styles = StyleSheet.create({
   brightnessBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    height: 48,
-    paddingHorizontal: 14,
-    borderRadius: 14,
+    gap: 10,
+    minHeight: 50,
   },
   followBrightness: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'stretch',
-    gap: 4,
+    gap: 5,
+    marginLeft: 4,
   },
-  themeScroller: {
-    marginHorizontal: -16,
+  themeRow: {
+    flexGrow: 0,
+    marginHorizontal: -20,
+    marginTop: 10,
   },
   themeList: {
-    gap: 6,
-    paddingHorizontal: 16,
+    flexGrow: 1,
+    paddingHorizontal: THEME_ROW_INSET,
   },
   themeOption: {
-    width: 58,
-    alignItems: 'center',
-    gap: 4,
-  },
-  themeRing: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    borderWidth: 2,
+    width: THEME_OPTION_WIDTH,
+    flexGrow: 1,
+    minHeight: 85,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 2,
   },
-  themeSwatch: {
+  themeRing: {
     width: 44,
     height: 44,
     borderRadius: 22,
+    borderWidth: 2,
+    padding: 3,
+  },
+  themeSwatch: {
+    flex: 1,
+    borderRadius: 17,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  themeSample: {
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '600',
-  },
-  inlineNote: {
-    marginTop: 4,
-    paddingHorizontal: 4,
   },
   clickGrid: {
     gap: 6,

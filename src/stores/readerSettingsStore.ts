@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { shallow } from 'zustand/shallow';
 
 import {
   deleteDownloadedReaderFont,
@@ -110,7 +111,7 @@ export const READER_MODE_LABELS: Record<ReaderMode, string> = {
 export const READER_MODE_ORDER: readonly ReaderMode[] = ['simulation', 'cover', 'slide', 'scroll'];
 
 export const FONT_SIZE_RANGE = { min: 12, max: 32 } as const;
-export const LINE_HEIGHT_RANGE = { min: 1.2, max: 2.4 } as const;
+export const LINE_HEIGHT_RANGE = { min: 1.2, max: 2.4, step: 0.1 } as const;
 /** 段落间距倍率范围（相对字号） */
 export const PARAGRAPH_SPACING_RANGE = { min: 0, max: 2, step: 0.1 } as const;
 /** 左右页边距范围（像素） */
@@ -402,6 +403,7 @@ export interface ReaderSettingsState {
   resetToolbarLayout: () => void;
   setPageTurnVibration: (enabled: boolean) => void;
   setPageTurnSound: (enabled: boolean) => void;
+  resetSection: (section: ReaderSettingsSection) => void;
   reset: () => void;
 }
 
@@ -464,6 +466,30 @@ const defaultSettings = {
   pageTurnSound: false,
 } satisfies Partial<ReaderSettingsState>;
 
+const SWIPE_FIELDS = ['swipeDistanceRatio', 'swipeVelocityThreshold'] as const;
+
+/** 按当前分区恢复。保留自定义主题、背景图和独立的自动阅读设置。 */
+const SECTION_FIELDS = {
+  spacing: ['lineHeight', 'paragraphSpacing', 'letterSpacing', 'paddingHorizontal'],
+  paragraph: ['firstLineIndent', 'fullJustify', 'chineseTypography'],
+  title: ['titleScale', 'titleWeight'],
+  image: ['imageStyle'],
+  theme: ['theme', 'themeOverride', 'followSystemAppearance'],
+  page: ['showPageHeader', 'showPageFooter', 'hideStatusBar', 'hideNavigationBar'],
+  screen: ['eyeCareStrength', 'screenOrientation'],
+  turn: ['animationDuration', 'pageTurnVibration', 'pageTurnSound', 'volumeKeyPage'],
+  gesture: ['clickActions', 'doubleTapAction', 'longPressAction', ...SWIPE_FIELDS],
+  swipe: SWIPE_FIELDS,
+  top: ['toolbarTopActions'],
+  bottom: ['toolbarBottomActions'],
+} as const satisfies Record<string, readonly (keyof typeof defaultSettings)[]>;
+
+export type ReaderSettingsSection = keyof typeof SECTION_FIELDS;
+
+export function isReaderSectionDefault(state: ReaderSettingsState, section: ReaderSettingsSection) {
+  return SECTION_FIELDS[section].every((key) => shallow(state[key], defaultSettings[key]));
+}
+
 export function getActiveReaderFont(state: ReaderSettingsState): ReaderFontRecord | null {
   return (
     state.downloadedFonts.find((font) => font.id === state.fontFamily) ??
@@ -501,7 +527,7 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set, get) => 
   increaseLineHeight: () =>
     set((state) => ({
       lineHeight: clamp(
-        roundOneDecimal(state.lineHeight + 0.1),
+        roundOneDecimal(state.lineHeight + LINE_HEIGHT_RANGE.step),
         LINE_HEIGHT_RANGE.min,
         LINE_HEIGHT_RANGE.max,
       ),
@@ -510,7 +536,7 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set, get) => 
   decreaseLineHeight: () =>
     set((state) => ({
       lineHeight: clamp(
-        roundOneDecimal(state.lineHeight - 0.1),
+        roundOneDecimal(state.lineHeight - LINE_HEIGHT_RANGE.step),
         LINE_HEIGHT_RANGE.min,
         LINE_HEIGHT_RANGE.max,
       ),
@@ -995,13 +1021,15 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set, get) => 
   moveToolbarAction: (group, action, direction) =>
     set((state) => {
       if (group === 'top') {
-        if (!isReaderTopToolbarAction(action)) {
+        if (!isReaderTopToolbarAction(action) || action === 'switchSource') {
           return {};
         }
 
         const current = state.toolbarTopActions;
         const index = current.indexOf(action);
-        const target = index + direction;
+        // 旧配置中换源可以位于任意位置，排序只交换相邻的菜单项。
+        let target = index + direction;
+        if (current[target] === 'switchSource') target += direction;
 
         if (index < 0 || target < 0 || target >= current.length) {
           return {};
@@ -1044,6 +1072,14 @@ export const useReaderSettingsStore = create<ReaderSettingsState>((set, get) => 
   setPageTurnVibration: (pageTurnVibration) => set({ pageTurnVibration }),
 
   setPageTurnSound: (pageTurnSound) => set({ pageTurnSound }),
+
+  resetSection: (section) => {
+    const entries = SECTION_FIELDS[section].map((key) => {
+      const value = defaultSettings[key];
+      return [key, Array.isArray(value) ? [...value] : value] as const;
+    });
+    set(Object.fromEntries(entries));
+  },
 
   reset: () =>
     set({

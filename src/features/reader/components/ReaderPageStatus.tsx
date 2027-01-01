@@ -1,6 +1,6 @@
 /**
  * 页眉左侧在章首显示书名，其余页显示章节名。页脚两端显示阅读进度和设备状态。
- * 仿真模式在 WebView 的卷纸下方显示同一份信息。
+ * 分页模式由 WebView 在纸面内显示同一份信息。
  */
 
 import * as Battery from 'expo-battery';

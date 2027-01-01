@@ -1,16 +1,14 @@
-import { Alert } from 'react-native';
+import { Alert, View } from 'react-native';
 
+import { AppText } from '@/components/ui/AppText';
 import { READER_FONT_CATALOG, type CatalogFont } from '@/services/readerFontDownloads';
-import { useReaderSettingsStore } from '@/stores/readerSettingsStore';
-import {
-  PanelIconButton,
-  SettingsGroup,
-  SettingsRow,
-  type ReaderPanelColors,
-} from './ReaderSettingsControls';
+import { getActiveReaderFont, useReaderSettingsStore } from '@/stores/readerSettingsStore';
+import { spacing } from '@/theme';
+import { ReaderFontOption } from './ReaderFontOption';
+import type { ReaderPanelColors } from './ReaderSettingsControls';
 
 export function ReaderFontDownloads({ colors }: { colors: ReaderPanelColors }) {
-  const selected = useReaderSettingsStore((state) => state.fontFamily);
+  const selected = useReaderSettingsStore(getActiveReaderFont)?.id;
   const local = useReaderSettingsStore((state) => state.downloadedFonts);
   const task = useReaderSettingsStore((state) => state.fontDownload);
   const failed = useReaderSettingsStore((state) => state.failedFontId);
@@ -37,58 +35,59 @@ export function ReaderFontDownloads({ colors }: { colors: ReaderPanelColors }) {
   };
 
   return (
-    <SettingsGroup
-      colors={colors}
-      header="免费字体"
-      footer={failed ? '下载失败，请检查网络和可用空间后重试。' : '下载后点选使用，可离线阅读。'}
-    >
-      {READER_FONT_CATALOG.map((font) => {
-        if (local.some((item) => item.id === font.id)) {
+    <View style={{ gap: spacing.sm }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+        {READER_FONT_CATALOG.map((font) => {
+          const installed = local.some((item) => item.id === font.id);
+          const progress = task?.id === font.id ? task : null;
+          const verifying = progress?.percent === 100;
+          const retry = failed === font.id;
+          const size = `${(font.bytes / 1_000_000).toFixed(1)} MB`;
+          const shared = { colors, name: font.name, catalogId: font.id };
+
+          if (installed) {
+            return (
+              <ReaderFontOption
+                key={font.id}
+                {...shared}
+                selected={selected === font.id}
+                detail="已下载"
+                onPress={() => select(font.id)}
+                onRemove={() => confirmRemoval(font)}
+              />
+            );
+          }
+
+          if (progress) {
+            return (
+              <ReaderFontOption
+                key={font.id}
+                {...shared}
+                action={verifying ? 'verify' : 'cancel'}
+                detail={verifying ? '正在校验' : `${progress.percent}%`}
+                disabled={verifying}
+                onPress={verifying ? undefined : progress.cancel}
+              />
+            );
+          }
+
           return (
-            <SettingsRow
+            <ReaderFontOption
               key={font.id}
-              colors={colors}
-              label={font.name}
-              checked={selected === font.id}
-              value="已下载"
-              onPress={() => select(font.id)}
-              accessory={
-                <PanelIconButton
-                  symbol="trash"
-                  color={colors.secondary}
-                  label={`删除字体 ${font.name}`}
-                  onPress={() => confirmRemoval(font)}
-                />
-              }
+              {...shared}
+              action={retry ? 'retry' : 'download'}
+              detail={retry ? '重试' : size}
+              disabled={task !== null}
+              onPress={() => void start(font)}
             />
           );
-        }
-
-        if (task?.id === font.id) {
-          const verifying = task.percent === 100;
-          return (
-            <SettingsRow
-              key={font.id}
-              colors={colors}
-              label={font.name}
-              value={verifying ? '正在校验' : `${task.percent}% · 取消`}
-              onPress={verifying ? undefined : task.cancel}
-            />
-          );
-        }
-
-        const action = failed === font.id ? '重试' : '下载';
-        return (
-          <SettingsRow
-            key={font.id}
-            colors={colors}
-            label={font.name}
-            value={`${action} ${(font.bytes / 1_000_000).toFixed(1)} MB`}
-            disabled={task !== null}
-            onPress={() => void start(font)}
-          />
-        );
-      })}
-    </SettingsGroup>
+        })}
+      </View>
+      {failed ? (
+        <AppText variant="footnote" accessibilityRole="alert" style={{ color: colors.secondary }}>
+          下载失败，请检查网络和可用空间后重试。
+        </AppText>
+      ) : null}
+    </View>
   );
 }

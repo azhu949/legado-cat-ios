@@ -12,7 +12,6 @@ import {
 } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
-import type { Chapter } from '@/domain';
 import { CatalogDisclosure } from '@/features/reader/components/CatalogDisclosure';
 import type { ReaderPanelColors } from '@/features/reader/components/ReaderSettingsControls';
 import {
@@ -27,18 +26,22 @@ import { computeTocScrollRuler } from '@/features/reader/utils/tocScrollRuler';
 
 interface ReaderCatalogListProps {
   colors: ReaderPanelColors;
-  chapters: readonly Chapter[];
+  chapters: Parameters<typeof buildCatalogItems>[0];
+  showOnlineVolumes?: boolean;
+  loading?: boolean;
   chapterIndex: number;
   keyword: string;
   collapsed: ReadonlySet<string>;
   onChangeKeyword: (keyword: string) => void;
   onChangeCollapsed: (collapsed: Set<string>) => void;
-  onSelect: (index: number) => void;
+  onSelect?: (index: number) => void;
 }
 
 export function ReaderCatalogList({
   colors,
   chapters,
+  showOnlineVolumes = true,
+  loading = false,
   chapterIndex,
   keyword,
   collapsed,
@@ -49,13 +52,17 @@ export function ReaderCatalogList({
   const { fontScale } = useWindowDimensions();
   const list = useRef<FlatList<CatalogListItem>>(null);
   const positioned = useRef<number | null>(null);
+  const browsing = useRef(false);
   const [viewport, setViewport] = useState(0);
   const [scrollY] = useState(() => new Animated.Value(0));
   const [descending, setDescending] = useState(false);
   const offset = useRef(0);
   const dragStart = useRef({ offset: 0, pageY: 0 });
   const query = keyword.trim().toLowerCase();
-  const items = useMemo(() => buildCatalogItems(chapters), [chapters]);
+  const items = useMemo(
+    () => buildCatalogItems(chapters, showOnlineVolumes),
+    [chapters, showOnlineVolumes],
+  );
   const visible = useMemo(
     () => filterCatalogItems(items, collapsed, query, descending),
     [items, collapsed, query, descending],
@@ -66,6 +73,7 @@ export function ReaderCatalogList({
 
   // 仅在改变搜索词或排序时回到顶部，后台追加章节时保留用户正在浏览的位置。
   useEffect(() => {
+    browsing.current = false;
     if (!query) return;
     positioned.current = null;
     list.current?.scrollToOffset({ offset: 0, animated: false });
@@ -73,10 +81,12 @@ export function ReaderCatalogList({
 
   // 打开目录、切回目录或清空搜索时定位。手动折叠分卷时不抢走滚动位置。
   useEffect(() => {
-    if (query || !viewport || positioned.current === chapterIndex) return;
+    if (query || !viewport || browsing.current || positioned.current === chapterIndex) return;
     const index = visible.findIndex((item) => item.chapterIndex === chapterIndex);
     if (index < 0) return;
     const frame = requestAnimationFrame(() => {
+      // 拖动可能发生在排队定位之后，手动滚动优先，不能把列表拉回首章。
+      if (browsing.current) return;
       positioned.current = chapterIndex;
       list.current?.scrollToIndex({ index, animated: false, viewPosition: 0.25 });
     });
@@ -92,6 +102,7 @@ export function ReaderCatalogList({
 
   const locateCurrent = () => {
     Keyboard.dismiss();
+    browsing.current = false;
     const index = visible.findIndex((item) => item.chapterIndex === chapterIndex);
     if (!query && index >= 0) {
       list.current?.scrollToIndex({ index, animated: false, viewPosition: 0.25 });
@@ -145,9 +156,10 @@ export function ReaderCatalogList({
         {active ? <View style={[styles.marker, { backgroundColor: colors.accent }]} /> : null}
         <Pressable
           accessibilityRole="button"
-          accessibilityState={{ selected: active }}
+          accessibilityState={{ selected: active, disabled: !onSelect }}
+          disabled={!onSelect}
           accessibilityLabel={`${item.title}${active ? '，当前章节' : ''}${item.cached ? '，已缓存' : ''}`}
-          onPress={() => onSelect(target)}
+          onPress={() => onSelect?.(target)}
           style={({ pressed }) => [
             styles.chapter,
             { paddingLeft: 12 + indent, paddingRight: disclosure ? 0 : 14 },
@@ -185,6 +197,7 @@ export function ReaderCatalogList({
             onChangeText={onChangeKeyword}
             accessibilityLabel="搜索章节名"
             placeholder="搜索章节名"
+            keyboardAppearance={colors.dark ? 'dark' : 'light'}
             placeholderTextColor={colors.secondary}
             style={[styles.input, { color: colors.text }]}
           />
@@ -240,9 +253,15 @@ export function ReaderCatalogList({
       <View style={styles.list}>
         <FlatList
           ref={list}
+          style={styles.list}
           data={visible}
           keyExtractor={(item) => item.key}
+          keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
+          contentInsetAdjustmentBehavior="never"
+          onScrollBeginDrag={() => {
+            browsing.current = true;
+          }}
           showsVerticalScrollIndicator={false}
           getItemLayout={(_, index) => layout[index]}
           onLayout={(event) => setViewport(event.nativeEvent.layout.height)}
@@ -254,7 +273,11 @@ export function ReaderCatalogList({
           contentContainerStyle={!visible.length && styles.empty}
           ListEmptyComponent={
             <AppText variant="subheadline" style={{ color: colors.secondary }}>
-              {query ? '没有匹配的章节，换个关键词试试' : '这本书还没有可用章节'}
+              {query
+                ? '没有匹配的章节，换个关键词试试'
+                : loading
+                  ? '正在获取章节…'
+                  : '这本书还没有可用章节'}
             </AppText>
           }
         />
@@ -264,6 +287,7 @@ export function ReaderCatalogList({
             onMoveShouldSetResponder={() => true}
             onResponderTerminationRequest={() => false}
             onResponderGrant={(event) => {
+              browsing.current = true;
               dragStart.current = { offset: offset.current, pageY: event.nativeEvent.pageY };
             }}
             onResponderMove={(event) => {

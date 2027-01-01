@@ -3,7 +3,6 @@ import {
   Host,
   HStack,
   List,
-  Menu,
   ProgressView,
   RNHostView,
   Text,
@@ -22,18 +21,22 @@ import {
   listRowBackground,
   listRowInsets,
   listStyle,
+  onAppear,
+  onDisappear,
+  onScrollPhaseChange,
   scrollContentBackground,
   scrollDismissesKeyboard,
   shapes,
+  useScrollGeometryChange,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { hasRuleBookUrl, type SourceSearchBook } from '@/engine/source/legadoSearch';
 import { BookCover } from '@/features/bookshelf/components/BookCover';
 import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
-import type { SourceSearchGroup } from '@/services/sourceSearch';
 import { useAppTheme } from '@/theme';
+import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
 
 export interface BookstoreSearchItem {
   key: string;
@@ -42,19 +45,12 @@ export interface BookstoreSearchItem {
   book: SourceSearchBook;
 }
 
-interface NextPage {
-  group: SourceSearchGroup;
-  page: number;
-  loading: boolean;
-  error?: string;
-}
-
 interface BookstoreSearchResultsProps {
   items: readonly BookstoreSearchItem[];
   onOpen: (item: BookstoreSearchItem) => void;
-  /** 多书源搜索进行中时不展示翻页操作。 */
-  nextPages: readonly NextPage[] | null;
-  onLoadMore: (group: SourceSearchGroup) => void;
+  loadingMore: boolean;
+  pageFailed: boolean;
+  onEndReached?: () => void;
 }
 
 function resultKey(item: BookstoreSearchItem) {
@@ -64,47 +60,138 @@ function resultKey(item: BookstoreSearchItem) {
 export function BookstoreSearchResults({
   items,
   onOpen,
-  nextPages,
-  onLoadMore,
+  loadingMore,
+  pageFailed,
+  onEndReached,
 }: BookstoreSearchResultsProps) {
   const theme = useAppTheme();
+  // 只允许用户向列表尾部滚动时取一批，首屏布局、回弹和追加引起的尺寸变化不触发。
+  // 起点放 state 而不是 ref：回调要交给 SwiftUI modifier，渲染期读 ref 会触发 react-hooks/refs。
+  const [startOffset, setStartOffset] = useState<number | null>(null);
+  const geometry = useScrollGeometryChange(({ contentOffsetY, contentHeight, containerHeight }) => {
+    if (startOffset === null || contentOffsetY <= startOffset + 8) return;
+    if (contentHeight - contentOffsetY - containerHeight <= containerHeight * 0.5) {
+      setStartOffset(null);
+      onEndReached?.();
+    }
+  });
+
+  const handleScrollPhaseChange = useCallback<Parameters<typeof onScrollPhaseChange>[0]>(
+    (phase, { contentOffsetY }) => {
+      if (phase === 'interacting' && onEndReached) setStartOffset(contentOffsetY);
+      if (phase === 'idle' || phase === 'tracking') setStartOffset(null);
+    },
+    [onEndReached],
+  );
+
+  // iOS 18 以前没有滚动几何回调，将上滑手势与最后一行进入屏幕配对。
+  const legacyLoad = IOS_MAJOR_VERSION < 18 ? onEndReached : undefined;
+  const lastKey = IOS_MAJOR_VERSION < 18 ? items[items.length - 1]?.key : undefined;
+  const touchStart = useRef<number | null>(null);
+  const swipedUp = useRef(false);
+  const visibleKey = useRef<string | null>(null);
+  const checkEnd = useCallback(() => {
+    if (swipedUp.current && visibleKey.current === lastKey) {
+      swipedUp.current = false;
+      legacyLoad?.();
+    }
+  }, [lastKey, legacyLoad]);
+  const onLastRowVisibility = useCallback(
+    (visible: boolean) => {
+      if (!lastKey) return;
+      if (visible) {
+        visibleKey.current = lastKey;
+        checkEnd();
+      } else if (visibleKey.current === lastKey) {
+        visibleKey.current = null;
+      }
+    },
+    [checkEnd, lastKey],
+  );
   const renderRow = useCallback(
-    ({ item }: { item: BookstoreSearchItem }) => <ResultRow item={item} onOpen={onOpen} />,
-    [onOpen],
+    ({ item }: { item: BookstoreSearchItem }) => (
+      <ResultRow
+        item={item}
+        onOpen={onOpen}
+        onVisibilityChange={item.key === lastKey ? onLastRowVisibility : undefined}
+      />
+    ),
+    [lastKey, onLastRowVisibility, onOpen],
   );
 
   return (
-    <Host
+    <View
       style={{
         flex: 1,
         marginHorizontal: -theme.layout.screenPadding,
         marginTop: theme.spacing.sm,
       }}
-      colorScheme={theme.scheme}
-      seedColor={theme.colors.accent}
+      onTouchStart={
+        legacyLoad
+          ? (event) => {
+              touchStart.current = event.nativeEvent.pageY;
+              swipedUp.current = false;
+            }
+          : undefined
+      }
+      onTouchMove={
+        legacyLoad
+          ? (event) => {
+              const start = touchStart.current;
+              if (start === null || start - event.nativeEvent.pageY < 8) return;
+              touchStart.current = null;
+              swipedUp.current = true;
+              checkEnd();
+            }
+          : undefined
+      }
     >
-      <List
-        modifiers={[
-          listStyle('plain'),
-          scrollContentBackground('hidden'),
-          scrollDismissesKeyboard('immediately'),
-        ]}
-      >
-        <List.ForEach data={items} keyExtractor={resultKey}>
-          {renderRow}
-        </List.ForEach>
-        {nextPages ? <Pagination pages={nextPages} onLoadMore={onLoadMore} /> : null}
-      </List>
-    </Host>
+      <Host style={{ flex: 1 }} colorScheme={theme.scheme} seedColor={theme.colors.accent}>
+        <List
+          modifiers={[
+            listStyle('plain'),
+            scrollContentBackground('hidden'),
+            scrollDismissesKeyboard('immediately'),
+            onScrollPhaseChange(handleScrollPhaseChange),
+            ...(geometry ? [geometry] : []),
+          ]}
+        >
+          <List.ForEach data={items} keyExtractor={resultKey}>
+            {renderRow}
+          </List.ForEach>
+          {loadingMore ? (
+            <ProgressView
+              modifiers={[
+                frame({ maxWidth: Infinity }),
+                listRowBackground(theme.colors.background),
+                accessibilityLabel('正在加载更多搜索结果'),
+              ]}
+            />
+          ) : pageFailed ? (
+            <Text
+              modifiers={[
+                font({ textStyle: 'footnote' }),
+                foregroundStyle(theme.colors.secondaryLabel),
+                listRowBackground(theme.colors.background),
+              ]}
+            >
+              部分书源加载失败，继续上滑可重试
+            </Text>
+          ) : null}
+        </List>
+      </Host>
+    </View>
   );
 }
 
 function ResultRow({
   item,
   onOpen,
+  onVisibilityChange,
 }: {
   item: BookstoreSearchItem;
   onOpen: BookstoreSearchResultsProps['onOpen'];
+  onVisibilityChange?: (visible: boolean) => void;
 }) {
   const theme = useAppTheme();
   const { colors, layout, spacing } = theme;
@@ -120,8 +207,12 @@ function ResultRow({
 
   return (
     <Button
+      key={onVisibilityChange ? item.key : undefined}
       onPress={() => onOpen(item)}
       modifiers={[
+        ...(onVisibilityChange
+          ? [onAppear(() => onVisibilityChange(true)), onDisappear(() => onVisibilityChange(false))]
+          : []),
         buttonStyle('plain'),
         disabled(!hasRuleBookUrl(book)),
         listRowBackground(colors.background),
@@ -172,68 +263,5 @@ function ResultRow({
         </VStack>
       </HStack>
     </Button>
-  );
-}
-
-/** 书源不再分组，翻页统一放在列表末尾。只有一个书源时可直接加载。 */
-function Pagination({
-  pages,
-  onLoadMore,
-}: {
-  pages: readonly NextPage[];
-  onLoadMore: BookstoreSearchResultsProps['onLoadMore'];
-}) {
-  const { colors, spacing } = useAppTheme();
-  const loading = pages.find((entry) => entry.loading);
-  const failed = pages.find((entry) => entry.error);
-  const first = pages[0];
-
-  if (!first) {
-    return (
-      <Text modifiers={[font({ textStyle: 'footnote' }), foregroundStyle(colors.secondaryLabel)]}>
-        已加载全部结果
-      </Text>
-    );
-  }
-
-  if (loading) {
-    return (
-      <HStack spacing={spacing.sm}>
-        <ProgressView />
-        <Text>{`正在加载 ${loading.group.sourceName} 第 ${loading.page} 页`}</Text>
-      </HStack>
-    );
-  }
-
-  return (
-    <VStack alignment="leading" spacing={spacing.xs}>
-      {failed ? (
-        <Text
-          modifiers={[
-            font({ textStyle: 'footnote' }),
-            foregroundStyle(colors.danger),
-            lineLimit(2),
-          ]}
-        >
-          {`${failed.group.sourceName} 加载失败 · ${failed.error}`}
-        </Text>
-      ) : null}
-      {pages.length === 1 ? (
-        <Button
-          label={`${first.error ? '重试' : '加载更多'}（第 ${first.page} 页）`}
-          onPress={() => onLoadMore(first.group)}
-        />
-      ) : (
-        <Menu label="加载更多" systemImage="chevron.down">
-          {pages.map(({ group, page, error }) => (
-            <Button
-              key={group.sourceId}
-              label={`${group.sourceName} · ${error ? '重试' : ''}第 ${page} 页`}
-              onPress={() => onLoadMore(group)}
-            />
-          ))}
-        </Menu>
-      )}
-    </VStack>
   );
 }

@@ -4,7 +4,10 @@ import { encodeQueryValue, escapeEncode } from '../network/charset';
 import { resolveRuleUrl, resolveUrl } from '../network/url';
 import { isWebViewEnabled, parseWebViewDelay } from '../network/webView';
 import { formatIntro } from '../legado-js/htmlFormat';
+import { collectJsStringContentRanges } from '../legado-js/jsScanner';
 import {
+  findTemplateEnd,
+  InvalidRequestHeaderError,
   isEscapeCharset,
   looksLikeUrl,
   readOptionBody,
@@ -135,6 +138,72 @@ export function hasRuleBookUrl(
   book: SourceSearchBook,
 ): book is SourceSearchBook & { bookUrl: string } {
   return Boolean(book.bookUrl) && book.bookUrlFromRule !== false;
+}
+
+function expressionReferencesPage(expression: string): boolean {
+  if (!expression.includes('page')) {
+    return false;
+  }
+
+  const strings = collectJsStringContentRanges(expression);
+  for (const match of expression.matchAll(/\bpage\b/g)) {
+    const { index } = match;
+    if (strings.some(({ start, end }) => start <= index && index < end)) {
+      continue;
+    }
+
+    // 跳过对象字段名，保留 {page}、{page: page} 和三元表达式中的页码引用。
+    if (
+      /[{,]\s*$/.test(expression.slice(0, index)) &&
+      /^\s*:/.test(expression.slice(index + match[0].length))
+    ) {
+      continue;
+    }
+
+    return true;
+  }
+  return false;
+}
+
+function hasPageTemplate(template: string): boolean {
+  let open = template.indexOf('{{');
+  while (open >= 0) {
+    const close = findTemplateEnd(template, open);
+    if (close < 0) {
+      break;
+    }
+    if (expressionReferencesPage(template.slice(open + 2, close))) {
+      return true;
+    }
+    open = template.indexOf('{{', close + 2);
+  }
+  return false;
+}
+
+/** 普通搜索地址不会自动追加页码。只对页码模板、页码区间或使用 page 的脚本尝试翻页。 */
+export function supportsSearchPagination(searchUrl: string, headerText: string): boolean {
+  if (/<[^<>]*,[^<>]*>/.test(searchUrl)) {
+    return true;
+  }
+
+  const scriptUsesPage = [searchUrl, headerText].some((rule) =>
+    /(?:@js:|<js>|["']?(?:js|bodyJs)["']?\s*:)[\s\S]*\bpage\b/i.test(rule),
+  );
+  if (scriptUsesPage || !searchUrl.includes('{{')) {
+    return scriptUsesPage;
+  }
+
+  // 与请求构造一致，先还原 POST body 中的转义引号，再定位嵌套表达式的结束位置。
+  try {
+    const { url, options } = splitUrlOptions(searchUrl);
+    return hasPageTemplate(url) || hasPageTemplate(readOptionBody(options) ?? '');
+  } catch (error) {
+    if (!(error instanceof InvalidRequestHeaderError)) {
+      throw error;
+    }
+    // 动态选项在脚本求值前可能无法解析，分页检测不应让已有的搜索结果失效。
+    return hasPageTemplate(searchUrl);
+  }
 }
 
 /**

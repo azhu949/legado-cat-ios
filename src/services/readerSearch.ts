@@ -18,6 +18,8 @@ const BUBBLE_MARKER = /\{\{[^}]*\}\}/g;
 
 export interface ChapterSearchSnippet {
   excerpt: string;
+  /** 命中在摘要内的位置，包含可能的前置省略号 */
+  matchStart: number;
   /** 命中位置在清理后正文中的字符偏移 */
   offset: number;
 }
@@ -46,13 +48,17 @@ interface CachedChapterRow {
   content: string;
 }
 
-function buildExcerpt(text: string, offset: number, length: number): string {
+function buildSnippet(text: string, offset: number, length: number): ChapterSearchSnippet {
   const start = Math.max(0, offset - EXCERPT_RADIUS);
   const end = Math.min(text.length, offset + length + EXCERPT_RADIUS);
   const prefix = start > 0 ? '…' : '';
   const suffix = end < text.length ? '…' : '';
 
-  return `${prefix}${text.slice(start, end)}${suffix}`;
+  return {
+    excerpt: `${prefix}${text.slice(start, end)}${suffix}`,
+    offset,
+    matchStart: offset - start + prefix.length,
+  };
 }
 
 export async function searchCachedChapterContents(
@@ -104,7 +110,7 @@ export async function searchCachedChapterContents(
         chapterTotal += 1;
 
         if (snippets.length < SNIPPETS_PER_CHAPTER && snippetBudget > 0) {
-          snippets.push({ excerpt: buildExcerpt(text, offset, trimmed.length), offset });
+          snippets.push(buildSnippet(text, offset, trimmed.length));
           snippetBudget -= 1;
         }
 

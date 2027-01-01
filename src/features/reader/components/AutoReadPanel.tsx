@@ -9,14 +9,19 @@ import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { AppText } from '@/components/ui/AppText';
 import {
-  ReaderPanelSlider,
   ReaderSegmentedControl,
   SettingsGroup,
   SettingsRow,
+  SettingsSegmentedRow,
+  SettingsSliderRow,
+  useReaderPanelColors,
   type ReaderPanelColors,
 } from '@/features/reader/components/ReaderSettingsControls';
+import {
+  ReaderSettingsSheet,
+  useReaderSettingsPages,
+} from '@/features/reader/components/ReaderSettingsSheet';
 import {
   AUTO_READ_MODE_LABELS,
   AUTO_READ_MODE_ORDER,
@@ -24,10 +29,12 @@ import {
   SLEEP_TIMER_OPTIONS,
   type AutoReadMode,
 } from '@/stores/readerSettingsStore';
+import type { ReaderPalette } from '@/theme/readerTheme';
 
-export interface AutoReadSettingsContentProps {
+interface AutoReadPanelProps {
   visible: boolean;
-  colors: ReaderPanelColors;
+  palette: ReaderPalette;
+  onClose: () => void;
   state: 'off' | 'running' | 'paused';
   mode: AutoReadMode;
   scrolling: boolean;
@@ -61,10 +68,9 @@ function AutoReadSleepTimer({
   sleepMinutes,
   sleepUntil,
   onSleepChange,
-}: Pick<
-  AutoReadSettingsContentProps,
-  'visible' | 'colors' | 'sleepMinutes' | 'sleepUntil' | 'onSleepChange'
->) {
+}: Pick<AutoReadPanelProps, 'visible' | 'sleepMinutes' | 'sleepUntil' | 'onSleepChange'> & {
+  colors: ReaderPanelColors;
+}) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -80,26 +86,22 @@ function AutoReadSleepTimer({
     sleepUntil === null ? 0 : Math.max(0, Math.ceil((sleepUntil - now) / 60_000));
 
   return (
-    <View style={styles.row}>
-      <AppText variant="callout" style={{ color: colors.text }}>
-        {sleepUntil === null ? '定时停止' : `剩余 ${remainingMinutes} 分`}
-      </AppText>
-      <ReaderSegmentedControl
-        style={styles.timer}
-        colors={colors}
-        options={TIMER_SEGMENTS}
-        value={sleepMinutes}
-        onChange={onSleepChange}
-        accessibilityLabel="定时停止自动阅读和朗读"
-      />
-    </View>
+    <SettingsSegmentedRow
+      stacked
+      colors={colors}
+      label={sleepUntil === null ? '定时停止' : `定时停止 · 剩余 ${remainingMinutes} 分`}
+      options={TIMER_SEGMENTS}
+      value={sleepMinutes}
+      onChange={onSleepChange}
+      accessibilityLabel="定时停止自动阅读和朗读"
+    />
   );
 }
 
-/** 自动阅读设置页内容。 */
-export function AutoReadSettingsContent({
+export function AutoReadPanel({
   visible,
-  colors,
+  palette,
+  onClose,
   state,
   mode,
   scrolling,
@@ -111,47 +113,62 @@ export function AutoReadSettingsContent({
   onModeChange,
   onSecondsChange,
   onSleepChange,
-}: AutoReadSettingsContentProps) {
-  const paused = state === 'paused';
+}: AutoReadPanelProps) {
+  const colors = useReaderPanelColors(palette, 'tts');
+  const { navigation } = useReaderSettingsPages(visible, 'autoRead');
+  // 原生弹窗退场时保留最后一组操作，避免启动或退出后按钮在动画中切换。
+  const [panelState, setPanelState] = useState<AutoReadPanelProps['state'] | null>(null);
+  if (visible && panelState !== state) setPanelState(state);
+  if (panelState === null) return null;
+
+  const paused = panelState === 'paused';
   const intervalLabel = scrolling ? '滚动一屏' : '翻页间隔';
 
   return (
-    <View style={styles.content}>
-      <ReaderSegmentedControl
-        colors={colors}
-        options={MODE_SEGMENTS}
-        value={mode}
-        onChange={onModeChange}
-        accessibilityLabel="自动阅读方式"
-      />
-
-      <View style={styles.row}>
-        <AppText variant="callout" style={{ color: colors.text }}>
-          {intervalLabel}
-        </AppText>
-        <ReaderPanelSlider
+    <ReaderSettingsSheet
+      visible={visible}
+      palette={palette}
+      colors={colors}
+      presentation="native"
+      title="自动阅读"
+      closeLabel="关闭自动阅读设置"
+      onClose={onClose}
+      onDismiss={() => setPanelState(null)}
+      pageKey="autoRead"
+      layout="sections"
+      navigation={navigation}
+      sectionBar={
+        <ReaderSegmentedControl
           colors={colors}
+          options={MODE_SEGMENTS}
+          value={mode}
+          onChange={onModeChange}
+          accessibilityLabel="自动阅读方式"
+        />
+      }
+    >
+      <SettingsGroup colors={colors}>
+        <SettingsSliderRow
+          colors={colors}
+          label={intervalLabel}
+          valueText={`${seconds} 秒`}
           accessibilityLabel={`${intervalLabel}（秒）`}
           value={seconds}
           {...AUTO_READ_SECONDS_RANGE}
           onPreview={onSecondsChange}
           onCommit={onSecondsChange}
         />
-        <AppText variant="callout" style={[styles.seconds, { color: colors.secondary }]}>
-          {seconds} 秒
-        </AppText>
-      </View>
+        <AutoReadSleepTimer
+          key={sleepUntil}
+          visible={visible}
+          colors={colors}
+          sleepMinutes={sleepMinutes}
+          sleepUntil={sleepUntil}
+          onSleepChange={onSleepChange}
+        />
+      </SettingsGroup>
 
-      <AutoReadSleepTimer
-        key={visible ? sleepUntil : null}
-        visible={visible}
-        colors={colors}
-        sleepMinutes={sleepMinutes}
-        sleepUntil={sleepUntil}
-        onSleepChange={onSleepChange}
-      />
-
-      {state === 'off' ? (
+      {panelState === 'off' ? (
         <SettingsGroup colors={colors}>
           <SettingsRow
             colors={colors}
@@ -162,8 +179,8 @@ export function AutoReadSettingsContent({
           />
         </SettingsGroup>
       ) : (
-        <View style={styles.row}>
-          <View style={styles.pauseAction}>
+        <View style={styles.actions}>
+          <View style={styles.action}>
             <SettingsGroup colors={colors}>
               <SettingsRow
                 colors={colors}
@@ -181,7 +198,7 @@ export function AutoReadSettingsContent({
               />
             </SettingsGroup>
           </View>
-          <View style={styles.exitAction}>
+          <View style={styles.action}>
             <SettingsGroup colors={colors}>
               <SettingsRow
                 colors={colors}
@@ -194,32 +211,17 @@ export function AutoReadSettingsContent({
           </View>
         </View>
       )}
-    </View>
+    </ReaderSettingsSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    gap: 10,
-  },
-  row: {
+  actions: {
     flexDirection: 'row',
-    alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 10,
-    minHeight: 44,
   },
-  seconds: {
-    minWidth: 44,
-    textAlign: 'right',
-    fontVariant: ['tabular-nums'],
-  },
-  timer: {
-    flex: 1,
-  },
-  pauseAction: {
-    flex: 2,
-  },
-  exitAction: {
-    flex: 3,
+  action: {
+    flexGrow: 1,
   },
 });

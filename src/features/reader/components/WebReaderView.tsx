@@ -125,6 +125,8 @@ export interface WebTurnInfo {
 export interface ReaderSearchMatch {
   block: number;
   offset: number;
+  /** 此处命中在摘要内的位置，区别于段落内的 offset */
+  matchStart: number;
   excerpt: string;
 }
 
@@ -190,7 +192,7 @@ interface ReaderWebStyle {
   lineHeight: number;
   paddingHorizontal: number;
   paperInsets?: EdgeInsets;
-  /** 非仿真模式的自动阅读页脚在滚动/分页视口外占用的高度。 */
+  /** 自动阅读页脚在滚动视口外占用的高度。 */
   footerSpace: number;
   reportTurns: boolean;
   paragraphSpacing: number;
@@ -208,7 +210,6 @@ interface ReaderWebStyle {
   titleWeight: number;
   /** 朗读高亮的文字颜色 */
   ttsText: string;
-  mode: WebPageTurnMode;
 }
 
 export interface WebReaderHandle {
@@ -263,9 +264,9 @@ interface WebReaderViewProps {
   fontSize: number;
   lineHeight: number;
   paddingHorizontal: number;
-  /** 整屏卷页时，正文避开系统安全区、页眉与页脚的距离。 */
+  /** 分页时，正文避开系统安全区、页眉与页脚的距离。 */
   paperInsets?: EdgeInsets;
-  /** 非仿真模式在 WebView 内为自动阅读页脚及底边留出的高度。 */
+  /** 滚动模式在 WebView 内为自动阅读页脚及底边留出的高度。 */
   footerSpace: number;
   /** null 表示隐藏对应区域。分页尚未完成时进度为空字符串，仍显示时间与电量。 */
   headerTitle: string | null;
@@ -410,7 +411,6 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
 ) {
   const webRef = useRef<ComponentRef<typeof WebView>>(null);
   const readyRef = useRef(false);
-  const sentContentRef = useRef<string | null>(null);
 
   const html = useMemo(
     () => buildBlocksHtml(title, blocks, { titleImgUrl, reviewImg, reviewCounts, reviewParaData }),
@@ -444,7 +444,6 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       titleScale,
       titleWeight,
       ttsText: ttsColor,
-      mode,
     }),
     [
       fontFamily,
@@ -466,7 +465,6 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       titleScale,
       titleWeight,
       ttsColor,
-      mode,
     ],
   );
 
@@ -477,12 +475,11 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
     startPage,
     startRatio,
     key: contentKey,
+    style,
     mode,
     layout: layoutMode,
   });
-  const styleRef = useRef(style);
-  /** 已注入正文 HTML，替换规则变化后正文内容不同也要重新注入 */
-  const sentHtmlRef = useRef<string | null>(null);
+  const sentContentRef = useRef<typeof contentRef.current | null>(null);
   /** Web 端当前页与滚动比例，仅内容更新（如替换规则变化）时用来保留位置 */
   const livePositionRef = useRef<{ page: number; ratio: number }>({ page: 0, ratio: 0 });
 
@@ -494,10 +491,10 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       startPage,
       startRatio,
       key: contentKey,
+      style,
       mode,
       layout: layoutMode,
     };
-    styleRef.current = style;
   }, [chapterKey, contentKey, html, layoutMode, mode, startPage, startRatio, style, textLength]);
 
   const inject = useCallback((script: string) => {
@@ -882,43 +879,34 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
           ratio,
           // 内容更新（保留位置）时不做入场动画，避免原地闪一下
           animateIn: !keepPosition,
-          style: styleRef.current,
+          style: current.style,
           mode: current.mode,
         })}); true;`,
       );
 
-      sentContentRef.current = current.key;
-      sentHtmlRef.current = current.html;
+      sentContentRef.current = current;
     },
     [inject],
   );
 
   useEffect(() => {
-    const sameKey = sentContentRef.current === contentKey;
-
-    if (sameKey && sentHtmlRef.current === html) {
+    if (!readyRef.current) return;
+    const sent = sentContentRef.current;
+    const sameKey = sent?.key === contentKey;
+    // 换章、切换布局或替换正文时，setContent 已带上最新样式和翻页模式。
+    if (!sameKey || sent.html !== html) {
+      sendContent({ keepPosition: sameKey });
       return;
     }
 
-    sendContent({ keepPosition: sameKey });
-  }, [contentKey, html, sendContent]);
-
-  // 样式与模式只在正文已注入后单独下发，避免重复排版
-  useEffect(() => {
-    if (!readyRef.current || sentContentRef.current === null) {
-      return;
+    if (sent.style !== style) {
+      inject(`window.__reader.setStyle(${toScriptArgument(style)}); true;`);
     }
-
-    inject(`window.__reader.setStyle(${toScriptArgument(style)}); true;`);
-  }, [inject, style]);
-
-  useEffect(() => {
-    if (!readyRef.current || sentContentRef.current === null) {
-      return;
+    if (sent.mode !== mode) {
+      inject(`window.__reader.setMode(${toScriptArgument(mode)}); true;`);
     }
-
-    inject(`window.__reader.setMode(${toScriptArgument(mode)}); true;`);
-  }, [inject, mode]);
+    sentContentRef.current = contentRef.current;
+  }, [contentKey, html, inject, mode, sendContent, style]);
 
   const handleMessage = useCallback(
     (event: WebViewMessageEvent) => {
@@ -986,7 +974,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
       if (type === 'boundary') {
         const requestId = payload.requestId;
         const cancel = () => {
-          if (typeof requestId === 'number' && sentContentRef.current === contentKey) {
+          if (typeof requestId === 'number' && sentContentRef.current?.key === contentKey) {
             inject(
               `window.__reader.cancelBoundary(${toScriptArgument(contentKey)}, ${requestId}); true;`,
             );
@@ -1020,6 +1008,7 @@ export const WebReaderView = forwardRef<WebReaderHandle, WebReaderViewProps>(fun
               return {
                 block: typeof record.block === 'number' ? record.block : -1,
                 offset: typeof record.offset === 'number' ? record.offset : 0,
+                matchStart: typeof record.matchStart === 'number' ? record.matchStart : 0,
                 excerpt: typeof record.excerpt === 'string' ? record.excerpt : '',
               };
             })

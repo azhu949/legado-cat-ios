@@ -24,6 +24,7 @@ import { ExplorePane } from '@/features/bookstore/ExplorePane';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { previewBookParams } from '@/features/source/previewBook';
 import { useStartupTabReady } from '@/hooks/useStartupSplash';
+import { getNetworkSettings } from '@/services/networkSettings';
 import {
   loadSearchCache,
   mergeCachedSearchGroups,
@@ -50,7 +51,18 @@ const MATCH_OPTIONS: readonly SegmentOption<MatchMode>[] = [
   { value: 'all', label: '全部结果' },
 ];
 
-function buildSearchResult(groups: SourceSearchGroup[], canceled = false): MultiSourceSearchResult {
+interface BookstoreGroup extends SourceSearchGroup {
+  books: (SourceSearchBook & { batch?: number })[];
+  page?: number;
+  lastAttempt?: number;
+  pageFailed?: boolean;
+}
+
+interface BookstoreResult extends MultiSourceSearchResult {
+  groups: BookstoreGroup[];
+}
+
+function buildSearchResult(groups: BookstoreGroup[], canceled = false): BookstoreResult {
   return {
     groups,
     totalBooks: groups.reduce((total, group) => total + group.books.length, 0),
@@ -64,32 +76,34 @@ function searchBookKey(book: SourceSearchBook): string {
   return hasRuleBookUrl(book) ? `url:${book.bookUrl}` : `name:${book.name}|${book.author ?? ''}`;
 }
 
-/** 把新一页的结果追加到已有列表，按详情地址（缺失时按书名 + 作者）去重。 */
-function mergeSearchBooks(
-  existing: readonly SourceSearchBook[],
-  incoming: readonly SourceSearchBook[],
-): { books: SourceSearchBook[]; added: number } {
-  if (incoming.length === 0) {
-    return { books: [...existing], added: 0 };
+/** 同一书源按详情地址（缺失时按书名 + 作者）去重。失败不推进页码，空页和重复页停翻。 */
+function appendSearchPage(
+  group: BookstoreGroup,
+  page: SourceSearchGroup | null,
+  batch: number,
+): BookstoreGroup {
+  if (!page || page.error) {
+    return { ...group, lastAttempt: batch, pageFailed: true };
   }
 
-  const keys = new Set(existing.map(searchBookKey));
-  const books = [...existing];
-  let added = 0;
-
-  incoming.forEach((book) => {
+  const keys = new Set(group.books.map(searchBookKey));
+  const books = [...group.books];
+  for (const book of page.books) {
     const key = searchBookKey(book);
-
-    if (keys.has(key)) {
-      return;
-    }
-
+    if (keys.has(key)) continue;
     keys.add(key);
-    books.push(book);
-    added += 1;
-  });
+    books.push({ ...book, batch });
+  }
 
-  return { books, added };
+  return {
+    ...group,
+    books,
+    canPaginate: books.length > group.books.length,
+    page: (group.page ?? 1) + 1,
+    lastAttempt: batch,
+    pageFailed: false,
+    elapsedMs: group.elapsedMs + page.elapsedMs,
+  };
 }
 
 function matchesKeyword(book: SourceSearchBook, keyword: string, mode: MatchMode): boolean {
@@ -115,18 +129,14 @@ export default function BookstoreScreen() {
   const [mode, setMode] = useState<BookstoreMode>('search');
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const searching = progress !== null;
-  const [result, setResult] = useState<MultiSourceSearchResult | null>(null);
+  const [result, setResult] = useState<BookstoreResult | null>(null);
   /** 本轮搜索命中过缓存，停止时可能仍有尚未刷新的书源。 */
   const [resultFromCache, setResultFromCache] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** 本次结果对应的关键词，输入框后续编辑不影响已出结果的排序。 */
   const [searchedKeyword, setSearchedKeyword] = useState('');
   const [matchMode, setMatchMode] = useState<MatchMode>(DEFAULT_MATCH_MODE);
-  /** 各书源已加载到的页码与「加载更多」状态 */
-  const [sourcePages, setSourcePages] = useState<Record<string, number>>({});
-  const [loadingMoreSources, setLoadingMoreSources] = useState<Record<string, boolean>>({});
-  const [endedSources, setEndedSources] = useState<Record<string, boolean>>({});
-  const [loadMoreErrors, setLoadMoreErrors] = useState<Record<string, string>>({});
+  const [loadingMore, setLoadingMore] = useState(false);
   /** 开始、停止或退出搜索时递增，忽略上一轮的进度、结果与分页响应。 */
   const searchTokenRef = useRef(0);
   const searchControllerRef = useRef<AbortController | null>(null);
@@ -179,10 +189,7 @@ export default function BookstoreScreen() {
       const token = searchTokenRef.current;
       const controller = new AbortController();
       searchControllerRef.current = controller;
-      setSourcePages({});
-      setLoadingMoreSources({});
-      setEndedSources({});
-      setLoadMoreErrors({});
+      setLoadingMore(false);
       setResult(null);
       setResultFromCache(false);
       setError(null);
@@ -298,7 +305,7 @@ export default function BookstoreScreen() {
     void runSearch(value);
   };
 
-  /** 停止后保留当前结果（含缓存）和匹配方式，允许继续查看与手动翻页。 */
+  /** 停止后保留当前结果（含缓存）和匹配方式，滚动不再发起请求。 */
   const handleStopSearch = useCallback(() => {
     if (!searchControllerRef.current) {
       return;
@@ -320,19 +327,16 @@ export default function BookstoreScreen() {
     setResultFromCache(false);
     setError(null);
     setMatchMode(DEFAULT_MATCH_MODE);
-    setSourcePages({});
-    setLoadingMoreSources({});
-    setEndedSources({});
-    setLoadMoreErrors({});
+    setLoadingMore(false);
   }, [invalidateSearch]);
 
   const canCancelSearch = searching || result !== null || error !== null || query.trim().length > 0;
 
   // 不跨书源合并，同一本书在不同来源可以有不同的最新章节和详情地址。
-  const { matches, matchedSources } = useMemo(() => {
+  const { matches, nextSources } = useMemo(() => {
     const keyword = normalizeSearchText(searchedKeyword);
-    const items: (BookstoreSearchItem & { score: number })[] = [];
-    const sources: SourceSearchGroup[] = [];
+    const items: (BookstoreSearchItem & { score: number; batch: number })[] = [];
+    const sources: BookstoreGroup[] = [];
 
     for (const group of result?.groups ?? []) {
       const start = items.length;
@@ -343,17 +347,21 @@ export default function BookstoreScreen() {
             sourceId: group.sourceId,
             sourceName: group.sourceName,
             book,
+            batch: book.batch ?? 0,
             score: scoreBookMatch(book, searchedKeyword),
           });
         }
       });
-      if (items.length > start) {
+      if (items.length > start && group.canPaginate && !group.error) {
         sources.push(group);
       }
     }
 
-    items.sort((left, right) => right.score - left.score);
-    return { matches: items, matchedSources: sources };
+    // 仅在同一批内按相关度排序，翻页时不移动已经显示的书。
+    items.sort((left, right) => left.batch - right.batch || right.score - left.score);
+    // 多个书源轮流翻页，慢源或失败的书源不会一直占用下一批名额。
+    sources.sort((left, right) => (left.lastAttempt ?? 0) - (right.lastAttempt ?? 0));
+    return { matches: items, nextSources: sources };
   }, [matchMode, result, searchedKeyword]);
 
   const hasBooks = result !== null && result.totalBooks > 0;
@@ -396,96 +404,49 @@ export default function BookstoreScreen() {
     [router],
   );
 
-  const loadMoreForSource = useCallback(
-    async (group: SourceSearchGroup) => {
-      const sourceId = group.sourceId;
-      const keyword = searchedKeyword;
+  const canLoadMore =
+    mode === 'search' && !searching && !result?.canceled && nextSources.length > 0;
 
-      if (searching || !keyword || loadingMoreSources[sourceId] || endedSources[sourceId]) {
-        return;
-      }
+  const loadNextBatch = useCallback(async () => {
+    // 原生列表可能在同一帧多次报告触底，用同步锁挡住重复请求。
+    if (!canLoadMore || !result || loadingMore || searchControllerRef.current) return;
 
-      const token = searchTokenRef.current;
-      const page = (sourcePages[sourceId] ?? 1) + 1;
+    const controller = new AbortController();
+    searchControllerRef.current = controller;
+    setLoadingMore(true);
 
-      setLoadingMoreSources((previous) => ({ ...previous, [sourceId]: true }));
-      setLoadMoreErrors((previous) => {
-        const next = { ...previous };
-        delete next[sourceId];
-        return next;
-      });
+    try {
+      // 一次上滑只请求一小批书源，每个书源只翻一页。
+      const limit = Math.min(4, getNetworkSettings().searchConcurrency);
+      let batch = result.groups.reduce((max, group) => Math.max(max, group.lastAttempt ?? 0), 0);
+      await Promise.all(
+        nextSources.slice(0, limit).map(async (group) => {
+          const page = await searchSourcePage(
+            group.sourceId,
+            searchedKeyword,
+            (group.page ?? 1) + 1,
+            controller.signal,
+          ).catch(() => null);
+          if (controller.signal.aborted) return;
 
-      try {
-        const pageResult = await searchSourcePage(sourceId, keyword, page);
-
-        if (token !== searchTokenRef.current) {
-          return;
-        }
-
-        if (pageResult.error) {
-          setLoadMoreErrors((previous) => ({
-            ...previous,
-            [sourceId]: pageResult.error ?? '加载失败',
-          }));
-          return;
-        }
-
-        const merged = mergeSearchBooks(group.books, pageResult.books);
-
-        if (merged.added === 0) {
-          setEndedSources((previous) => ({ ...previous, [sourceId]: true }));
-          return;
-        }
-
-        setSourcePages((previous) => ({ ...previous, [sourceId]: page }));
-        setResult((previous) => {
-          if (!previous) {
-            return previous;
-          }
-
-          return buildSearchResult(
-            previous.groups.map((item) =>
-              item.sourceId === sourceId
-                ? {
-                    ...item,
-                    books: merged.books,
-                    elapsedMs: item.elapsedMs + pageResult.elapsedMs,
-                  }
-                : item,
-            ),
-            previous.canceled,
-          );
-        });
-      } catch (error) {
-        if (token === searchTokenRef.current) {
-          setLoadMoreErrors((previous) => ({
-            ...previous,
-            [sourceId]: getErrorMessage(error),
-          }));
-        }
-      } finally {
-        if (token === searchTokenRef.current) {
-          setLoadingMoreSources((previous) => {
-            const next = { ...previous };
-            delete next[sourceId];
-            return next;
+          // 各书源独立追加，先返回的书不必等慢源，也不会被后返回的结果挤到下面。
+          batch += 1;
+          const updated = appendSearchPage(group, page, batch);
+          setResult((current) => {
+            if (!current || controller.signal.aborted) return current;
+            return buildSearchResult(
+              current.groups.map((item) => (item.sourceId === group.sourceId ? updated : item)),
+            );
           });
-        }
+        }),
+      );
+    } finally {
+      if (searchControllerRef.current === controller) {
+        searchControllerRef.current = null;
+        setLoadingMore(false);
       }
-    },
-    [endedSources, loadingMoreSources, searchedKeyword, searching, sourcePages],
-  );
-
-  const nextPages = searching
-    ? null
-    : matchedSources
-        .filter((group) => !endedSources[group.sourceId])
-        .map((group) => ({
-          group,
-          page: (sourcePages[group.sourceId] ?? 1) + 1,
-          loading: loadingMoreSources[group.sourceId] === true,
-          error: loadMoreErrors[group.sourceId],
-        }));
+    }
+  }, [canLoadMore, loadingMore, nextSources, result, searchedKeyword]);
 
   return (
     <Screen>
@@ -598,8 +559,9 @@ export default function BookstoreScreen() {
               key={matchMode}
               items={matches}
               onOpen={openPreview}
-              nextPages={nextPages}
-              onLoadMore={loadMoreForSource}
+              loadingMore={loadingMore}
+              pageFailed={nextSources.some((group) => group.pageFailed)}
+              onEndReached={canLoadMore && !loadingMore ? loadNextBatch : undefined}
             />
           )
         ) : (

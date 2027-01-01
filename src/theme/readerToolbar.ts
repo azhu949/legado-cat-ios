@@ -44,6 +44,11 @@ export const READER_TOP_TOOLBAR_DEFAULT: readonly ReaderTopToolbarAction[] =
 export const READER_BOTTOM_TOOLBAR_DEFAULT: readonly ReaderBottomToolbarAction[] =
   READER_BOTTOM_TOOLBAR_ACTIONS;
 
+/** 换源在在线书顶栏单独显示，其他操作按用户保存的顺序放入「更多」。 */
+export function getReaderMoreActions(actions: readonly ReaderTopToolbarAction[]) {
+  return actions.filter((action) => action !== 'switchSource');
+}
+
 export function isReaderTopToolbarAction(value: unknown): value is ReaderTopToolbarAction {
   return (
     typeof value === 'string' && (READER_TOP_TOOLBAR_ACTIONS as readonly string[]).includes(value)

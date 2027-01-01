@@ -845,7 +845,8 @@ body {
     startX: 0,
     startY: 0,
     startTime: 0,
-    horizontal: false,
+    // 横滑开始后沿用当时的动画，直到落页或回弹。
+    dragMode: null,
     moved: false,
     activeTurn: null,
     ignoreTouch: false,
@@ -1761,7 +1762,7 @@ body {
 
   function previewChapter(contentKey, direction, html) {
     if (contentKey !== state.contentKey || direction !== previewDirection ||
-        state.activeTurn || state.mode !== 'simulation' || !state.horizontal ||
+        state.activeTurn || state.dragMode !== 'simulation' ||
         direction * state.rawDrag >= 0 || chapterPaper) return;
 
     var content = html + '<div class="track-end"></div>';
@@ -1876,6 +1877,7 @@ body {
     clearChapterPaper();
     state.page = clamp(page, 0, state.total - 1);
     state.drag = 0;
+    state.dragMode = null;
     state.activeTurn = null;
     placeBase(state.page, false);
     placeLeaf(state.page, 0, false);
@@ -1887,7 +1889,7 @@ body {
   }
 
   function renderDuringDrag(offset) {
-    if (state.mode === 'slide') {
+    if (state.dragMode === 'slide') {
       leaf.style.display = 'none';
       track.style.transition = 'none';
       track.style.transform =
@@ -1898,7 +1900,7 @@ body {
     var direction = offset <= 0 ? 1 : -1;
     var target = clamp(state.page + direction, 0, state.total - 1);
 
-    if (state.mode === 'simulation') {
+    if (state.dragMode === 'simulation') {
       var progress = Math.abs(offset) / state.width;
       updateTurn(progress, direction, dragInclination());
       postTurn('drag', direction, progress);
@@ -1933,7 +1935,7 @@ body {
   }
 
   function animateTurn(direction, autoAnimation, inclination, velocity) {
-    var mode = autoAnimation || state.mode;
+    var mode = autoAnimation || state.dragMode || state.mode;
     var target = state.page + direction;
     // 每次翻页单独标识，跳页或重排后，同章旧回调也不能提交页码。
     state.pinLastPage = false;
@@ -1998,20 +2000,21 @@ body {
     // 动画期间忽略的触摸被系统取消时，不打断已经松手的翻页。
     if (state.activeTurn) return;
 
-    if (SETTLE_MS <= 0 || (state.mode === 'simulation' && !state.drag)) {
+    var mode = state.dragMode || state.mode;
+    if (SETTLE_MS <= 0 || (mode === 'simulation' && !state.drag)) {
       settle(state.page);
       return;
     }
 
     var rebound = { target: state.page, user: false };
     state.activeTurn = rebound;
-    if (state.mode === 'simulation') {
+    if (mode === 'simulation') {
       settleCurl(rebound, state.drag < 0 ? 1 : -1, 0, dragInclination(), velocity || 0, function () {
         settle(rebound.target);
       });
       return;
     }
-    if (state.mode === 'slide') {
+    if (mode === 'slide') {
       placeBase(state.page, true);
     } else {
       if (state.drag > 0) {
@@ -2033,6 +2036,7 @@ body {
     var id = ++boundarySequence;
     state.activeTurn = {
       boundary: id, target: state.page, user: false, direction: direction,
+      mode: state.dragMode || state.mode,
       inclination: inclination, velocity: velocity || 0
     };
     post({ type: 'boundary', direction: direction, requestId: id });
@@ -2044,6 +2048,7 @@ body {
     clearPendingTap();
     state.activeTurn = null;
     if (pending.refresh) {
+      pending.refresh.mode = state.mode;
       window.__reader.setContent(pending.refresh);
       return;
     }
@@ -2161,6 +2166,8 @@ body {
       items.push({
         block: match.block,
         offset: match.offset,
+        // 截断左侧时，摘要以一个省略号开头。
+        matchStart: Math.min(match.offset, SEARCH_EXCERPT_RADIUS + 1),
         excerpt: match.excerpt
       });
     }
@@ -3088,7 +3095,7 @@ body {
     state.startY = touch.clientY;
     state.touchY = touch.clientY;
     state.startTime = Date.now();
-    state.horizontal = false;
+    state.dragMode = null;
     state.moved = false;
     state.drag = 0;
     state.rawDrag = 0;
@@ -3183,11 +3190,11 @@ body {
       return;
     }
 
-    if (!state.horizontal) {
+    if (!state.dragMode) {
       if (Math.abs(dx) < 12) {
         return;
       }
-      state.horizontal = true;
+      state.dragMode = state.mode;
       hideMarks();
     }
 
@@ -3207,7 +3214,7 @@ body {
       previewDirection = 0;
     } else if (!chapterPaper) {
       // 已缓存的邻章可以直接跟手翻动。等待内容或全书已到头时仅露出纸边。
-      if (state.mode === 'simulation' && previewDirection !== direction) {
+      if (state.dragMode === 'simulation' && previewDirection !== direction) {
         previewDirection = direction;
         post({ type: 'preview', direction: direction, contentKey: state.contentKey });
       }
@@ -3480,7 +3487,7 @@ body {
     }
 
     // 轻点图片或段评交给 click。已开始的横滑必须完成翻页或回弹。
-    if (!state.horizontal && event && (findBubbleTarget(event.target) || isImageTarget(event.target))) {
+    if (!state.dragMode && event && (findBubbleTarget(event.target) || isImageTarget(event.target))) {
       clearPendingTap();
       return;
     }
@@ -3506,7 +3513,7 @@ body {
     var elapsed = Math.max(1, Date.now() - state.startTime);
     var velocity = state.width > 0 ? (dx / state.width) * (1000 / elapsed) : 0;
 
-    if (state.horizontal) {
+    if (state.dragMode) {
       var threshold = state.width * SWIPE_DISTANCE_RATIO;
       var wantsNext = dx < -threshold || velocity < -SWIPE_VELOCITY;
       var wantsPrev = dx > threshold || velocity > SWIPE_VELOCITY;
@@ -3684,15 +3691,16 @@ body {
       var previousTotal = state.total;
       var previousRatio = state.scrollRatio;
 
+      var entryMode = boundary && chapterChanged && nextLayout === 'paged' ? boundary.mode : state.mode;
       var crossing = boundary && chapterChanged &&
-        state.mode === 'simulation' && SETTLE_MS > 0 ? boundary : null;
+        entryMode === 'simulation' && SETTLE_MS > 0 ? boundary : null;
       // 换章和重排不沿用上一次触摸或动画。松手后的卷页只由本次响应接续。
       if (!crossing) finishTurnSignal(state.activeTurn && (state.activeTurn.commit ||
         (boundary && chapterChanged)));
       previewDirection = 0;
       clearChapterPaper(true);
       state.activeTurn = null;
-      state.horizontal = false;
+      state.dragMode = null;
       state.rawDrag = 0;
       // startPage 是进章时的目标。同章从滚动切回分页时，位置由实时滚动比例决定。
       state.pinLastPage = nextLayout === 'paged' && (chapterChanged
@@ -3750,7 +3758,7 @@ body {
         ? { ratio: previousRatio, startPage: 0 }
         : payload;
       layout(false, initial, crossing);
-      if (payload.animateIn && SETTLE_MS > 0 && state.mode !== 'simulation') {
+      if (payload.animateIn && SETTLE_MS > 0 && entryMode !== 'simulation') {
         var incoming = payload.startPage === 'last' ? -1 : 1;
         placeBase(state.page - incoming, false);
         track.getBoundingClientRect();
@@ -3760,9 +3768,6 @@ body {
     },
     setStyle: function (style) {
       applyStyle(style);
-      if (style.mode) {
-        state.mode = style.mode;
-      }
       layout(true);
     },
     clearCustomFont: clearCustomFont,
@@ -3773,20 +3778,11 @@ body {
     },
     setMode: function (mode) {
       state.mode = mode;
-
-      if (mode === 'scroll') {
-        applyLayout('scroll');
-        layout(true);
-        return;
-      }
-
-      if (isScrollLayout()) {
-        applyLayout('paged');
-        layout(true);
-        return;
-      }
-
-      settle(state.page);
+      // 分页动画只影响下一次翻页，保留当前纸面、标记和进行中的动画。
+      var nextLayout = mode === 'scroll' ? 'scroll' : 'paged';
+      if (nextLayout === state.layout) return;
+      applyLayout(nextLayout);
+      layout(true);
     },
     goToPage: goToPage,
     /**

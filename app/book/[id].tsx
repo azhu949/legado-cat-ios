@@ -11,21 +11,12 @@ import {
 } from '@expo/ui/swift-ui/modifiers';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
-import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Modal, Pressable, StyleSheet, View } from 'react-native';
-import { CatalogDisclosure } from '@/features/reader/components/CatalogDisclosure';
-import {
-  buildCatalogItems,
-  filterCatalogItems,
-  toggleCatalogBranch,
-} from '@/features/reader/utils/chapterCatalog';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Alert, StyleSheet, View } from 'react-native';
 
 import { ActionSheet, type ActionSheetOption } from '@/components/ui/ActionSheet';
 import { AppText } from '@/components/ui/AppText';
 import { ProgressBar } from '@/components/ui/ProgressBar';
-import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
 import { Spinner } from '@/components/ui/Spinner';
 import type { Book, BookStatus, Chapter, ReadingProgress } from '@/domain';
 import type { LegadoJsAction } from '@/engine/legado-js/types';
@@ -40,7 +31,10 @@ import { BookInfoEditModal } from '@/features/book/components/BookInfoEditModal'
 import { BookIntroduction } from '@/features/book/components/BookIntroduction';
 import { ChapterPreview, findPreviewChapterIndex } from '@/features/book/components/ChapterPreview';
 import { RelatedBooks } from '@/features/book/components/RelatedBooks';
-import { BookstoreSearchField } from '@/features/bookstore/components/BookstoreSearchField';
+import { ReaderCatalogHeader } from '@/features/reader/components/ReaderCatalogHeader';
+import { ReaderCatalogList } from '@/features/reader/components/ReaderCatalogList';
+import { ReaderCatalogSheet } from '@/features/reader/components/ReaderCatalogSheet';
+import type { ReaderPanelColors } from '@/features/reader/components/ReaderSettingsControls';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
 import {
@@ -119,13 +113,6 @@ interface OfflineInfoState {
   bookId: string;
   stats: OnlineBookOfflineStats | null;
 }
-
-type CatalogSortOrder = 'asc' | 'desc';
-
-const CATALOG_SORT_OPTIONS: readonly SegmentOption<CatalogSortOrder>[] = [
-  { value: 'asc', label: '正序' },
-  { value: 'desc', label: '倒序' },
-];
 
 function LocalInfoRow({ label, value }: { label: string; value: string }) {
   return (
@@ -311,7 +298,6 @@ export default function BookDetailScreen() {
 function ShelfBookDetail() {
   const theme = useAppTheme();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string }>();
   const bookId = useShelfBookId(typeof params.id === 'string' ? params.id : '');
   const missingParams = bookId.length === 0;
@@ -344,7 +330,7 @@ function ShelfBookDetail() {
   const [catalogNotice, setCatalogNotice] = useState('');
   const [collapsedBranches, setCollapsedBranches] = useState<Set<string>>(() => new Set());
   const [catalogKeyword, setCatalogKeyword] = useState('');
-  const [catalogSort, setCatalogSort] = useState<CatalogSortOrder>('asc');
+  const pendingChapter = useRef<{ bookId: string; index: number } | null>(null);
   /** 删除成功后不再重新读取已不存在的书籍 */
   const removedRef = useRef(false);
 
@@ -531,31 +517,34 @@ function ShelfBookDetail() {
     () => partialCatalog?.chapters.filter((chapter) => !chapter.isVolume) ?? [],
     [partialCatalog],
   );
-  const catalogEntries = useMemo(() => {
-    if (!catalogOpen) return [];
-    if (!needsCatalog) return buildCatalogItems(chapters ?? [], !isLocalBook);
-    return buildCatalogItems(
-      partialChapters.map((chapter, index) => ({
-        id: 'pending-' + index,
-        title: chapter.name,
-        volume: chapter.volume ?? null,
-        chapterUpdatedAt: chapter.updateTime ?? null,
-        isCached: false,
-      })),
-    );
-  }, [catalogOpen, chapters, isLocalBook, needsCatalog, partialChapters]);
-  const catalogKeywordText = catalogKeyword.trim().toLowerCase();
-  const flatCatalog = !!catalogKeywordText || catalogSort === 'desc';
-  const visibleCatalogEntries = useMemo(
-    () =>
-      filterCatalogItems(
-        catalogEntries,
-        collapsedBranches,
-        catalogKeywordText,
-        catalogSort === 'desc',
-      ),
-    [catalogEntries, collapsedBranches, catalogKeywordText, catalogSort],
-  );
+  const catalogChapters = useMemo(() => {
+    if (!needsCatalog) return chapters ?? [];
+    return partialChapters.map((chapter, index) => ({
+      id: 'pending-' + index,
+      title: chapter.name,
+      volume: chapter.volume ?? null,
+      chapterUpdatedAt: chapter.updateTime ?? null,
+      isCached: false,
+    }));
+  }, [chapters, needsCatalog, partialChapters]);
+  const previewIndex = readingPartial
+    ? findPreviewChapterIndex(partialChapters, readingPartial)
+    : -1;
+  const catalogColors: ReaderPanelColors = {
+    dark: theme.scheme === 'dark',
+    text: theme.colors.label,
+    secondary: theme.colors.secondaryLabel,
+    separator: theme.colors.separator,
+    group: theme.colors.fill,
+    highlight: theme.colors.accentSoft,
+    control: theme.colors.fill,
+    raised: theme.colors.surfaceElevated,
+    thumb: theme.colors.label,
+    shadow: theme.colors.shadow,
+    accent: theme.colors.accent,
+    danger: theme.colors.danger,
+    success: theme.colors.success,
+  };
 
   const goBack = () => {
     if (router.canGoBack()) {
@@ -712,7 +701,6 @@ function ShelfBookDetail() {
 
   const openFullCatalog = () => {
     setCatalogKeyword('');
-    setCatalogSort('asc');
     setCollapsedBranches(new Set());
     setCatalogOpen(true);
   };
@@ -1442,166 +1430,72 @@ function ShelfBookDetail() {
         />
       ) : null}
 
-      <Modal
-        visible={catalogOpen}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={readingPartial ? () => setReadingPartial(null) : closeCatalog}
-      >
-        <View style={[styles.modalRoot, { backgroundColor: theme.colors.background }]}>
-          <View
-            style={[
-              styles.modalHeader,
-              {
-                borderBottomColor: theme.colors.separator,
-                paddingHorizontal: theme.spacing.xl,
-              },
-            ]}
-          >
-            <View style={styles.modalHeaderText}>
-              <AppText variant="headline">{needsCatalog ? '目录' : '全部目录'}</AppText>
-              <AppText variant="footnote" color="secondaryLabel">
-                {needsCatalog ? catalogNotice || '正在加载目录' : `共 ${totalChapters} 章`}
-              </AppText>
-            </View>
-
-            <SourceIconButton
-              symbol="xmark"
-              label="关闭目录"
-              size={17}
-              weight="semibold"
-              tintColor={theme.colors.label}
-              onPress={closeCatalog}
-              boxSize={36}
-            />
-          </View>
-
-          <View
-            style={{
-              paddingHorizontal: theme.spacing.xl,
-              paddingTop: theme.spacing.md,
-              gap: theme.spacing.sm,
-            }}
-          >
-            <BookstoreSearchField
-              value={catalogKeyword}
-              placeholder="搜索章节名"
-              onChangeText={setCatalogKeyword}
-              accessibilityLabel="搜索章节名"
-            />
-
-            <SegmentedControl
-              options={CATALOG_SORT_OPTIONS}
-              value={catalogSort}
-              onChange={setCatalogSort}
-            />
-
-            <AppText variant="footnote" color="secondaryLabel">
-              {catalogKeywordText ? `匹配 ${visibleCatalogEntries.length} 章 / ` : ''}
-              {needsCatalog ? `已解析 ${partialChapters.length} 章` : `共 ${totalChapters} 章`}
+      {book ? (
+        <ReaderCatalogSheet
+          visible={catalogOpen}
+          backgroundColor={theme.colors.background}
+          dismissDisabled={previewIndex >= 0}
+          onClose={closeCatalog}
+          onDismiss={() => {
+            const target = pendingChapter.current;
+            pendingChapter.current = null;
+            if (target?.bookId === bookId) openReaderAtChapter(target.index);
+          }}
+        >
+          <ReaderCatalogHeader
+            book={book}
+            colors={catalogColors}
+            counts={{ catalog: catalogChapters.length }}
+            busy={needsCatalog}
+            onClose={closeCatalog}
+          />
+          {needsCatalog ? (
+            <AppText
+              variant="footnote"
+              color="secondaryLabel"
+              accessibilityLiveRegion="polite"
+              style={{ marginHorizontal: theme.layout.cardPadding, marginTop: theme.spacing.sm }}
+            >
+              {catalogNotice || '正在加载目录'}
             </AppText>
-          </View>
-
-          {visibleCatalogEntries.length === 0 ? (
-            <View style={[styles.catalogEmpty, { paddingHorizontal: theme.spacing.xl }]}>
-              <AppText variant="subheadline" color="secondaryLabel">
-                {catalogKeywordText
-                  ? '没有匹配的章节'
-                  : needsCatalog
-                    ? '正在获取章节…'
-                    : '这本书还没有可用章节'}
-              </AppText>
-              {catalogKeywordText ? (
-                <AppText variant="footnote" color="tertiaryLabel" style={{ textAlign: 'center' }}>
-                  换个关键词试试
-                </AppText>
-              ) : null}
-            </View>
-          ) : (
-            <FlatList
-              data={visibleCatalogEntries}
-              keyExtractor={(entry) => entry.key}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={{ paddingBottom: insets.bottom + theme.spacing.lg }}
-              renderItem={({ item, index }) => {
-                const branch = item.hasChildren && !flatCatalog;
-                const readerIndex = item.chapterIndex;
-                return (
-                  <View
-                    style={[
-                      styles.catalogRow,
-                      {
-                        paddingHorizontal: theme.spacing.xl,
-                        paddingLeft:
-                          (branch ? 6 : theme.spacing.xl) +
-                          (flatCatalog ? 0 : Math.min(5, item.level) * 14),
-                        paddingVertical: 0,
-                        borderBottomWidth:
-                          index === visibleCatalogEntries.length - 1 ? 0 : StyleSheet.hairlineWidth,
-                        borderBottomColor: theme.colors.separator,
-                      },
-                    ]}
-                  >
-                    {branch ? (
-                      <CatalogDisclosure
-                        item={item}
-                        color={theme.colors.secondaryLabel}
-                        collapsed={collapsedBranches.has(item.key)}
-                        onToggle={() =>
-                          setCollapsedBranches((prev) => toggleCatalogBranch(prev, item.key))
-                        }
-                      />
-                    ) : null}
-                    {readerIndex !== null ? (
-                      <Pressable
-                        disabled={needsCatalog && partialCatalog?.bookKind !== 'text'}
-                        onPress={() => {
-                          if (needsCatalog) setReadingPartial(partialChapters[readerIndex]);
-                          else openReaderAtChapter(readerIndex);
-                        }}
-                        accessibilityRole="button"
-                        accessibilityLabel={`打开 ${item.title}`}
-                        style={({ pressed }) => ({
-                          flex: 1,
-                          minHeight: 50,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 8,
-                          backgroundColor: pressed ? theme.colors.fill : 'transparent',
-                        })}
-                      >
-                        <AppText variant="body" numberOfLines={1} style={styles.catalogRowTitle}>
-                          {item.title}
-                        </AppText>
-                        <SymbolView
-                          name="chevron.right"
-                          size={16}
-                          weight="semibold"
-                          tintColor={theme.colors.tertiaryLabel}
-                        />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                );
-              }}
-            />
-          )}
-          {readingPartial && partialCatalog && onlineSourceId ? (
+          ) : null}
+          <ReaderCatalogList
+            colors={catalogColors}
+            chapters={catalogChapters}
+            showOnlineVolumes={!isLocalBook}
+            loading={needsCatalog}
+            chapterIndex={needsCatalog ? -1 : readChapter - 1}
+            keyword={catalogKeyword}
+            onChangeKeyword={setCatalogKeyword}
+            collapsed={collapsedBranches}
+            onChangeCollapsed={setCollapsedBranches}
+            onSelect={
+              needsCatalog
+                ? partialCatalog?.bookKind === 'text'
+                  ? (index) => setReadingPartial(partialChapters[index])
+                  : undefined
+                : (index) => {
+                    pendingChapter.current = { bookId, index };
+                    closeCatalog();
+                  }
+            }
+          />
+          {previewIndex >= 0 && partialCatalog && onlineSourceId ? (
             <ChapterPreview
               inline
               sourceId={onlineSourceId}
               bookUrl={partialCatalog.finalBookUrl}
-              bookType={book?.sourceType ?? null}
+              bookType={book.sourceType ?? null}
               catalog={partialCatalog}
               chapters={partialChapters}
-              index={findPreviewChapterIndex(partialChapters, readingPartial)}
+              index={previewIndex}
               parsing={needsCatalog}
               onSelect={(index) => setReadingPartial(partialChapters[index])}
               onClose={() => setReadingPartial(null)}
             />
           ) : null}
-        </View>
-      </Modal>
+        </ReaderCatalogSheet>
+      ) : null}
     </>
   );
 }
@@ -1631,33 +1525,4 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   section: { marginTop: 16, paddingTop: 20, borderTopWidth: StyleSheet.hairlineWidth },
-  catalogRow: {
-    minHeight: 50,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 10,
-  },
-  catalogRowTitle: {
-    flex: 1,
-  },
-  catalogEmpty: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 48,
-    gap: 6,
-  },
-  modalRoot: {
-    flex: 1,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  modalHeaderText: {
-    flex: 1,
-  },
 });

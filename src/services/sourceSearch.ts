@@ -4,6 +4,7 @@ import {
   buildSearchRequest,
   parseSearchResults,
   readLegadoSearchConfig,
+  supportsSearchPagination,
   type SourceSearchBook,
 } from '@/engine/source/legadoSearch';
 import { loadBookSource, loadSources } from '@/services/bookSources';
@@ -32,6 +33,8 @@ export interface SourceSearchGroup {
   sourceName: string;
   sourceUrl: string;
   books: SourceSearchBook[];
+  /** 规则支持传入页码，实际是否有下一页要等请求后才能确定。 */
+  canPaginate?: boolean;
   error: string | null;
   elapsedMs: number;
 }
@@ -173,11 +176,15 @@ export async function searchAcrossSources(
           break;
         }
 
+        const { searchUrl, headerText } = activeRuntime.config;
         groups[index] = {
           sourceId: source.id,
           sourceName: source.name,
           sourceUrl: source.url,
           books,
+          canPaginate:
+            books.length > 0 &&
+            (isJsSource(activeRuntime.config) || supportsSearchPagination(searchUrl, headerText)),
           error: null,
           elapsedMs: Date.now() - startedAt,
         };
@@ -226,7 +233,7 @@ export async function searchAcrossSources(
 }
 
 /**
- * 单个书源的指定页搜索，用于搜索结果的「加载更多」。
+ * 单个书源的指定页搜索，用于书城列表滚动翻页。
  *
  * 复用与多书源搜索相同的请求与解析流程，把 page 传给 searchUrl 的 `{{page}}`
  * 占位、POST 请求体与 `<js>` 搜索脚本；失败时把原因放进返回的 error 字段，
@@ -236,6 +243,7 @@ export async function searchSourcePage(
   sourceId: string,
   keyword: string,
   page: number,
+  signal?: AbortSignal,
 ): Promise<SourceSearchGroup> {
   const trimmed = keyword.trim();
   const safePage = Math.max(1, Math.floor(page));
@@ -245,6 +253,21 @@ export async function searchSourcePage(
   }
 
   const { source } = await loadBookSource(sourceId);
+  if (signal?.aborted) {
+    throw new AppError('CANCELLED', '搜索已取消');
+  }
+  // 搜索页可能一直驻留在标签页中，不向后来已停用的书源自动发请求。
+  if (!source.enabled || !source.enabledSearch) {
+    return {
+      sourceId,
+      sourceName: source.name,
+      sourceUrl: source.url,
+      books: [],
+      error: null,
+      elapsedMs: 0,
+    };
+  }
+
   const startedAt = Date.now();
   let runtime: SourceRuntime | null = null;
 
@@ -254,9 +277,9 @@ export async function searchSourcePage(
     let books: SourceSearchBook[];
 
     if (isJsSource(activeRuntime.config)) {
-      books = await runJsSourceSearch(activeRuntime, trimmed, safePage);
+      books = await runJsSourceSearch(activeRuntime, trimmed, safePage, { signal });
     } else {
-      const runner = createRuleRunner(activeRuntime);
+      const runner = createRuleRunner(activeRuntime, { signal });
       const config = readLegadoSearchConfig(source.rawConfig);
       const request = await buildSearchRequest(source.url, config, trimmed, runner, safePage);
       const response = await requestRuntimeSourceContent(activeRuntime, request.url, {
@@ -266,6 +289,7 @@ export async function searchSourcePage(
         scriptValues: { key: trimmed, page: safePage, baseUrl: source.url },
         sourceUrl: source.url,
         concurrentRate: runtime.config.concurrentRate,
+        signal,
         urlTemplateEvaluated: true,
       });
       books = await parseSearchResults(
@@ -287,6 +311,9 @@ export async function searchSourcePage(
       elapsedMs: Date.now() - startedAt,
     };
   } catch (error) {
+    if (signal?.aborted || (error instanceof AppError && error.code === 'CANCELLED')) {
+      throw error;
+    }
     const message = getErrorMessage(error);
 
     await appendSourceDebugLog({

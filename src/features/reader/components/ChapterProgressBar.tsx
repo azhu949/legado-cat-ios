@@ -13,13 +13,12 @@ import {
 } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
-import { darkenReaderColor, type ReaderPalette } from '@/theme/readerTheme';
+import type { ReaderPalette } from '@/theme/readerTheme';
 
 interface ChapterProgressBarProps {
   /** 本章内进度，0~1 */
   ratio: number;
   palette: ReaderPalette;
-  accent: string;
   /** 单页章节没有可跳转的位置 */
   disabled?: boolean;
   canPrevious: boolean;
@@ -29,11 +28,10 @@ interface ChapterProgressBarProps {
   onNext: () => void;
 }
 
-const BAR_HEIGHT = 14;
+const BAR_HEIGHT = 3;
 const CONTROL_HEIGHT = 44;
 const KNOB_SIZE = 14;
 const KNOB_RADIUS = KNOB_SIZE / 2;
-const KNOB_COLOR = '#FFFFFF';
 /** 松手后保留拖动值的时间，等父级把新进度回传上来，避免条回跳 */
 const SETTLE_MS = 450;
 
@@ -44,7 +42,6 @@ function clamp01(value: number): number {
 export function ChapterProgressBar({
   ratio,
   palette,
-  accent,
   disabled = false,
   canPrevious,
   canNext,
@@ -144,7 +141,6 @@ export function ChapterProgressBar({
   const usableTrackWidth = Math.max(0, trackWidth - KNOB_SIZE);
   const knobLeft = usableTrackWidth * displayRatio;
   const fillWidth = trackWidth > 0 ? KNOB_RADIUS + knobLeft : 0;
-  const progressColor = darkenReaderColor(accent);
 
   const renderChapterButton = (direction: 'previous' | 'next') => {
     const previous = direction === 'previous';
@@ -168,7 +164,7 @@ export function ChapterProgressBar({
       >
         <SymbolView
           name={previous ? 'chevron.left' : 'chevron.right'}
-          size={20}
+          size={15}
           weight="semibold"
           tintColor={color}
         />
@@ -204,11 +200,11 @@ export function ChapterProgressBar({
         accessibilityValue={{ min: 0, max: 100, now: Math.round(displayRatio * 100) }}
       >
         <View pointerEvents="none" style={[styles.track, { backgroundColor: palette.separator }]}>
-          <View style={[styles.fill, { backgroundColor: progressColor, width: fillWidth }]} />
+          <View style={[styles.fill, { backgroundColor: palette.accent, width: fillWidth }]} />
         </View>
         <View
           pointerEvents="none"
-          style={[styles.knob, { backgroundColor: KNOB_COLOR, left: knobLeft }]}
+          style={[styles.knob, { backgroundColor: palette.accent, left: knobLeft }]}
         />
       </View>
 
@@ -221,7 +217,7 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 12,
   },
   chapterButton: {
     flexDirection: 'row',
@@ -232,7 +228,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chapterLabel: {
-    fontWeight: '600',
+    fontWeight: '500',
   },
   nextButton: {
     flexDirection: 'row-reverse',

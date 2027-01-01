@@ -1,11 +1,26 @@
+import { Button, Host, Image as SwiftImage, Menu, Section } from '@expo/ui/swift-ui';
+import {
+  accessibilityLabel,
+  contentShape,
+  disabled,
+  font,
+  frame,
+  menuIndicator,
+  shapes,
+} from '@expo/ui/swift-ui/modifiers';
 import { Image } from 'expo-image';
-import { BookOpen, Ellipsis, X } from 'lucide-react-native';
+import { BookOpen } from 'lucide-react-native';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import type { Book } from '@/domain';
-import type { ReaderPanelColors } from '@/features/reader/components/ReaderSettingsControls';
+import {
+  PanelCircleButton,
+  ReaderSegmentedControl,
+  type ReaderPanelColors,
+} from '@/features/reader/components/ReaderSettingsControls';
+import { layout, spacing } from '@/theme';
 
 const tabs = [
   { value: 'catalog', label: '目录', unit: '章' },
@@ -15,16 +30,134 @@ const tabs = [
 
 export type CatalogTab = (typeof tabs)[number]['value'];
 
+interface CatalogMenuActions {
+  onEdit?: () => void;
+  online?: {
+    cacheProgress?: string;
+    onCache: () => void;
+    onRefresh: () => void;
+    onPay?: () => void;
+    onSourceButton?: (longPress: boolean) => void;
+    onCopyPlayUrl?: () => void;
+    onClearCache: () => void;
+  };
+}
+
 interface ReaderCatalogHeaderProps {
   book: Book;
   colors: ReaderPanelColors;
-  tab: CatalogTab;
-  counts: Record<CatalogTab, number | undefined>;
+  tab?: CatalogTab;
+  counts: Partial<Record<CatalogTab, number>>;
   busy: boolean;
-  menuOpen: boolean;
-  onToggleMenu?: () => void;
+  menu?: CatalogMenuActions;
   onClose: () => void;
-  onChangeTab: (tab: CatalogTab) => void;
+  onChangeTab?: (tab: CatalogTab) => void;
+}
+
+function CatalogMenu({
+  colors,
+  busy,
+  menu: { onEdit, online },
+}: Pick<ReaderCatalogHeaderProps, 'colors' | 'busy'> & { menu: CatalogMenuActions }) {
+  const onlineModifiers = [disabled(busy)];
+
+  return (
+    <Host
+      style={styles.action}
+      ignoreSafeArea="container"
+      alignment="center"
+      colorScheme={colors.dark ? 'dark' : 'light'}
+    >
+      <Menu
+        label={
+          <SwiftImage
+            systemName="ellipsis"
+            color={colors.text}
+            modifiers={[
+              font({ size: 19, weight: 'medium' }),
+              frame({ width: layout.minTouchTarget, height: layout.minTouchTarget }),
+              contentShape(shapes.rectangle()),
+            ]}
+          />
+        }
+        modifiers={[menuIndicator('hidden'), accessibilityLabel('更多目录操作')]}
+      >
+        <Button
+          label="编辑正文"
+          systemImage="square.and.pencil"
+          modifiers={[disabled(!onEdit), accessibilityLabel('编辑本章正文')]}
+          onPress={onEdit}
+        />
+        {online ? (
+          <Section>
+            <Button
+              label={online.cacheProgress ?? '缓存全部'}
+              systemImage="arrow.down.circle"
+              modifiers={[
+                ...onlineModifiers,
+                accessibilityLabel(online.cacheProgress ?? '缓存全部章节'),
+              ]}
+              onPress={online.onCache}
+            />
+            <Button
+              label="更新目录"
+              systemImage="arrow.clockwise"
+              modifiers={onlineModifiers}
+              onPress={online.onRefresh}
+            />
+            {online.onPay ? (
+              <Button
+                label="购买/解锁"
+                systemImage="lock.open"
+                modifiers={[...onlineModifiers, accessibilityLabel('购买或解锁本章')]}
+                onPress={online.onPay}
+              />
+            ) : null}
+            {online.onSourceButton ? (
+              <>
+                <Button
+                  label="书源按钮"
+                  systemImage="hand.tap"
+                  modifiers={onlineModifiers}
+                  onPress={() => online.onSourceButton?.(false)}
+                />
+                <Button
+                  label="书源按钮（长按）"
+                  systemImage="hand.tap.fill"
+                  modifiers={onlineModifiers}
+                  onPress={() => online.onSourceButton?.(true)}
+                />
+              </>
+            ) : null}
+            {online.onCopyPlayUrl ? (
+              <Button
+                label="复制播放地址"
+                systemImage="doc.on.doc"
+                modifiers={onlineModifiers}
+                onPress={online.onCopyPlayUrl}
+              />
+            ) : null}
+            <Button
+              label="清除缓存"
+              systemImage="trash"
+              role="destructive"
+              modifiers={[...onlineModifiers, accessibilityLabel('清除正文缓存')]}
+              onPress={() =>
+                Alert.alert(
+                  '清除缓存',
+                  '将清除在线书未手动编辑的正文缓存，下次阅读时重新下载；手动编辑过的章节会保留。',
+                  [
+                    { text: '取消', style: 'cancel' },
+                    { text: '清除', style: 'destructive', onPress: online.onClearCache },
+                  ],
+                )
+              }
+            />
+          </Section>
+        ) : null}
+      </Menu>
+    </Host>
+  );
 }
 
 export function ReaderCatalogHeader({
@@ -33,8 +166,7 @@ export function ReaderCatalogHeader({
   tab,
   counts,
   busy,
-  menuOpen,
-  onToggleMenu,
+  menu,
   onClose,
   onChangeTab,
 }: ReaderCatalogHeaderProps) {
@@ -67,72 +199,30 @@ export function ReaderCatalogHeader({
           </AppText>
           <AppText variant="footnote" numberOfLines={1} style={{ color: colors.secondary }}>
             {book.author || '未知作者'}
+            {!onChangeTab && counts.catalog !== undefined
+              ? ` · ${busy ? '已解析' : '共'} ${counts.catalog} 章`
+              : null}
           </AppText>
         </View>
         {busy ? <ActivityIndicator size="small" color={colors.secondary} /> : null}
-        {onToggleMenu ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="更多目录操作"
-            accessibilityState={{ expanded: menuOpen }}
-            onPress={onToggleMenu}
-            style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-          >
-            <View style={[styles.circle, { backgroundColor: colors.control }]}>
-              <Ellipsis size={18} color={colors.text} />
-            </View>
-          </Pressable>
-        ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="关闭目录"
-          onPress={onClose}
-          style={({ pressed }) => [styles.action, pressed && styles.pressed]}
-        >
-          <View style={[styles.circle, { backgroundColor: colors.control }]}>
-            <X size={16} strokeWidth={2.5} color={colors.text} />
-          </View>
-        </Pressable>
+        {menu ? <CatalogMenu colors={colors} busy={busy} menu={menu} /> : null}
+        <View style={styles.action}>
+          <PanelCircleButton colors={colors} symbol="xmark" label="关闭目录" onPress={onClose} />
+        </View>
       </View>
-      <View accessibilityRole="tablist" style={styles.tabs}>
-        {tabs.map(({ value, label, unit }) => {
-          const active = tab === value;
-          const count = counts[value];
-          return (
-            <Pressable
-              key={value}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={count === undefined ? label : `${label}，共 ${count} ${unit}`}
-              onPress={() => onChangeTab(value)}
-              style={({ pressed }) => [styles.tab, pressed && styles.pressed]}
-            >
-              <AppText
-                variant="callout"
-                numberOfLines={1}
-                style={{
-                  color: active ? colors.text : colors.secondary,
-                  fontWeight: active ? '600' : '400',
-                }}
-              >
-                {label}
-              </AppText>
-              {count !== undefined ? (
-                <AppText
-                  variant="caption1"
-                  numberOfLines={1}
-                  style={[styles.count, { color: colors.secondary }]}
-                >
-                  {count}
-                </AppText>
-              ) : null}
-              {active ? (
-                <View style={[styles.indicator, { backgroundColor: colors.accent }]} />
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </View>
+      {tab && onChangeTab ? (
+        <ReaderSegmentedControl
+          colors={colors}
+          accessibilityLabel="目录、书签与划线"
+          options={tabs.map(({ value, label, unit }) => {
+            const count = counts[value];
+            return { value, label: count === undefined ? label : `${label} ${count}${unit}` };
+          })}
+          value={tab}
+          onChange={onChangeTab}
+          style={styles.tabs}
+        />
+      ) : null}
     </View>
   );
 }
@@ -144,10 +234,10 @@ const styles = StyleSheet.create({
   book: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 20,
+    paddingLeft: layout.screenPadding,
     paddingRight: 10,
-    paddingTop: 16,
-    paddingBottom: 6,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.md,
   },
   cover: {
     width: 36,
@@ -163,43 +253,13 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   action: {
-    width: 44,
-    height: 44,
+    width: layout.minTouchTarget,
+    height: layout.minTouchTarget,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  circle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pressed: {
-    opacity: 0.55,
   },
   tabs: {
-    flexDirection: 'row',
-    paddingHorizontal: 8,
-  },
-  tab: {
-    flex: 1,
-    minHeight: 44,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-  },
-  count: {
-    flexShrink: 1,
-    fontVariant: ['tabular-nums'],
-  },
-  indicator: {
-    position: 'absolute',
-    bottom: 0,
-    height: 3,
-    width: 24,
-    borderRadius: 2,
+    marginHorizontal: layout.cardPadding,
+    marginBottom: spacing.md,
   },
 });
