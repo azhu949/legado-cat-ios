@@ -29,7 +29,7 @@ import {
   shapes,
   useScrollGeometryChange,
 } from '@expo/ui/swift-ui/modifiers';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useRef } from 'react';
 import { View } from 'react-native';
 
 import { hasRuleBookUrl, type SourceSearchBook } from '@/engine/source/legadoSearch';
@@ -57,6 +57,29 @@ function resultKey(item: BookstoreSearchItem) {
   return item.key;
 }
 
+function useScrollPagination(onEndReached?: () => void) {
+  // 阶段和位置事件可能在同一批到达，需同步记录和清除起点，每次上滑只加载一批。
+  const startOffset = useRef<number | null>(null);
+  const geometry = useScrollGeometryChange(({ contentOffsetY, contentHeight, containerHeight }) => {
+    const start = startOffset.current;
+    if (start === null || contentOffsetY <= start + 8) return;
+    if (contentHeight - contentOffsetY - containerHeight <= containerHeight * 0.5) {
+      startOffset.current = null;
+      onEndReached?.();
+    }
+  });
+
+  const handleScrollPhaseChange = useCallback<Parameters<typeof onScrollPhaseChange>[0]>(
+    (phase, { contentOffsetY }) => {
+      if (phase === 'interacting') startOffset.current = onEndReached ? contentOffsetY : null;
+      if (phase === 'idle' || phase === 'tracking') startOffset.current = null;
+    },
+    [onEndReached],
+  );
+
+  return { geometry, handleScrollPhaseChange };
+}
+
 export function BookstoreSearchResults({
   items,
   onOpen,
@@ -65,24 +88,7 @@ export function BookstoreSearchResults({
   onEndReached,
 }: BookstoreSearchResultsProps) {
   const theme = useAppTheme();
-  // 只允许用户向列表尾部滚动时取一批，首屏布局、回弹和追加引起的尺寸变化不触发。
-  // 起点放 state 而不是 ref：回调要交给 SwiftUI modifier，渲染期读 ref 会触发 react-hooks/refs。
-  const [startOffset, setStartOffset] = useState<number | null>(null);
-  const geometry = useScrollGeometryChange(({ contentOffsetY, contentHeight, containerHeight }) => {
-    if (startOffset === null || contentOffsetY <= startOffset + 8) return;
-    if (contentHeight - contentOffsetY - containerHeight <= containerHeight * 0.5) {
-      setStartOffset(null);
-      onEndReached?.();
-    }
-  });
-
-  const handleScrollPhaseChange = useCallback<Parameters<typeof onScrollPhaseChange>[0]>(
-    (phase, { contentOffsetY }) => {
-      if (phase === 'interacting' && onEndReached) setStartOffset(contentOffsetY);
-      if (phase === 'idle' || phase === 'tracking') setStartOffset(null);
-    },
-    [onEndReached],
-  );
+  const { geometry, handleScrollPhaseChange } = useScrollPagination(onEndReached);
 
   // iOS 18 以前没有滚动几何回调，将上滑手势与最后一行进入屏幕配对。
   const legacyLoad = IOS_MAJOR_VERSION < 18 ? onEndReached : undefined;

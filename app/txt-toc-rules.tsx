@@ -184,7 +184,7 @@ function TxtTocRulesContent() {
         </HStack>
       );
     },
-    [moveRule, rules.length, setRuleEnabled, theme],
+    [colors, moveRule, rules.length, setRuleEnabled, theme.layout.minTouchTarget, theme.spacing.xs],
   );
 
   return (
