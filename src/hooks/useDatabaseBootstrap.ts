@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
 import { checkAndNotifyAppUpdate } from '@/features/profile/appUpdateAlerts';
-import { loadBookshelfBackgrounds } from '@/services/bookshelfBackground';
+import { loadBookshelfBackgrounds, loadProfileBackgrounds } from '@/services/bookshelfBackground';
 import { runStartupBookshelfUpdate } from '@/services/bookshelfUpdate';
 import { bootstrapDatabase } from '@/services/database';
 import { loadNetworkSettings } from '@/services/networkSettings';
@@ -35,17 +35,24 @@ export function useDatabaseBootstrap() {
 
     try {
       const result = await bootstrapDatabase();
-      const [readerSettings, shelfPreferences, networkSettings, startupSettings, backgrounds] =
-        await Promise.all([
-          loadReaderSettings(),
-          loadBookshelfPreferences(),
-          // 预热网络设置：书源请求与脚本里的 java.getWebViewUA() 都读这份内存副本
-          loadNetworkSettings(),
-          // 预热启动行为设置：根路径重定向在启动阶段就要决定进入哪个 Tab
-          loadStartupSettings(),
-          loadBookshelfBackgrounds(),
-          hydrateThemeMode(),
-        ]);
+      const [
+        readerSettings,
+        shelfPreferences,
+        networkSettings,
+        startupSettings,
+        backgrounds,
+        profileBackgrounds,
+      ] = await Promise.all([
+        loadReaderSettings(),
+        loadBookshelfPreferences(),
+        // 预热网络设置：书源请求与脚本里的 java.getWebViewUA() 都读这份内存副本
+        loadNetworkSettings(),
+        // 预热启动行为设置：根路径重定向在启动阶段就要决定进入哪个 Tab
+        loadStartupSettings(),
+        loadBookshelfBackgrounds(),
+        loadProfileBackgrounds(),
+        hydrateThemeMode(),
+      ]);
 
       if (readerSettings) {
         useReaderSettingsStore.setState(readerSettings);
@@ -56,6 +63,7 @@ export function useDatabaseBootstrap() {
       useBookshelfStore.setState({
         ...(shelfPreferences ?? {}),
         backgrounds,
+        profileBackgrounds,
         sortKey: initialSortKey,
         sortCustomized: shelfPreferences?.sortCustomized ?? false,
       });

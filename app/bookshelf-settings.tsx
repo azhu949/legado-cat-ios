@@ -9,7 +9,6 @@ import {
   Toggle,
 } from '@expo/ui/swift-ui';
 import {
-  disabled,
   foregroundStyle,
   listRowBackground,
   listRowSeparatorTint,
@@ -25,22 +24,27 @@ import { useBookshelfSettings } from '@/features/bookshelf/hooks/useBookshelfSet
 import { BOOKSHELF_UPDATE_COUNT_MAX, BOOKSHELF_UPDATE_COUNT_MIN } from '@/services/bookshelfUpdate';
 import { STARTUP_HOME_PAGE_LABELS, STARTUP_HOME_PAGE_ORDER } from '@/services/startupSettings';
 import { BOOKSHELF_SORT_LABELS, BOOKSHELF_SORT_ORDER } from '@/stores/bookshelfStore';
+import { useThemeStore } from '@/stores/themeStore';
 import { useAppTheme } from '@/theme';
-import { MainPageTheme } from '@/theme/ReaderPageTheme';
+import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 
 export default function BookshelfSettingsScreen() {
   return (
-    <MainPageTheme>
+    <MainPageTheme accentOnFill>
       <BookshelfSettingsForm />
     </MainPageTheme>
   );
 }
 
 function BookshelfSettingsForm() {
-  const { colors, scheme } = useAppTheme();
+  const theme = useAppTheme();
+  const { colors, scheme, layout } = theme;
+  const followThemeColor = useThemeStore((state) => state.followThemeColor);
+  const setFollowThemeColor = useThemeStore((state) => state.setFollowThemeColor);
   const { settings, change } = useBookshelfSettings();
+  const rowColor = followThemeColor ? colors.fill : colors.surface;
   const row = [
-    listRowBackground(colors.fill),
+    listRowBackground(rowColor),
     listRowSeparatorTint(colors.separator),
     foregroundStyle(colors.label),
   ];
@@ -50,26 +54,35 @@ function BookshelfSettingsForm() {
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerStyle: { backgroundColor: colors.background },
-          headerTitleStyle: { color: colors.label },
-          headerTintColor: colors.accent,
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      />
+      <Stack.Screen options={mainPageStackOptions(theme)} />
       <Host
-        style={{ flex: 1, backgroundColor: colors.background }}
+        style={{
+          flex: 1,
+          alignSelf: 'center',
+          width: '100%',
+          maxWidth: layout.maxContentWidth,
+          backgroundColor: colors.background,
+        }}
         colorScheme={scheme}
         seedColor={colors.accent}
       >
         {settings ? (
           <Form modifiers={[scrollContentBackground('hidden'), tint(colors.accent)]}>
-            <BookshelfBackgroundPicker />
+            <Section header={caption('主页外观')}>
+              <BookshelfBackgroundPicker scope="bookshelf" rowColor={rowColor} />
+              <BookshelfBackgroundPicker scope="profile" rowColor={rowColor} />
+              <Toggle
+                label="跟随阅读主题色"
+                systemImage="paintpalette"
+                isOn={followThemeColor}
+                onIsOnChange={setFollowThemeColor}
+                modifiers={row}
+              />
+            </Section>
 
             <Section
               header={caption('启动与排序')}
-              footer={caption('启动页在下次启动时生效。书架手动选择的排序优先。')}
+              footer={caption('启动页下次启动时生效。书架手动排序优先。')}
             >
               <Picker
                 label="启动页面"
@@ -85,7 +98,7 @@ function BookshelfSettingsForm() {
                 ))}
               </Picker>
               <Picker
-                label="默认排序"
+                label="书架默认排序"
                 systemImage="arrow.up.arrow.down"
                 selection={settings.defaultBookshelfSortKey}
                 onSelectionChange={(key) => change('defaultBookshelfSortKey', key)}
@@ -100,11 +113,11 @@ function BookshelfSettingsForm() {
             </Section>
 
             <Section
-              header={caption('更新与下载')}
+              header={caption('书架更新')}
               footer={caption(
                 settings.autoUpdateOnLaunch && settings.autoDownloadNewChapters
-                  ? '只下载本次启动时发现的新章节。下拉书架可手动检查全部在线书。'
-                  : '下拉书架可手动检查全部在线书。',
+                  ? '仅下载本次启动发现的新章。下拉书架可检查全部在线书。'
+                  : '下拉书架可检查全部在线书。',
               )}
             >
               <Toggle
@@ -114,36 +127,39 @@ function BookshelfSettingsForm() {
                 onIsOnChange={(on) => change('autoUpdateOnLaunch', on)}
                 modifiers={row}
               />
-              <Toggle
-                label="仅更新已读至最新章的书"
-                systemImage="checkmark.circle"
-                isOn={settings.onlyUpdateRead}
-                onIsOnChange={(on) => change('onlyUpdateRead', on)}
-                modifiers={[...row, disabled(!settings.autoUpdateOnLaunch)]}
-              />
-              <Toggle
-                label="自动下载新章"
-                systemImage="arrow.down.circle"
-                isOn={settings.autoDownloadNewChapters}
-                onIsOnChange={(on) => change('autoDownloadNewChapters', on)}
-                modifiers={[...row, disabled(!settings.autoUpdateOnLaunch)]}
-              />
-              <Stepper
-                label={`每本最多下载 ${settings.autoDownloadCount} 章`}
-                min={BOOKSHELF_UPDATE_COUNT_MIN}
-                max={BOOKSHELF_UPDATE_COUNT_MAX}
-                value={settings.autoDownloadCount}
-                onValueChange={(count) => change('autoDownloadCount', count)}
-                modifiers={[
-                  ...row,
-                  disabled(!settings.autoUpdateOnLaunch || !settings.autoDownloadNewChapters),
-                ]}
-              />
+              {settings.autoUpdateOnLaunch ? (
+                <>
+                  <Toggle
+                    label="仅更新已读到最新章的书"
+                    systemImage="checkmark.circle"
+                    isOn={settings.onlyUpdateRead}
+                    onIsOnChange={(on) => change('onlyUpdateRead', on)}
+                    modifiers={row}
+                  />
+                  <Toggle
+                    label="自动下载新章"
+                    systemImage="arrow.down.circle"
+                    isOn={settings.autoDownloadNewChapters}
+                    onIsOnChange={(on) => change('autoDownloadNewChapters', on)}
+                    modifiers={row}
+                  />
+                  {settings.autoDownloadNewChapters ? (
+                    <Stepper
+                      label={`每本最多 ${settings.autoDownloadCount} 章`}
+                      min={BOOKSHELF_UPDATE_COUNT_MIN}
+                      max={BOOKSHELF_UPDATE_COUNT_MAX}
+                      value={settings.autoDownloadCount}
+                      onValueChange={(count) => change('autoDownloadCount', count)}
+                      modifiers={row}
+                    />
+                  ) : null}
+                </>
+              ) : null}
             </Section>
           </Form>
         ) : (
           <ProgressView modifiers={[tint(colors.accent)]}>
-            <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>正在读取书架设置</Text>
+            <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>正在读取主页设置</Text>
           </ProgressView>
         )}
       </Host>

@@ -71,6 +71,7 @@ export function BookCover({
     >
       <Image
         source={require('../../../../assets/images/book-cover-mountains.webp')}
+        cachePolicy="memory"
         style={[StyleSheet.absoluteFill, { opacity: 0.55 }]}
         accessible={false}
         contentFit="fill"

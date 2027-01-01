@@ -5,16 +5,20 @@ import type {
   LegadoJsAction,
 } from '@/engine/legado-js/types';
 import {
-  findUrlOptionsSeparator,
+  readOptionBody,
   readOptionCharset,
   readOptionHeaders,
+  readOptionMethod,
   splitUrlOptions,
 } from '@/engine/legado-js/urlOptions';
-import { resolveRuleUrl } from '@/engine/network/url';
 import { mergeHomepageEntries, parseSourceModules } from '@/engine/source/legadoModules';
 import { resolveUrlRule } from '@/engine/source/urlRule';
 import { resolveSourceHeaders } from '@/engine/source/legadoHeader';
-import { isJsSource, legadoBookTypeOf } from '@/engine/source/legadoConfig';
+import {
+  isJsSource,
+  legadoBookTypeOf,
+  resolveSourceLoginScript,
+} from '@/engine/source/legadoConfig';
 import {
   ExploreUrlFormatError,
   applyExplorePageUrl,
@@ -26,6 +30,7 @@ import {
   resolveExploreAction,
   resolveExploreBookRules,
   resolveExploreEntryViewNames,
+  resolveExploreRequestUrl,
   resolveExploreUrl,
   type ExploreEntry,
 } from '@/engine/source/legadoExplore';
@@ -35,6 +40,8 @@ import { AppError, getErrorMessage, isScriptAbortError } from '@/utils/errors';
 import { getNetworkSettings } from '@/services/networkSettings';
 
 import { loadJsSourceMeta, runJsSourceExplore } from './jsSource';
+import { openSourceBrowserPage } from './sourceBrowser';
+import { sourceHasLogin } from './sourceLogin';
 
 import {
   createRuleRunner,
@@ -54,9 +61,15 @@ import { appendSourceDebugLog } from './sourceDebugLogs';
  * 点击带地址的入口后再用 ruleExplore 解析书籍列表。
  */
 
+interface ExploreLoadOptions {
+  signal?: AbortSignal;
+  /** 单源找书页复用本次运行时检测搜索与登录，聚合和测源不额外执行脚本。 */
+  onCapabilities?: (capabilities: { canSearch: boolean; canLogin: boolean }) => void;
+}
+
 export async function loadExploreEntries(
   sourceId: string,
-  options: { signal?: AbortSignal } = {},
+  options: ExploreLoadOptions = {},
 ): Promise<ExploreEntry[]> {
   if (options.signal?.aborted) {
     throw new AppError('CANCELLED', '已停止测试');
@@ -74,19 +87,31 @@ export async function loadExploreEntries(
   );
 
   // 纯 JS 单文件书源的 exploreUrl 通常写在 mainJs 的 config 对象里，原始配置缺失时从元数据补齐
-  if (isJsSource(runtime.config) && !exploreUrlText.trim()) {
+  const jsSource = isJsSource(runtime.config);
+  let canSearch = !jsSource && Boolean(runtime.config.searchUrl?.trim());
+  if (jsSource && (!exploreUrlText.trim() || options.onCapabilities)) {
     try {
       const meta = await loadJsSourceMeta(runtime, { signal: options.signal });
 
-      exploreUrlText = meta.config.exploreUrl;
+      if (!exploreUrlText.trim()) exploreUrlText = meta.config.exploreUrl;
+      canSearch = Boolean(meta.functions.search);
     } catch (error) {
       if (options.signal?.aborted || isScriptAbortError(error)) {
         throw error;
       }
 
-      exploreUrlText = '';
+      if (!exploreUrlText.trim() && !modules.length) throw error;
     }
   }
+  options.onCapabilities?.({
+    canSearch,
+    canLogin: sourceHasLogin(
+      runtime.config.loginUrl,
+      runtime.config.loginUi,
+      resolveSourceLoginScript(runtime.config),
+      runtime.config.jsLib,
+    ),
+  });
 
   if (!exploreUrlText.trim()) {
     return mergeHomepageEntries([], modules, '');
@@ -103,11 +128,16 @@ export async function loadExploreEntries(
   });
 
   try {
-    const resolved = await resolveExploreUrl(exploreUrlText, runtime.source.url, runner);
+    const resolveEntries = () =>
+      resolveExploreUrl(exploreUrlText, runtime.source.url, runner, isJsSource(runtime.config));
+    const resolved = await resolveEntries();
     const withRefresh = refreshRequest.requested
       ? // 脚本调用 java.refreshExplore()：忽略首次结果，重新拉取一次分类
-        await resolveExploreUrl(exploreUrlText, runtime.source.url, runner)
+        await resolveEntries()
       : resolved;
+    if (!withRefresh.length && runner.takeErrors?.().length) {
+      throw new AppError('RULE_UNSUPPORTED', '书源分类脚本执行失败，请重试或检查书源');
+    }
     // viewName 按当前 InfoMap 求值成展示文本（求值失败回落 title，不影响分类本身）
     const entries = await resolveExploreEntryViewNames(withRefresh, {
       runner,
@@ -156,7 +186,13 @@ export async function loadExploreBooks(
   if (!entryUrl) throw new AppError('VALIDATION_FAILED', '该分类没有可用地址');
   const homepage = typeof entry === 'string' ? undefined : entry.homepage;
   const load = async (index: number) =>
-    requestExplorePage(await loadSourceRuntime(sourceId), entryUrl, signal, index, homepage);
+    requestExplorePage(
+      await loadSourceRuntime(sourceId),
+      entryUrl,
+      signal,
+      index,
+      typeof entry === 'string' ? undefined : entry,
+    );
   const first = await load(page);
   if (!homepage || typeof entry === 'string') {
     return { books: first.books, canPaginate: first.canPaginate };
@@ -180,34 +216,44 @@ export async function loadExploreBooks(
   return { books: books.slice(0, 20), canPaginate: false };
 }
 
-/** 只对书源配置的模块地址执行脚本。列表项里的地址不能借此执行新代码。 */
+/** 仅执行书源配置中的地址脚本，不将响应数据中的地址作为新脚本执行。 */
 async function requestExplorePage(
   runtime: SourceRuntime,
   entryUrl: string,
   signal: AbortSignal | undefined,
   page: number,
-  homepage?: ExploreEntry['homepage'],
+  entry?: ExploreEntry,
   book?: Record<string, unknown>,
 ): Promise<ExploreBooksResult & { resolvedUrl: string }> {
   if (signal?.aborted) throw new AppError('CANCELLED', '已取消加载');
   const sourceId = runtime.source.id;
-  runtime.temporaryVariable = homepage?.args;
+  runtime.temporaryVariable = entry?.homepage?.args;
   const config = readLegadoExploreConfig(runtime.config);
   const runner = createRuleRunner(runtime, { signal });
   const safePage = Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1;
   const values = { baseUrl: runtime.source.url, page: safePage, book };
 
   try {
-    const moduleUrl = homepage || book ? await resolveUrlRule(entryUrl, { runner, values }) : null;
-    const rule = moduleUrl?.text.trim() ?? entryUrl;
-    if (!rule) throw new AppError('RULE_UNSUPPORTED', '模块地址脚本没有返回可用地址');
-    const canPaginate = moduleUrl?.matched
-      ? /\bpage\b/.test(entryUrl)
-      : canExplorePagePaginate(rule, config.pageParam);
+    const scripted =
+      entry?.homepage || entry?.urlScript || book
+        ? await resolveUrlRule(entryUrl, {
+            runner,
+            values,
+            mode: entry?.urlScript ? 'inline' : 'url',
+          })
+        : null;
+    const rule = scripted?.text.trim() ?? entryUrl;
+    if (!rule) throw new AppError('RULE_UNSUPPORTED', '地址脚本没有返回可用地址');
+    const jsSource = isJsSource(runtime.config);
+    const canPaginate =
+      jsSource ||
+      (scripted?.matched
+        ? /\bpage\b/.test(entryUrl)
+        : canExplorePagePaginate(rule, config.pageParam));
     const rawEntryUrl = applyExplorePageUrl(
       rule,
       safePage,
-      moduleUrl?.matched ? null : config.pageParam,
+      scripted?.matched || jsSource ? null : config.pageParam,
     );
     let requestEntryUrl = rawEntryUrl;
 
@@ -231,17 +277,16 @@ async function requestExplorePage(
       }
     }
 
-    if (moduleUrl && !isJsSource(runtime.config)) {
-      const separator = findUrlOptionsSeparator(requestEntryUrl);
-      const path = separator < 0 ? requestEntryUrl : requestEntryUrl.slice(0, separator);
-      const suffix = separator < 0 ? '' : requestEntryUrl.slice(separator);
-      requestEntryUrl = resolveRuleUrl(runtime.source.url, path) + suffix;
+    if (!jsSource) {
+      requestEntryUrl = resolveExploreRequestUrl(runtime.source.url, requestEntryUrl);
     }
-    const { url, options } = splitUrlOptions(requestEntryUrl);
+    const { url, options } = /^data:/i.test(requestEntryUrl)
+      ? { url: requestEntryUrl, options: {} }
+      : splitUrlOptions(requestEntryUrl);
     readOptionHeaders(options);
 
     // 纯 JS 单文件书源：执行 mainJs 的 explore(url, page)
-    if (isJsSource(runtime.config)) {
+    if (jsSource) {
       const books = await runJsSourceExplore(runtime, url, safePage, { signal });
 
       await appendSourceDebugLog({
@@ -254,6 +299,20 @@ async function requestExplorePage(
       return { books, canPaginate, resolvedUrl: url };
     }
 
+    // 地址渲染会跳过选项 JSON。单独处理正文，避免替换结果改写其它请求选项。
+    const bodyTemplate = readOptionMethod(options) === 'POST' ? readOptionBody(options) : null;
+    const body = bodyTemplate?.includes('{{')
+      ? (
+          await renderUrlTemplate(bodyTemplate, {
+            runner,
+            ...values,
+            url,
+            infoMap: runtime.state.infoMap,
+            splitUrlOptions: false,
+            formatResult: (text) => text,
+          })
+        ).text
+      : undefined;
     const sourceHeaders = await resolveSourceHeaders(
       config.headerText,
       config.header,
@@ -262,6 +321,7 @@ async function requestExplorePage(
     );
     const response = await requestRuntimeSourceContent(runtime, requestEntryUrl, {
       headers: sourceHeaders,
+      body,
       charset: config.charset ?? undefined,
       runScript: runner,
       scriptValues: values,
@@ -272,6 +332,9 @@ async function requestExplorePage(
     });
     // 对齐 Legado BookList.analyzeBookList：发现规则没有 bookList 时回退搜索规则
     const { rules, scope } = resolveExploreBookRules(config);
+    if (rules.bookList && !rules.name) {
+      throw new AppError('RULE_UNSUPPORTED', '书源缺少书名规则，请检查发现和搜索配置');
+    }
     const books = await parseBookList(
       response.text,
       rules,
@@ -418,6 +481,7 @@ export async function resolveExploreEntryViewTexts(
 /** 发现页条目 action 执行时可选的宿主动作透传 */
 export interface RunExploreActionOptions {
   signal?: AbortSignal;
+  browserTemplate?: string;
   /** 书源脚本触发的宿主动作（如 refreshExplore），未传时忽略 */
   onSourceAction?: (action: LegadoJsAction) => void;
 }
@@ -437,30 +501,43 @@ export async function runExploreAction(
 ): Promise<string> {
   const runtime = await loadSourceRuntime(sourceId);
   const messages: string[] = [];
+  const { signal, browserTemplate, onSourceAction } = options ?? {};
+  const hooks = { signal, onOpenUrl, openBrowser, onSourceAction };
+  let dismissed: Promise<void> | undefined;
+
+  // 地址模板在两个发现入口都使用全局网页宿主。只等待关闭，不向脚本返回网页内容。
+  if (browserTemplate) {
+    hooks.onOpenUrl = (url, title, html, pageOptions) => {
+      dismissed = new Promise<void>((resolve) => {
+        openSourceBrowserPage(url, title, html, { ...pageOptions, onDismiss: resolve }, signal);
+      });
+    };
+  }
 
   try {
-    const runner = createRuleRunner(runtime, {
-      signal: options?.signal,
-      onSourceAction: options?.onSourceAction,
-    });
-    const resolvedAction = await resolveExploreAction(action, {
-      runner,
-      infoMap: runtime.state.infoMap,
-      baseUrl: runtime.source.url,
-    });
+    const context = { infoMap: runtime.state.infoMap, baseUrl: runtime.source.url };
+    // 地址动作已取出模板内的脚本，保留原求值上下文，避免二次解释字符串里的占位符。
+    const resolvedAction = browserTemplate
+      ? action
+      : await resolveExploreAction(action, {
+          ...context,
+          runner: createRuleRunner(runtime, hooks),
+        });
 
     await runSourceScript(runtime, resolvedAction, {
-      signal: options?.signal,
+      ...hooks,
+      values: browserTemplate
+        ? { ...context, url: browserTemplate, page: 1, ruleContext: true }
+        : undefined,
       onToast: (message) => messages.push(message.trim()),
-      onOpenUrl,
-      openBrowser,
-      onSourceAction: options?.onSourceAction,
     });
-
-    return messages.filter(Boolean).pop() ?? '';
   } finally {
     await flushSourceRuntime(runtime).catch(() => undefined);
   }
+
+  // 先写回脚本状态，关闭网页后由调用方重新读取分类。
+  if (dismissed) await dismissed;
+  return messages.filter(Boolean).pop() ?? '';
 }
 
 /** 发现页按书源持有一份完整条目和筛选快照，不按同名分类共享值。 */
@@ -472,7 +549,7 @@ export interface ExploreState {
 /** 仅交互入口补齐默认值，调试、测源继续使用只解析条目的 loadExploreEntries。 */
 export async function loadExploreState(
   sourceId: string,
-  options: { signal?: AbortSignal } = {},
+  options: ExploreLoadOptions = {},
 ): Promise<ExploreState> {
   const entries = await loadExploreEntries(sourceId, options);
   if (!entries.some((entry) => classifyExploreEntry(entry) === 'filter')) {
@@ -495,56 +572,97 @@ export async function loadExploreState(
   };
 }
 
-/** value 缺省表示只执行按钮；空字符串则是一次明确的清空操作。 */
-export async function changeExploreEntry(
+export type ExploreHostAction = (sourceId: string, action: LegadoJsAction) => void;
+
+/** 缺省 value 表示按钮，空字符串则是明确的筛选值。 */
+export interface ExploreChange {
+  entry: ExploreEntry;
+  value?: string;
+}
+
+/** 书源提示可包含任意文本，调用方按执行状态判断是否失败。 */
+export interface ExploreChangeFeedback {
+  output: string;
+  failed: boolean;
+}
+
+interface ExploreChangeOptions {
+  signal?: AbortSignal;
+  onOpenUrl?: (
+    url: string,
+    title?: string,
+    html?: string,
+    options?: LegadoBrowserPageOptions,
+  ) => void;
+  openBrowser?: LegadoBrowserHandler;
+  reloadAfterAction?: boolean;
+  onSourceAction?: ExploreHostAction;
+}
+
+/** 单条目入口也支持书源把搜索输入与提交按钮分开声明。 */
+export function changeExploreEntry(
   sourceId: string,
   entries: readonly ExploreEntry[],
   entry: ExploreEntry,
   value?: string,
-  options: {
-    signal?: AbortSignal;
-    onOpenUrl?: (
-      url: string,
-      title?: string,
-      html?: string,
-      options?: LegadoBrowserPageOptions,
-    ) => void;
-    openBrowser?: LegadoBrowserHandler;
-    reloadAfterAction?: boolean;
-  } = {},
-): Promise<ExploreState & { output: string }> {
-  const { signal } = options;
-  const saved =
-    value !== undefined ? await saveExploreInfoMap(sourceId, { [entry.title]: value }) : null;
+  options: ExploreChangeOptions & { submitButton?: ExploreEntry } = {},
+) {
+  const changes: ExploreChange[] = [{ entry, value }];
+  if (options.submitButton) changes.push({ entry: options.submitButton });
+  return changeExploreEntries(sourceId, entries, changes, options);
+}
+
+/** 一次确认只合并改动的键。脚本依次读取完整条件，最后统一重建分类与动态标题。 */
+export async function changeExploreEntries(
+  sourceId: string,
+  entries: readonly ExploreEntry[],
+  changes: readonly ExploreChange[],
+  options: ExploreChangeOptions = {},
+): Promise<ExploreState & ExploreChangeFeedback> {
+  const { signal, onOpenUrl, openBrowser } = options;
+  if (signal?.aborted) throw new AppError('CANCELLED', '操作已取消');
+  const values: Record<string, string> = Object.create(null);
+  const actions: { script: string; browserTemplate?: string }[] = [];
+  for (const { entry, value } of changes) {
+    if (value !== undefined) values[entry.title] = value;
+    if (entry.action)
+      actions.push({ script: entry.action, browserTemplate: entry.browserTemplate });
+  }
+  const saved = Object.keys(values).length ? await saveExploreInfoMap(sourceId, values) : null;
   let output = '';
+  let failed = false;
   let refresh = false;
-  if (entry.action) {
+  if (actions.length) {
     try {
-      output = await runExploreAction(
-        sourceId,
-        entry.action,
-        options.onOpenUrl,
-        options.openBrowser,
-        {
+      for (const { script, browserTemplate } of actions) {
+        if (signal?.aborted) throw new AppError('CANCELLED', '操作已取消');
+        const message = await runExploreAction(sourceId, script, onOpenUrl, openBrowser, {
           signal,
+          browserTemplate,
           onSourceAction: (action) => {
+            if (signal?.aborted) return;
             if (action.type === 'refreshExplore') refresh = true;
+            else options.onSourceAction?.(sourceId, action);
           },
-        },
-      );
+        });
+        if (browserTemplate) refresh = true;
+        if (message) output = message;
+      }
       if (refresh || options.reloadAfterAction) {
-        return { ...(await loadExploreState(sourceId, { signal })), output };
+        return { ...(await loadExploreState(sourceId, { signal })), output, failed: false };
       }
     } catch (error) {
       if (signal?.aborted || (error instanceof AppError && error.code === 'CANCELLED')) throw error;
       // 动作失败不回滚已提交的筛选值，仍回读会话并更新列表，避免控件和实际请求不一致。
+      failed = true;
       output = (refresh ? '刷新发现失败：' : '书源动作失败：') + getErrorMessage(error);
     }
   }
-  const infoMap = saved && !entry.action ? saved : await loadExploreInfoMap(sourceId);
+  const infoMap = saved && !actions.length ? saved : await loadExploreInfoMap(sourceId);
   return {
     entries: await resolveExploreEntryViewTexts(sourceId, entries, signal),
     infoMap,
     output,
+    failed,
   };
 }

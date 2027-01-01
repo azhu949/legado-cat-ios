@@ -88,6 +88,30 @@ export function createBookSourceRepository(db: SqlDatabase): BookSourceRepositor
       return rows.map(mapBookSourceRow);
     },
 
+    async listForExplore() {
+      // 导入时 enabled_explore 缺省为 1。排除没有发现入口的书源，避免把全部规则传到 JS。
+      // 兼容旧版 ruleFindUrl 和只在 mainJs 内声明分类的单文件书源。
+      const rows = await db.getAllAsync<Pick<BookSourceRow, 'id' | 'name' | 'url' | 'updated_at'>>(
+        `SELECT id, name, url, updated_at FROM book_sources
+         WHERE enabled = 1 AND enabled_explore = 1
+           AND CASE WHEN json_valid(raw_config) THEN (
+             trim(coalesce(json_extract(raw_config, '$.exploreUrl'),
+                           json_extract(raw_config, '$.ruleFindUrl'), ''), char(9,10,13,32)) NOT IN ('', '[]')
+             OR trim(coalesce(json_extract(raw_config, '$.homepageModules'), ''), char(9,10,13,32)) NOT IN ('', '[]')
+             OR instr(json_extract(raw_config, '$.mainJs'), 'explore') > 0
+           ) END
+         ORDER BY ${buildSourceOrder('weight', 'desc')}`,
+      );
+      return rows.map(({ id, name, url, updated_at }) => ({
+        id,
+        name,
+        url,
+        updatedAt: updated_at,
+        enabled: true,
+        enabledExplore: true,
+      }));
+    },
+
     async listForImport() {
       const rows = await db.getAllAsync<Omit<BookSourceRow, 'raw_config'>>(
         `SELECT id, name, url, group_id, enabled, enabled_search, enabled_explore, weight,

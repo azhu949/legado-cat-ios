@@ -1,8 +1,11 @@
 import {
+  BottomSheet,
   Button,
+  Form,
   HStack,
   Image,
   Menu,
+  NavigationStack,
   Picker,
   ProgressView,
   RNHostView,
@@ -10,6 +13,8 @@ import {
   Section,
   Spacer,
   Text,
+  Toolbar,
+  ToolbarItem,
   VStack,
   ZStack,
 } from '@expo/ui/swift-ui';
@@ -25,41 +30,224 @@ import {
   frame,
   labelsHidden,
   listRowBackground,
+  listRowSeparatorTint,
   menuIndicator,
+  navigationBarTitleDisplayMode,
+  navigationTitle,
   padding,
   pickerStyle,
+  preferredColorScheme,
+  presentationBackground,
+  presentationDetents,
+  presentationDragIndicator,
+  scrollContentBackground,
   shapes,
   tag,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
 import { Image as Preview } from 'expo-image';
 import { useState } from 'react';
 import { Alert, View, useWindowDimensions } from 'react-native';
 
 import { useBookshelfStore } from '@/stores/bookshelfStore';
-import { useAppTheme, type ColorSchemeName } from '@/theme';
+import { useThemeStore } from '@/stores/themeStore';
+import { getColors, useAppTheme, type ColorSchemeName } from '@/theme';
 import {
   BOOKSHELF_ILLUSTRATIONS,
-  findIllustration,
   type BackgroundAction,
   type BackgroundChoice,
 } from '@/theme/bookshelfBackgrounds';
 import { useReaderPageTheme } from '@/theme/ReaderPageTheme';
 
-export function BookshelfBackgroundPicker() {
-  const { colors, radius, spacing, scheme } = useAppTheme();
+interface BackgroundPickerProps {
+  scope: 'bookshelf' | 'profile';
+  rowColor: string;
+}
+
+interface BackgroundOption {
+  id: BackgroundChoice;
+  name: string;
+  source?: number | string;
+}
+
+function useBackgroundOptions(scope: BackgroundPickerProps['scope'], period: ColorSchemeName) {
+  const { choice, photoUri } = useBookshelfStore((state) =>
+    scope === 'profile' ? state.profileBackgrounds[period] : state.backgrounds[period],
+  );
+  const options: BackgroundOption[] =
+    scope === 'profile'
+      ? [
+          {
+            id: 'maple',
+            name: '风景插画',
+            source:
+              period === 'dark'
+                ? require('../../../../assets/images/profile-landscape-night.webp')
+                : require('../../../../assets/images/profile-landscape-day.webp'),
+          },
+        ]
+      : BOOKSHELF_ILLUSTRATIONS.map((item) => ({
+          id: item.id,
+          name: item.name,
+          source: item[period],
+        }));
+  options.push({ id: 'plain', name: '纯色' });
+  options.push({ id: 'photo', name: photoUri ? '自选照片' : '选照片', source: photoUri });
+  return { options, choice };
+}
+
+function BackgroundPreview({
+  option,
+  paper,
+  width,
+  height,
+  selected = false,
+}: {
+  option: BackgroundOption;
+  paper: string;
+  width: number;
+  height: number;
+  selected?: boolean;
+}) {
+  const { colors, radius, layout } = useAppTheme();
+  const { source, id } = option;
+  return (
+    <RNHostView matchContents>
+      <View
+        collapsable={false}
+        pointerEvents="none"
+        accessibilityElementsHidden
+        style={{
+          width,
+          height,
+          overflow: 'hidden',
+          borderRadius: width < layout.minTouchTarget ? radius.xs : radius.sm,
+          borderWidth: selected ? 2 : 1,
+          borderColor: selected ? colors.accent : colors.separator,
+          backgroundColor: paper,
+        }}
+      >
+        {source ? (
+          <Preview
+            accessible={false}
+            source={source}
+            cachePolicy={id === 'photo' ? 'none' : 'memory'}
+            enforceEarlyResizing={id === 'photo'}
+            contentFit="cover"
+            contentPosition={id === 'photo' ? 'center' : 'top right'}
+            recyclingKey={String(source)}
+            style={{ width: '100%', height: '100%' }}
+          />
+        ) : null}
+      </View>
+    </RNHostView>
+  );
+}
+
+export function BookshelfBackgroundPicker({ scope, rowColor }: BackgroundPickerProps) {
+  const { colors, spacing, scheme, layout } = useAppTheme();
+  const [open, setOpen] = useState(false);
+  const { options, choice } = useBackgroundOptions(scope, scheme);
+  const current = options.find((item) => item.id === choice) ?? options[0];
+  const title = scope === 'profile' ? '「我的」背景' : '书架背景';
+  const period = scheme === 'light' ? '日间' : '夜间';
+
+  return (
+    <BottomSheet
+      isPresented={open}
+      onIsPresentedChange={setOpen}
+      modifiers={[listRowBackground(rowColor), listRowSeparatorTint(colors.separator)]}
+      anchor={
+        <Button
+          onPress={() => setOpen(true)}
+          modifiers={[
+            buttonStyle('plain'),
+            accessibilityLabel(`${title}，${period}，${current.name}`),
+          ]}
+        >
+          <HStack
+            spacing={spacing.sm}
+            modifiers={[
+              frame({ minHeight: layout.minTouchTarget }),
+              contentShape(shapes.rectangle()),
+            ]}
+          >
+            <BackgroundPreview
+              option={current}
+              paper={colors.background}
+              width={spacing.xxxl}
+              height={spacing.xxl}
+            />
+            <Text modifiers={[foregroundStyle(colors.label)]}>{title}</Text>
+            <Spacer minLength={0} />
+            <Text
+              modifiers={[
+                font({ textStyle: 'subheadline' }),
+                foregroundStyle(colors.secondaryLabel),
+              ]}
+            >
+              {current.name}
+            </Text>
+            <Image systemName="chevron.right" size={spacing.md} color={colors.secondaryLabel} />
+          </HStack>
+        </Button>
+      }
+    >
+      <NavigationStack
+        modifiers={[
+          preferredColorScheme(scheme),
+          presentationBackground(colors.background),
+          tint(colors.accent),
+          presentationDetents(['medium', 'large']),
+          presentationDragIndicator('visible'),
+        ]}
+      >
+        <Toolbar>
+          <Form
+            modifiers={[
+              navigationTitle(title),
+              navigationBarTitleDisplayMode('inline'),
+              scrollContentBackground('hidden'),
+              background(colors.background),
+            ]}
+          >
+            <BackgroundEditor scope={scope} rowColor={rowColor} />
+          </Form>
+          <Toolbar.Content>
+            <ToolbarItem placement="confirmationAction">
+              <Button label="完成" onPress={() => setOpen(false)} />
+            </ToolbarItem>
+          </Toolbar.Content>
+        </Toolbar>
+      </NavigationStack>
+    </BottomSheet>
+  );
+}
+
+function BackgroundEditor({ scope, rowColor }: BackgroundPickerProps) {
+  const { colors, spacing, scheme, layout } = useAppTheme();
   // 分段选择只切换正在编辑的背景，不改变应用外观。
   const [editing, setEditing] = useState<ColorSchemeName>(scheme);
-  const previewTheme = useReaderPageTheme(editing);
-  const paper = editing === scheme ? colors.background : previewTheme.colors.background;
-  const { choice, photoUri } = useBookshelfStore((state) => state.backgrounds[editing]);
-  const busy = useBookshelfStore((state) => state.changingBackground);
-  const changeBackground = useBookshelfStore((state) => state.changeBackground);
-  const { width } = useWindowDimensions();
-  const tileWidth = Math.min(104, Math.max(72, Math.floor((width - 104) / 3)));
-  const tileHeight = Math.round(tileWidth * 1.32);
+  const followThemeColor = useThemeStore((state) => state.followThemeColor);
+  const previewTheme = useReaderPageTheme(editing, false, followThemeColor);
+  const paper = !followThemeColor
+    ? getColors(editing).background
+    : editing === scheme
+      ? colors.background
+      : previewTheme.colors.background;
+  const previewAccent = followThemeColor ? previewTheme.colors.accent : getColors(editing).accent;
+  const { choice, options } = useBackgroundOptions(scope, editing);
+  const busy = useBookshelfStore((state) =>
+    scope === 'profile' ? state.changingProfileBackground : state.changingBackground,
+  );
+  const changeBackground = useBookshelfStore((state) =>
+    scope === 'profile' ? state.changeProfileBackground : state.changeBackground,
+  );
+  const { width, fontScale } = useWindowDimensions();
+  const available = width - 2 * (layout.screenPadding + layout.cardPadding + spacing.md);
+  const tileWidth = Math.max(72 * fontScale, Math.min(104, Math.floor(available / 3)));
+  const tileHeight = Math.round(tileWidth * 0.8);
   const period = editing === 'light' ? '日间' : '夜间';
-  const current =
-    choice === 'plain' ? '主题色' : choice === 'photo' ? '自选照片' : findIllustration(choice).name;
 
   const change = (action: BackgroundAction) => {
     if (action === choice) return;
@@ -68,7 +256,8 @@ export function BookshelfBackgroundPicker() {
     });
   };
 
-  function option(id: BackgroundChoice, name: string, source?: number | string) {
+  function option(item: BackgroundOption) {
+    const { id, name, source } = item;
     const selected = id === choice;
     const photoMenu = id === 'photo' && selected;
     const modifiers = [
@@ -80,39 +269,17 @@ export function BookshelfBackgroundPicker() {
       <VStack spacing={spacing.sm} modifiers={[contentShape(shapes.rectangle())]}>
         <ZStack alignment="bottomTrailing">
           <ZStack>
-            <RNHostView matchContents>
-              <View
-                collapsable={false}
-                pointerEvents="none"
-                accessibilityElementsHidden
-                style={{
-                  width: tileWidth,
-                  height: tileHeight,
-                  overflow: 'hidden',
-                  borderRadius: radius.sm,
-                  borderWidth: selected ? 2 : 1,
-                  borderColor: selected ? colors.accent : colors.separator,
-                  backgroundColor: paper,
-                }}
-              >
-                {source ? (
-                  <Preview
-                    accessible={false}
-                    source={source}
-                    cachePolicy={id === 'photo' ? 'none' : 'disk'}
-                    enforceEarlyResizing={id === 'photo'}
-                    contentFit="cover"
-                    contentPosition={id === 'photo' ? 'center' : 'top right'}
-                    recyclingKey={String(source)}
-                    style={{ width: '100%', height: '100%' }}
-                  />
-                ) : null}
-              </View>
-            </RNHostView>
+            <BackgroundPreview
+              option={item}
+              paper={paper}
+              width={tileWidth}
+              height={tileHeight}
+              selected={selected}
+            />
             {!source ? (
               <Image
                 systemName={id === 'photo' ? 'photo.badge.plus' : 'paintpalette'}
-                color={previewTheme.colors.accent}
+                color={previewAccent}
               />
             ) : null}
           </ZStack>
@@ -155,7 +322,7 @@ export function BookshelfBackgroundPicker() {
       <Button
         key={id}
         modifiers={modifiers}
-        onPress={() => change(id === 'photo' && !photoUri ? 'pick' : id)}
+        onPress={() => change(id === 'photo' && !source ? 'pick' : id)}
       >
         {label}
       </Button>
@@ -164,20 +331,13 @@ export function BookshelfBackgroundPicker() {
 
   return (
     <Section
-      header={
-        <HStack modifiers={[foregroundStyle(colors.secondaryLabel)]}>
-          <Text>书架背景</Text>
-          <Spacer />
-          {busy ? <ProgressView /> : <Text>{`${period} · ${current}`}</Text>}
-        </HStack>
-      }
       footer={
         <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
-          随书架外观自动切换。自选照片不随应用内备份导出。
+          日间和夜间背景分别保存。自选照片不包含在应用备份中。
         </Text>
       }
     >
-      <VStack spacing={spacing.lg} modifiers={[listRowBackground(colors.fill), disabled(!!busy)]}>
+      <VStack spacing={spacing.lg} modifiers={[listRowBackground(rowColor), disabled(!!busy)]}>
         <Picker
           label="编辑背景"
           selection={editing}
@@ -190,14 +350,13 @@ export function BookshelfBackgroundPicker() {
         <ScrollView
           axes="horizontal"
           showsIndicators={false}
-          modifiers={[frame({ minHeight: tileHeight + 30 })]}
+          modifiers={[frame({ minHeight: tileHeight + spacing.xxxl * fontScale })]}
         >
           <HStack spacing={spacing.md} alignment="top">
-            {BOOKSHELF_ILLUSTRATIONS.map((item) => option(item.id, item.name, item[editing]))}
-            {option('plain', '主题色')}
-            {option('photo', photoUri ? '自选照片' : '选照片', photoUri)}
+            {options.map(option)}
           </HStack>
         </ScrollView>
+        {busy ? <ProgressView /> : null}
       </VStack>
     </Section>
   );

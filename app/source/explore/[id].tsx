@@ -1,6 +1,6 @@
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Linking, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
@@ -15,10 +15,14 @@ import type { ExploreEntry } from '@/engine/source/legadoExplore';
 import { hasRuleBookUrl, type SourceSearchBook } from '@/engine/source/legadoSearch';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { ExploreControls } from '@/features/bookstore/components/ExploreControls';
+import { ExplorePageControls } from '@/features/bookstore/components/ExplorePageControls';
+import { useExploreBooks } from '@/features/bookstore/useExploreBooks';
+import { discoverEmptyBooks } from '@/features/bookstore/discoverFilters';
 import { buildExploreFilterBar, exploreEntryLabel } from '@/features/bookstore/exploreFilterBar';
 import { SourceNavButton } from '@/features/source/components/SourceNavButton';
+import { previewBookParams } from '@/features/source/previewBook';
 import { loadBookSource } from '@/services/bookSources';
-import { changeExploreEntry, loadExploreBooks, loadExploreState } from '@/services/sourceExplore';
+import { changeExploreEntry, loadExploreState } from '@/services/sourceExplore';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
 
@@ -26,11 +30,6 @@ const SYMBOL_PATTERN = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B00}-\u
 
 function plainLabel(value: string): string {
   return value.replace(SYMBOL_PATTERN, '').replace(/\s+/g, ' ').trim() || value;
-}
-
-interface BookListView {
-  title: string;
-  books: SourceSearchBook[];
 }
 
 export default function SourceExploreScreen() {
@@ -44,18 +43,29 @@ export default function SourceExploreScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [infoMap, setInfoMap] = useState<Record<string, string>>({});
-  const [pending, setPending] = useState(false);
+  const [pendingValues, setPendingValues] = useState<Record<string, string> | null>(null);
+  const pending = pendingValues !== null;
+  const activeSourceIdRef = useRef(sourceId);
   const requestRef = useRef<AbortController | null>(null);
-  const bar = useMemo(() => buildExploreFilterBar(entries, infoMap), [entries, infoMap]);
+  const bar = useMemo(
+    () =>
+      buildExploreFilterBar(entries, pendingValues ? { ...infoMap, ...pendingValues } : infoMap),
+    [entries, infoMap, pendingValues],
+  );
   const [webPage, setWebPage] = useState<
     | (SourceWebPageRequest & {
         resolve: ((result: LegadoBrowserResult) => void) | null;
       })
     | null
   >(null);
-  const [bookList, setBookList] = useState<BookListView | null>(null);
+  const { list: bookList, loadBooks, clearBooks, loadMore } = useExploreBooks();
+  useEffect(() => {
+    activeSourceIdRef.current = sourceId;
+    clearBooks();
+  }, [clearBooks, sourceId]);
 
   const load = useCallback(async () => {
+    if (sourceId !== activeSourceIdRef.current) return;
     if (!sourceId) {
       setError('缺少书源参数');
       setLoading(false);
@@ -66,7 +76,7 @@ export default function SourceExploreScreen() {
     const controller = new AbortController();
     requestRef.current = controller;
     setLoading(true);
-    setPending(false);
+    setPendingValues(null);
     setError(null);
 
     try {
@@ -96,7 +106,11 @@ export default function SourceExploreScreen() {
 
   const goBack = () => {
     if (bookList) {
-      setBookList(null);
+      requestRef.current?.abort();
+      requestRef.current = new AbortController();
+      setLoading(false);
+      setError(null);
+      clearBooks();
       return;
     }
 
@@ -108,27 +122,11 @@ export default function SourceExploreScreen() {
     router.replace('/(tabs)/sources');
   };
 
-  const openBooks = useCallback(
-    async (entry: ExploreEntry) => {
-      if (!sourceId || !entry.url) {
-        return;
-      }
-
-      setLoading(true);
-      setError(null);
-      const signal = requestRef.current?.signal;
-
-      try {
-        const { books } = await loadExploreBooks(sourceId, entry, signal);
-        if (!signal?.aborted) setBookList({ title: plainLabel(exploreEntryLabel(entry)), books });
-      } catch (bookError) {
-        if (!signal?.aborted) setError(getErrorMessage(bookError));
-      } finally {
-        if (!signal?.aborted) setLoading(false);
-      }
-    },
-    [sourceId],
-  );
+  const openBooks = (entry: ExploreEntry) => {
+    if (!sourceId || sourceId !== activeSourceIdRef.current || !entry.url) return;
+    setError(null);
+    void loadBooks(sourceId, entry);
+  };
 
   const openBrowser = useCallback(
     (request: LegadoBrowserRequest) =>
@@ -162,14 +160,25 @@ export default function SourceExploreScreen() {
 
   const changeEntry = async (entry: ExploreEntry, value?: string) => {
     const signal = requestRef.current?.signal;
-    if (!sourceId || signal?.aborted || pending) return '';
-    setPending(true);
+    if (!sourceId || sourceId !== activeSourceIdRef.current || signal?.aborted || pending)
+      return '';
+    // 选项即时高亮；文本框自行保留草稿，失败时不重置输入。
+    setPendingValues(
+      value !== undefined && entry.type?.toLowerCase() !== 'text' ? { [entry.title]: value } : {},
+    );
     setError(null);
     try {
       const next = await changeExploreEntry(sourceId, entries, entry, value, {
         signal,
         onOpenUrl: openUrl,
         openBrowser,
+        onSourceAction: (id, action) => {
+          if (action.type === 'reLoginView') {
+            router.push({ pathname: '/source/login/[id]', params: { id } });
+          } else if (action.type === 'searchBook') {
+            router.push({ pathname: '/source/search/[id]', params: { id, keyword: action.key } });
+          }
+        },
         reloadAfterAction: true,
       });
       if (signal?.aborted) return '';
@@ -177,7 +186,7 @@ export default function SourceExploreScreen() {
       setInfoMap(next.infoMap);
       return next.output;
     } finally {
-      if (!signal?.aborted) setPending(false);
+      if (!signal?.aborted) setPendingValues(null);
     }
   };
 
@@ -188,27 +197,29 @@ export default function SourceExploreScreen() {
 
     router.push({
       pathname: '/source/preview',
-      params: { sourceId, bookUrl: book.bookUrl, title: book.name, bookType: book.type },
+      params: previewBookParams(sourceId, book),
     });
   };
 
   return (
-    <Screen scroll>
+    <Screen scroll={!bookList}>
       <View style={[styles.header, { paddingTop: theme.spacing.sm }]}>
         <SourceNavButton symbol="chevron.left" label="返回" onPress={goBack} />
         <SourceNavButton
           symbol="arrow.clockwise"
           label="刷新发现页"
-          disabled={pending || loading}
-          onPress={() => void load()}
+          disabled={pending || loading || bookList?.status === 'loading'}
+          onPress={() => (bookList ? openBooks(bookList.entry) : void load())}
         />
       </View>
 
       <AppText variant="title2" style={{ marginTop: theme.spacing.md }}>
-        {bookList ? bookList.title : `${sourceName || '书源'} · 发现`}
+        {bookList
+          ? plainLabel(exploreEntryLabel(bookList.entry))
+          : `${sourceName || '书源'} · 发现`}
       </AppText>
 
-      {loading ? (
+      {loading && !bookList ? (
         <View style={{ marginTop: theme.spacing.xl, alignItems: 'center' }}>
           <ActivityIndicator color={theme.colors.accent} />
           <AppText
@@ -250,7 +261,7 @@ export default function SourceExploreScreen() {
           <ExploreControls
             key={sourceId}
             bar={bar}
-            onSelectEntry={(entry) => void openBooks(entry)}
+            onSelectEntry={openBooks}
             onApplyFilter={changeEntry}
             onEntryAction={changeEntry}
             disabled={pending}
@@ -258,56 +269,92 @@ export default function SourceExploreScreen() {
         </View>
       ) : null}
 
-      {!loading && bookList ? (
-        <View style={{ marginTop: theme.spacing.lg }}>
-          {bookList.books.length === 0 ? (
-            <SourceEmptyState
-              symbol="books.vertical"
-              title="没有解析到书籍"
-              description="该分类下暂时没有内容"
-            />
-          ) : (
-            <Card padded={false}>
-              {bookList.books.map((book, index) => (
-                <Pressable
-                  key={`${book.name}-${index}`}
-                  onPress={() => openPreview(book)}
-                  disabled={!hasRuleBookUrl(book)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`查看 ${book.name}`}
-                  style={({ pressed }) => [
-                    styles.bookRow,
-                    {
-                      backgroundColor: pressed ? theme.colors.fill : 'transparent',
-                      borderBottomColor: theme.colors.separator,
-                      borderBottomWidth:
-                        index < bookList.books.length - 1 ? StyleSheet.hairlineWidth : 0,
-                      opacity: hasRuleBookUrl(book) ? 1 : 0.6,
-                    },
-                  ]}
-                >
-                  <View style={styles.bookText}>
-                    <AppText variant="body" numberOfLines={1}>
-                      {book.name}
-                    </AppText>
+      {bookList ? (
+        <FlatList
+          style={{ flex: 1, marginTop: theme.spacing.sm }}
+          contentContainerStyle={{ paddingBottom: theme.spacing.huge }}
+          contentInsetAdjustmentBehavior="never"
+          showsVerticalScrollIndicator={false}
+          data={bookList.books}
+          keyExtractor={(book, index) => (book.bookUrl ?? book.name) + '-' + index}
+          onEndReached={bookList.moreStatus === 'ready' ? loadMore : undefined}
+          onEndReachedThreshold={0.4}
+          ListHeaderComponent={
+            <Pressable
+              accessibilityRole="button"
+              onPress={goBack}
+              style={{
+                alignSelf: 'flex-start',
+                minHeight: theme.layout.minTouchTarget,
+                justifyContent: 'center',
+              }}
+            >
+              <AppText variant="subheadline" color="accent">
+                返回分类
+              </AppText>
+            </Pressable>
+          }
+          ListEmptyComponent={
+            bookList.status === 'loading' ? (
+              <ActivityIndicator
+                style={{ marginTop: theme.spacing.xl }}
+                color={theme.colors.accent}
+              />
+            ) : bookList.status === 'error' ? (
+              <SourceEmptyState
+                symbol="exclamationmark.triangle"
+                title="分类书籍加载失败"
+                description={bookList.error ?? '请稍后重试'}
+                actionLabel="重试"
+                onAction={() => openBooks(bookList.entry)}
+              />
+            ) : (
+              <SourceEmptyState
+                symbol="books.vertical"
+                {...discoverEmptyBooks(exploreEntryLabel(bookList.entry))}
+              />
+            )
+          }
+          ListFooterComponent={
+            <ExplorePageControls status={bookList.moreStatus} onRetry={loadMore} />
+          }
+          renderItem={({ item: book, index }) => (
+            <Pressable
+              onPress={() => openPreview(book)}
+              disabled={!hasRuleBookUrl(book)}
+              accessibilityRole="button"
+              accessibilityLabel={`查看 ${book.name}`}
+              style={({ pressed }) => [
+                styles.bookRow,
+                {
+                  backgroundColor: pressed ? theme.colors.fill : theme.colors.surface,
+                  borderBottomColor: theme.colors.separator,
+                  borderBottomWidth:
+                    index < bookList.books.length - 1 ? StyleSheet.hairlineWidth : 0,
+                  opacity: hasRuleBookUrl(book) ? 1 : 0.6,
+                },
+              ]}
+            >
+              <View style={styles.bookText}>
+                <AppText variant="body" numberOfLines={1}>
+                  {book.name}
+                </AppText>
 
-                    <AppText
-                      variant="caption1"
-                      color="secondaryLabel"
-                      numberOfLines={1}
-                      style={{ marginTop: 2 }}
-                    >
-                      {[book.author, book.latestChapter]
-                        .concat(book.updateTime ? [`更新 ${book.updateTime}`] : [])
-                        .filter((value) => Boolean(value))
-                        .join(' · ') || '无附加信息'}
-                    </AppText>
-                  </View>
-                </Pressable>
-              ))}
-            </Card>
+                <AppText
+                  variant="caption1"
+                  color="secondaryLabel"
+                  numberOfLines={1}
+                  style={{ marginTop: 2 }}
+                >
+                  {[book.author, book.latestChapter]
+                    .concat(book.updateTime ? [`更新 ${book.updateTime}`] : [])
+                    .filter((value) => Boolean(value))
+                    .join(' · ') || '无附加信息'}
+                </AppText>
+              </View>
+            </Pressable>
           )}
-        </View>
+        />
       ) : null}
 
       <SourceWebPage

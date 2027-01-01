@@ -450,17 +450,22 @@ export default function BookstoreScreen() {
 
   return (
     <Screen>
-      <View style={[styles.header, { paddingTop: theme.spacing.md }]}>
-        <AppText variant="largeTitle" numberOfLines={1} style={styles.title}>
-          书城
-        </AppText>
-
-        <BookshelfGlass style={styles.modeCapsule}>
-          <BookstoreModeSwitch mode={mode} onChange={setMode} />
-        </BookshelfGlass>
-      </View>
-
       <View style={[styles.pane, mode !== 'search' ? styles.hidden : null]}>
+        <View style={[styles.header, { paddingTop: theme.spacing.md }]}>
+          <AppText variant="largeTitle" numberOfLines={1} style={styles.title}>
+            书城
+          </AppText>
+          <BookshelfGlass style={styles.modeCapsule}>
+            <BookstoreModeSwitch
+              mode={mode}
+              onChange={(next) => {
+                Keyboard.dismiss();
+                setMode(next);
+              }}
+            />
+          </BookshelfGlass>
+        </View>
+
         <View style={[styles.searchRow, { marginTop: theme.spacing.md, gap: theme.spacing.md }]}>
           <View style={styles.searchField}>
             <BookstoreSearchField
@@ -622,7 +627,7 @@ export default function BookstoreScreen() {
       </View>
 
       <View style={[styles.pane, mode !== 'explore' ? styles.hidden : null]}>
-        <ExplorePane active={mode === 'explore'} />
+        <ExplorePane active={mode === 'explore'} onOpenSearch={() => setMode('search')} />
       </View>
     </Screen>
   );

@@ -3,7 +3,7 @@ import { FlatList, Pressable, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { Spinner } from '@/components/ui/Spinner';
-import type { BookSource } from '@/domain';
+import type { ExploreSource } from '@/services/bookSources';
 import { hasRuleBookUrl, type SourceSearchBook } from '@/engine/source/legadoSearch';
 import { BookStrip } from '@/features/book/components/BookStrip';
 import {
@@ -18,7 +18,7 @@ const BATCH_SIZE = 6;
 
 interface Props {
   set: HomepageCustomSet;
-  sources: BookSource[];
+  sources: ExploreSource[];
   onOpen: (sourceId: string, book: SourceSearchBook) => void;
 }
 

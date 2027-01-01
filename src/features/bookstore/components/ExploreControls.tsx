@@ -8,7 +8,7 @@ import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
 
 import {
-  nextExploreFilterChar,
+  selectedExploreValue,
   type ExploreButtonItem,
   type ExploreCategoryItem,
   type ExploreFilterBar,
@@ -22,6 +22,8 @@ interface ExploreControlsProps {
   onApplyFilter: (entry: ExploreEntry, value: string) => Promise<string>;
   onEntryAction: (entry: ExploreEntry) => Promise<string>;
   disabled?: boolean;
+  /** 面板只展示部分控件，原始布局的列宽和换行点不再适用。 */
+  panel?: boolean;
 }
 
 type EntryTab = ExploreCategoryItem | ExploreButtonItem;
@@ -89,7 +91,7 @@ function layoutRows(items: Control[]): Control[][] {
 }
 
 /** SwiftUI 的横向 PillTabs 不能单项折行；有布局声明时用同主题的可换行胶囊。 */
-function LayoutPill({
+export function LayoutPill({
   label,
   selected,
   disabled,
@@ -132,14 +134,16 @@ function LayoutPill({
   );
 }
 
-function TextFilter({
+export function TextFilter({
   item,
   disabled,
   onApply,
+  showLabel = true,
 }: {
   item: ExploreFilterItem;
   disabled: boolean;
   onApply: (value: string) => void;
+  showLabel?: boolean;
 }) {
   const theme = useAppTheme();
   const [draft, setDraft] = useState(item.value);
@@ -155,9 +159,11 @@ function TextFilter({
 
   return (
     <View style={{ gap: theme.spacing.xs }}>
-      <AppText variant="caption1" color="secondaryLabel" style={{ textAlign }}>
-        {label}
-      </AppText>
+      {showLabel ? (
+        <AppText variant="caption1" color="secondaryLabel" style={{ textAlign }}>
+          {label}
+        </AppText>
+      ) : null}
       <View style={[styles.row, { gap: theme.spacing.xs }]}>
         <TextInput
           accessibilityLabel={label}
@@ -213,6 +219,7 @@ export function ExploreControls({
   onApplyFilter,
   onEntryAction,
   disabled = false,
+  panel = false,
 }: ExploreControlsProps) {
   const theme = useAppTheme();
   const inFlight = useRef<symbol | null>(null);
@@ -233,7 +240,7 @@ export function ExploreControls({
     return null;
   }
 
-  const styled = items.some((item) => item.entry.style != null);
+  const styled = panel || items.some((item) => item.entry.style != null);
 
   // 同步占锁，覆盖同一帧内的连点和键盘重复提交。切源卸载后旧回调不再更新提示。
   const run = async (kind: Pending, task: () => Promise<string>) => {
@@ -303,17 +310,8 @@ export function ExploreControls({
     }
 
     const selectOption = (key: string) => {
-      const option = item.options.find((candidate) => candidate.key === key);
-      if (!option) {
-        return;
-      }
-      const value =
-        type === 'toggle' && option.selected
-          ? nextExploreFilterChar(item.entry, item.value)
-          : option.value;
-      if (value !== item.value) {
-        apply(value);
-      }
+      const value = selectedExploreValue(item, key);
+      if (value !== undefined) apply(value);
     };
 
     const options = item.options.map((option, index) => ({
@@ -321,7 +319,7 @@ export function ExploreControls({
       selected: option.selected,
       label: plainLabel(option.label) || `选项 ${index + 1}`,
     }));
-    const align = textAlignment(item);
+    const align = panel ? 'left' : textAlignment(item);
 
     return (
       <View
@@ -340,7 +338,7 @@ export function ExploreControls({
           color="secondaryLabel"
           style={styled ? { textAlign: align } : styles.label}
         >
-          {labelOf(item)}
+          {panel ? plainLabel(item.entry.title) || labelOf(item) : labelOf(item)}
         </AppText>
         {styled ? (
           options.map((option) => (
@@ -361,7 +359,22 @@ export function ExploreControls({
 
   return (
     <View style={{ gap: theme.spacing.sm }}>
-      {styled ? (
+      {panel ? (
+        <>
+          {bar.filters.map((item) => (
+            <View key={item.key}>{renderFilter(item)}</View>
+          ))}
+          {bar.buttons.map((item) => (
+            <LayoutPill
+              key={item.key}
+              label={labelOf(item)}
+              selected={false}
+              disabled={locked}
+              onPress={() => selectTab(item)}
+            />
+          ))}
+        </>
+      ) : styled ? (
         layoutRows(items).map((row) => (
           <View
             key={row[0].key}

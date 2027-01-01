@@ -12,12 +12,9 @@ import {
   padding,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
-import { StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
+import type { StyleProp, ViewStyle } from 'react-native';
 
 import { useAppTheme } from '@/theme';
-
-/** 标签高度，按 iOS 胶囊筛选标签取值 */
-const TAB_HEIGHT = 34;
 
 export interface PillTab {
   key: string;
@@ -32,6 +29,8 @@ interface PillTabsProps {
   disabled?: boolean;
   /** 横向滚动区域贴到页面两侧边缘，首尾再按页面边距留白 */
   bleed?: boolean;
+  /** 条件找书的紧凑横排，仅给选中项加底色。 */
+  compact?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -45,19 +44,27 @@ export function PillTabs({
   onSelect,
   disabled = false,
   bleed = false,
+  compact = false,
   style,
 }: PillTabsProps) {
   const theme = useAppTheme();
+  // 紧凑筛选行中，滚动容器与按钮等高，和左侧文字共用行中心线。
+  const tabHeight = compact ? 32 : 34;
+  const shape = compact ? shapes.roundedRectangle({ cornerRadius: 8 }) : shapes.capsule();
 
   return (
     <Host
       colorScheme={theme.scheme}
       seedColor={theme.colors.accent}
-      style={[styles.host, bleed ? { marginHorizontal: -theme.layout.screenPadding } : null, style]}
+      style={[
+        { height: tabHeight, alignSelf: compact ? 'center' : 'stretch' },
+        bleed ? { marginHorizontal: -theme.layout.screenPadding } : null,
+        style,
+      ]}
     >
       <ScrollView axes="horizontal" showsIndicators={false}>
         <HStack
-          spacing={theme.spacing.sm}
+          spacing={compact ? theme.spacing.xs : theme.spacing.sm}
           alignment="center"
           modifiers={bleed ? [padding({ horizontal: theme.layout.screenPadding })] : undefined}
         >
@@ -67,25 +74,31 @@ export function PillTabs({
               onPress={() => onSelect(tab.key)}
               modifiers={[
                 buttonStyle('plain'),
-                accessibilityLabel(tab.label),
+                accessibilityLabel(compact && tab.selected ? tab.label + '，已选中' : tab.label),
                 ...(disabled ? [disabledModifier(true)] : []),
               ]}
             >
               <Text
                 modifiers={[
                   font({
-                    size: theme.typography.subheadline.fontSize,
-                    weight: 'medium',
+                    size: compact
+                      ? theme.typography.footnote.fontSize
+                      : theme.typography.subheadline.fontSize,
+                    weight: compact && tab.selected ? 'bold' : 'medium',
                   }),
                   foregroundStyle(tab.selected ? theme.colors.onAccent : theme.colors.label),
-                  padding({ horizontal: theme.spacing.lg }),
-                  frame({ height: TAB_HEIGHT }),
+                  padding({ horizontal: compact ? 10 : theme.spacing.lg }),
+                  frame({ height: tabHeight }),
                   background(
-                    tab.selected ? theme.colors.accent : theme.colors.fill,
-                    shapes.capsule(),
+                    tab.selected
+                      ? theme.colors.accent
+                      : compact
+                        ? 'transparent'
+                        : theme.colors.fill,
+                    shape,
                   ),
-                  contentShape(shapes.capsule()),
-                  ...(disabled ? [opacity(0.55)] : []),
+                  contentShape(shape),
+                  ...(disabled && !(compact && tab.selected) ? [opacity(0.55)] : []),
                 ]}
               >
                 {tab.label}
@@ -97,11 +110,3 @@ export function PillTabs({
     </Host>
   );
 }
-
-const styles = StyleSheet.create({
-  host: {
-    // 显式高度交由 SwiftUI 横向 ScrollView 填满；不限制宽度会撑出大片空白
-    alignSelf: 'stretch',
-    height: TAB_HEIGHT,
-  },
-});

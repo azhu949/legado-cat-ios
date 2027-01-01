@@ -342,7 +342,7 @@ export function openSourceBrowserPage(
   url: string,
   title?: string,
   html?: string,
-  options?: LegadoBrowserPageOptions & { notice?: string },
+  options?: LegadoBrowserPageOptions & { notice?: string; onDismiss?: () => void },
   signal?: AbortSignal,
 ): void {
   enqueuePage(
@@ -355,7 +355,8 @@ export function openSourceBrowserPage(
       config: options?.config,
       capture: false,
     },
-    () => undefined,
+    // 只通知页面已关闭或取消，不把网页内容传给非捕获模式的调用方。
+    () => options?.onDismiss?.(),
     signal,
   );
 }

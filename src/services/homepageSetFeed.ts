@@ -1,10 +1,10 @@
-import type { BookSource } from '@/domain';
+import type { ExploreSource } from '@/services/bookSources';
 import { classifyExploreEntry, type ExploreEntry } from '@/engine/source/legadoExplore';
 import type { SourceSearchBook } from '@/engine/source/legadoSearch';
 import { getErrorMessage } from '@/utils/errors';
 
 import { homepageModuleId, type HomepageCustomModuleRef } from './homepageCustomSets';
-import { loadExploreBooks, loadExploreEntries } from './sourceExplore';
+import { loadExploreBooks, loadExploreState } from './sourceExplore';
 
 export interface HomepageSection {
   id: string;
@@ -22,7 +22,7 @@ export function homepageEntryKey(entry: ExploreEntry) {
 /** 同源模块串行复用分类和会话，不同书源最多同时加载三个。各区块独立交付。 */
 export async function loadHomepageSections(
   modules: readonly HomepageCustomModuleRef[],
-  sources: readonly BookSource[],
+  sources: readonly ExploreSource[],
   signal: AbortSignal,
   onSection: (section: HomepageSection) => void,
 ): Promise<void> {
@@ -46,7 +46,8 @@ export async function loadHomepageSections(
       let sourceError: string | undefined;
       if (source) {
         try {
-          for (const entry of await loadExploreEntries(sourceId, { signal })) {
+          const state = await loadExploreState(sourceId, { signal });
+          for (const entry of state.entries) {
             if (classifyExploreEntry(entry) !== 'category') continue;
             const key = homepageEntryKey(entry);
             if (!entries.has(key)) entries.set(key, entry);

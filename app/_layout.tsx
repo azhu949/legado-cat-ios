@@ -242,7 +242,7 @@ function RootNavigator() {
           options={{ ...nativeHeader('WebDAV 设置'), headerLeft: webDavHeaderLeft }}
         />
         <Stack.Screen name="reader-settings" options={profileHeader('阅读设置')} />
-        <Stack.Screen name="bookshelf-settings" options={profileHeader('书架设置')} />
+        <Stack.Screen name="bookshelf-settings" options={profileHeader('主页设置')} />
         <Stack.Screen name="network" options={profileHeader('网络设置')} />
         <Stack.Screen name="bookmarks" options={profileHeader('书签')} />
         <Stack.Screen name="highlights" options={profileHeader('划线')} />

@@ -16,14 +16,21 @@ import { createId } from '@/utils/id';
 import { logger } from '@/utils/logger';
 
 // 设置不随应用内备份导出。只记文件名，容器路径变化时按当前文档目录重新定位。
-const settingKey = (scheme: ColorSchemeName) => `local.bookshelfBackground.${scheme}`;
+type BackgroundScope = 'bookshelf' | 'profile';
+const settingKey = (scope: BackgroundScope, scheme: ColorSchemeName) =>
+  `local.${scope}Background.${scheme}`;
+// 原生模块的照片校验和备份排除固定使用该目录，两个页面只拆分设置键。
 const directoryName = 'bookshelf-backgrounds';
 const nativePhotos = requireOptionalNativeModule<{
   excludeFromBackup(): Promise<void>;
   validatePhoto(fileName: string): Promise<void>;
 }>('ReadFlowBookshelf');
 
-function parseBackground(scheme: ColorSchemeName, raw: string | null): BookshelfBackground {
+function parseBackground(
+  scope: BackgroundScope,
+  scheme: ColorSchemeName,
+  raw: string | null,
+): BookshelfBackground {
   if (!raw) return DEFAULT_BACKGROUND;
   try {
     const { choice, fileName } = JSON.parse(raw);
@@ -43,24 +50,38 @@ function parseBackground(scheme: ColorSchemeName, raw: string | null): Bookshelf
   }
 }
 
-async function loadBackground(scheme: ColorSchemeName): Promise<BookshelfBackground> {
+async function loadBackground(
+  scope: BackgroundScope,
+  scheme: ColorSchemeName,
+): Promise<BookshelfBackground> {
   try {
     const { settings } = createRepositories(await getDatabase());
-    return parseBackground(scheme, await settings.get(settingKey(scheme)));
+    return parseBackground(scope, scheme, await settings.get(settingKey(scope, scheme)));
   } catch {
     return DEFAULT_BACKGROUND;
   }
 }
 
-export async function loadBookshelfBackgrounds(): Promise<BookshelfBackgrounds> {
-  const [light, dark] = await Promise.all([loadBackground('light'), loadBackground('dark')]);
+async function loadBackgrounds(scope: BackgroundScope): Promise<BookshelfBackgrounds> {
+  const [light, dark] = await Promise.all([
+    loadBackground(scope, 'light'),
+    loadBackground(scope, 'dark'),
+  ]);
   // 已有照片也要补上排除标记，失败时保留原图并在下次启动重试。
   if (nativePhotos && (light.photoUri || dark.photoUri)) {
     await nativePhotos.excludeFromBackup().catch(() => {
-      logger.warn('未能将书架照片目录排除在系统备份之外');
+      logger.warn('未能将主页背景照片目录排除在系统备份之外');
     });
   }
   return { light, dark };
+}
+
+export async function loadBookshelfBackgrounds(): Promise<BookshelfBackgrounds> {
+  return loadBackgrounds('bookshelf');
+}
+
+export async function loadProfileBackgrounds(): Promise<BookshelfBackgrounds> {
+  return loadBackgrounds('profile');
 }
 
 function removeCopy(file: File | null) {
@@ -100,13 +121,14 @@ async function importPhoto(source: File, destination: File) {
 }
 
 /** 取消返回 null。新图可解码且设置写入成功后才删除旧副本。 */
-export async function changeBookshelfBackground(
+async function changeBackground(
+  scope: BackgroundScope,
   scheme: ColorSchemeName,
   action: BackgroundAction,
 ): Promise<BookshelfBackground | null> {
   const { settings } = createRepositories(await getDatabase());
-  const key = settingKey(scheme);
-  const previous = parseBackground(scheme, await settings.get(key));
+  const key = settingKey(scope, scheme);
+  const previous = parseBackground(scope, scheme, await settings.get(key));
   const oldFile = previous.photoUri ? new File(previous.photoUri) : null;
   let file = oldFile;
   let choice = previous.choice;
@@ -138,4 +160,18 @@ export async function changeBookshelfBackground(
   }
   if (file !== oldFile) removeCopy(oldFile);
   return { choice, photoUri: file?.uri ?? '' };
+}
+
+export async function changeBookshelfBackground(
+  scheme: ColorSchemeName,
+  action: BackgroundAction,
+): Promise<BookshelfBackground | null> {
+  return changeBackground('bookshelf', scheme, action);
+}
+
+export async function changeProfileBackground(
+  scheme: ColorSchemeName,
+  action: BackgroundAction,
+): Promise<BookshelfBackground | null> {
+  return changeBackground('profile', scheme, action);
 }

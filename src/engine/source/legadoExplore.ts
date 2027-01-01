@@ -1,8 +1,15 @@
+import { parse } from 'acorn';
+
 import type { LegadoScriptValues } from '@/engine/legado-js/types';
 import { collectJsStringContentRanges, type JsStringRange } from '../legado-js/jsScanner';
 import { AppError, isScriptAbortError } from '@/utils/errors';
-import { findUrlOptionsSeparator, readOptionJs, splitUrlOptions } from '../legado-js/urlOptions';
-import { resolveUrl } from '../network/url';
+import {
+  findTemplateEnd,
+  findUrlOptionsSeparator,
+  readOptionJs,
+  splitUrlOptions,
+} from '../legado-js/urlOptions';
+import { resolveRuleUrl } from '../network/url';
 import { parseScriptRule, scriptValueToText } from '../rule/script';
 import {
   readLegadoSourceConfig,
@@ -49,6 +56,10 @@ export type ExploreEntryStyle = {
 };
 
 export interface ExploreEntry {
+  /** 仅标记书源配置中直接声明的地址脚本，不信任脚本返回的数据携带的标志。 */
+  urlScript?: boolean;
+  /** 仅由解析器识别的纯网页动作，保留原模板供脚本读取 url。 */
+  browserTemplate?: string;
   /** 同址模块可依赖不同的临时变量，不能用请求地址去重。 */
   homepage?: { key: string; type: string; args?: string; layoutConfig?: string };
   title: string;
@@ -118,8 +129,12 @@ export function readStoredExploreFilterValue(
     return undefined;
   }
 
-  // 空串是用户主动清空后的有效输入，不能再次套用默认值。
-  return entry.type?.toLowerCase() === 'text' ? stored : stored.trim() || undefined;
+  // 保留用户清空的文本，以及书源明确提供的空串或带空格的候选值。
+  if (entry.type?.toLowerCase() === 'text' || entry.chars.includes(stored)) {
+    return stored;
+  }
+
+  return stored.trim() || undefined;
 }
 
 /** 只返回需补写到书源会话 InfoMap 的默认值。 */
@@ -173,14 +188,20 @@ export function readLegadoExploreConfig(input: string | LegadoSourceConfig): Leg
   };
 }
 
-/** 发现页解析规则选择：ruleExplore.bookList 为空时回退 ruleSearch */
+/** 部分书源只改列表选择器，书名和详情地址仍沿用搜索规则。 */
 export function resolveExploreBookRules(
   config: Pick<LegadoExploreConfig, 'rules' | 'searchRules'>,
 ): { rules: Record<string, string>; scope: 'ruleExplore' | 'ruleSearch' } {
   const hasExploreList = Boolean((config.rules.bookList ?? '').trim());
 
   return {
-    rules: hasExploreList ? config.rules : config.searchRules,
+    rules: hasExploreList
+      ? {
+          ...config.rules,
+          name: config.rules.name || config.searchRules.name || '',
+          bookUrl: config.rules.bookUrl || config.searchRules.bookUrl || '',
+        }
+      : config.searchRules,
     scope: hasExploreList ? 'ruleExplore' : 'ruleSearch',
   };
 }
@@ -335,14 +356,16 @@ export function parseExploreTextEntries(text: string): ExploreEntry[] {
       return;
     }
 
-    const separator = trimmed.indexOf('::');
-    const title = (separator >= 0 ? trimmed.slice(0, separator) : trimmed).trim();
+    // 只有地址的书源也能直接进入书单，普通分组标题仍不可点击。
+    const direct = /^(?:https?:\/\/|data:|\/|\.{1,2}\/|\{\{)/i.test(trimmed);
+    const separator = direct ? -1 : trimmed.indexOf('::');
+    const title = direct ? '推荐' : (separator >= 0 ? trimmed.slice(0, separator) : trimmed).trim();
 
     if (!title) {
       return;
     }
 
-    const url = separator >= 0 ? trimmed.slice(separator + 2).trim() : '';
+    const url = direct ? trimmed : separator >= 0 ? trimmed.slice(separator + 2).trim() : '';
 
     entries.push({
       title,
@@ -685,7 +708,7 @@ const EXPLORE_PAGE_TEMPLATE = /\{\{\s*page\s*\}\}/gi;
  * 不能再改写查询参数。
  */
 export function supportsExplorePageParam(url: string): boolean {
-  if (!url) {
+  if (!url || /^data:/i.test(url)) {
     return false;
   }
 
@@ -830,10 +853,61 @@ export class ExploreUrlFormatError extends AppError {
   }
 }
 
+/** 相对路径只拼接地址部分，避免把请求体或请求头中的双斜线当作路径压缩。 */
+export function resolveExploreRequestUrl(sourceUrl: string, rule: string): string {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(rule)) return rule;
+  const separator = findUrlOptionsSeparator(rule);
+  const address = separator < 0 ? rule : rule.slice(0, separator);
+  const path = address.split(/[?#]/, 1)[0] ?? '';
+  if (!path) return sourceUrl.split(/[?#]/, 1)[0] + rule;
+  const resolved = resolveRuleUrl(sourceUrl, path);
+  const slash = path.endsWith('/') && !resolved.endsWith('/') ? '/' : '';
+  return resolved + slash + rule.slice(path.length);
+}
+
+/** @js: 以字段结尾为界，不能让首个地址吞掉 JSON 中的其它字段或后面的分类。 */
+function parseConfiguredScriptEntries(raw: string): ExploreEntry[] | null {
+  if (!/@js:/i.test(raw)) return null;
+  if (raw.startsWith('[')) return parseExploreJsonArray(raw);
+  return /::[^\r\n]*@js:/i.test(raw) ? parseExploreTextEntries(raw) : null;
+}
+
+/** 只接受完整模板中的单次调用。带后续返回值、拼接或条件的表达式仍可能产生书单地址。 */
+function exploreBrowserAction(url: string): string | null {
+  if (
+    !url.startsWith('{{') ||
+    !url.includes('startBrowser') ||
+    findTemplateEnd(url, 0) !== url.length - 2
+  ) {
+    return null;
+  }
+
+  const code = url.slice(2, -2).trim();
+  try {
+    const { body } = parse(code, { ecmaVersion: 'latest' });
+    const statement = body[0];
+    if (body.length !== 1 || statement?.type !== 'ExpressionStatement') return null;
+    const call = statement.expression;
+    if (call.type !== 'CallExpression' || !call.arguments.length) return null;
+    const target = call.callee;
+    return target.type === 'MemberExpression' &&
+      !target.computed &&
+      target.object.type === 'Identifier' &&
+      target.object.name === 'java' &&
+      target.property.type === 'Identifier' &&
+      target.property.name === 'startBrowser'
+      ? code
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveExploreUrl(
   exploreUrl: string,
   sourceUrl: string,
   runner: (code: string, values: LegadoScriptValues) => Promise<unknown>,
+  jsSource = false,
 ): Promise<ExploreEntry[]> {
   const raw = exploreUrl.trim();
 
@@ -844,10 +918,25 @@ export async function resolveExploreUrl(
   const script = parseScriptRule(raw);
   let entries: ExploreEntry[];
 
-  if (script && !script.prefix && !script.rest) {
+  const wholeScript = script && !script.prefix && !script.rest;
+  const configured = wholeScript ? null : parseConfiguredScriptEntries(raw);
+  if (wholeScript) {
     // 整段脚本：脚本产出分类数组（或 JSON/文本），结果为空也不回退文本解析
     const result = await runner(script.code, { page: 1, baseUrl: sourceUrl });
     entries = parseExploreEntries(scriptValueToText(result));
+  } else if (configured) {
+    entries = configured;
+    for (const entry of entries) {
+      if (entry.url && hasUrlScriptSegments(entry.url)) entry.urlScript = true;
+      if (hasUrlScriptSegments(entry.title)) {
+        const title = await resolveUrlRule(entry.title, {
+          runner,
+          values: { page: 1, baseUrl: sourceUrl },
+          mode: 'inline',
+        });
+        entry.title = title.text.trim() || entry.title;
+      }
+    }
   } else {
     // 内嵌脚本片段：`<js>...</js>` / `@js:` 就近替换自身，JSON 数组与 `分类::地址` 文本原样保留；
     // JSON 数组里的片段结果按字符串字面量边界转义，结果含引号或换行时不会破坏 JSON 结构
@@ -889,10 +978,18 @@ export async function resolveExploreUrl(
   // 纯筛选项无需地址或动作：其值可由同一来源的分类 URL、动态标题或按钮读取。
   return entries
     .filter((entry) => entry.url || entry.action || classifyExploreEntry(entry) === 'filter')
-    .map((entry) => ({
-      ...entry,
-      url: entry.url ? resolveUrl(sourceUrl, entry.url) : null,
-    }));
+    .map((entry) => {
+      const { url } = entry;
+      if (!url || entry.urlScript) return entry;
+      if (!entry.action && !entry.chars.length && classifyExploreEntry(entry) !== 'filter') {
+        const action = exploreBrowserAction(url);
+        if (action) return { ...entry, type: 'button', url: null, action, browserTemplate: url };
+      }
+      // JS 源的 url 可以只是分类标识。模板可能生成完整地址，必须先求值再补基址。
+      return jsSource || hasUrlTemplate(url)
+        ? entry
+        : { ...entry, url: resolveExploreRequestUrl(sourceUrl, url) };
+    });
 }
 
 function buildExploreValues(context: ExploreEvalContext): LegadoScriptValues {

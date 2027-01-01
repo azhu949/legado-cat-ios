@@ -1,4 +1,3 @@
-import { BottomSheet, RNHostView } from '@expo/ui';
 import { Button, HStack, Host, Image, Text, VStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
@@ -13,12 +12,13 @@ import {
   padding,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
-import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
 import { useAppTheme } from '@/theme';
+
+import { DiscoverPanel, useDiscoverPanel } from './DiscoverPanel';
 
 /** 占满父容器宽度时给 frame 的上限，远大于屏宽即可 */
 const ROW_MAX_WIDTH = 10000;
@@ -46,69 +46,55 @@ interface SourcePickerSheetProps {
  */
 export function SourcePickerSheet({ title, subtitle, items, onClose }: SourcePickerSheetProps) {
   const theme = useAppTheme();
-  const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const sheet = useDiscoverPanel('source', onClose);
 
   return (
-    <BottomSheet
-      isPresented
-      onDismiss={onClose}
-      containerColor={theme.colors.surface}
-      contentPadding={{ top: 16, bottom: 0 }}
-    >
-      <RNHostView matchContents={{ vertical: true }}>
-        <View
-          style={{
-            backgroundColor: theme.colors.surface,
-            paddingBottom: insets.bottom + theme.spacing.md,
-          }}
-        >
-          <View
-            style={[
-              styles.header,
-              {
-                paddingHorizontal: theme.layout.cardPadding,
-                paddingBottom: theme.spacing.md,
-              },
-            ]}
+    <DiscoverPanel sheet={sheet} compactHeight={88 + items.length * 64}>
+      <View
+        style={[
+          styles.header,
+          {
+            paddingHorizontal: theme.layout.cardPadding,
+            paddingBottom: theme.spacing.md,
+          },
+        ]}
+      >
+        <View style={{ flex: 1 }}>
+          <AppText variant="headline" numberOfLines={2}>
+            {title}
+          </AppText>
+
+          <AppText
+            variant="footnote"
+            color="secondaryLabel"
+            numberOfLines={1}
+            style={{ marginTop: theme.spacing.xs }}
           >
-            <View style={{ flex: 1 }}>
-              <AppText variant="headline" numberOfLines={2}>
-                {title}
-              </AppText>
-
-              <AppText
-                variant="footnote"
-                color="secondaryLabel"
-                numberOfLines={1}
-                style={{ marginTop: theme.spacing.xs }}
-              >
-                {subtitle}
-              </AppText>
-            </View>
-
-            <SourceIconButton
-              symbol="xmark"
-              label="关闭书源选择"
-              size={15}
-              weight="semibold"
-              tintColor={theme.colors.tertiaryLabel}
-              onPress={onClose}
-              boxSize={36}
-            />
-          </View>
-
-          <ScrollView
-            style={{ maxHeight: Math.min(windowHeight * 0.5, 420) }}
-            showsVerticalScrollIndicator={false}
-          >
-            {items.map((item, index) => (
-              <SourcePickerRow key={item.key} item={item} showDivider={index < items.length - 1} />
-            ))}
-          </ScrollView>
+            {subtitle}
+          </AppText>
         </View>
-      </RNHostView>
-    </BottomSheet>
+
+        <SourceIconButton
+          symbol="xmark"
+          label="关闭书源选择"
+          size={15}
+          weight="semibold"
+          tintColor={theme.colors.tertiaryLabel}
+          onPress={() => sheet.close()}
+          boxSize={36}
+        />
+      </View>
+
+      <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+        {items.map((item, index) => (
+          <SourcePickerRow
+            key={item.key}
+            item={{ ...item, onPress: () => sheet.close(item.onPress) }}
+            showDivider={index < items.length - 1}
+          />
+        ))}
+      </ScrollView>
+    </DiscoverPanel>
   );
 }
 

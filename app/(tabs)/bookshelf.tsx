@@ -59,6 +59,7 @@ import { importTxtFile } from '@/services/txtImport';
 import { BOOKSHELF_GROUP_ALL, useBookshelfStore } from '@/stores/bookshelfStore';
 import { useTxtTocRulesStore } from '@/stores/txtTocRulesStore';
 import { useBookshelfUpdateStore } from '@/stores/bookshelfUpdateStore';
+import { useThemeStore } from '@/stores/themeStore';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
 
@@ -73,6 +74,10 @@ export default function BookshelfScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
 
+  const background = useBookshelfStore((state) => state.backgrounds[theme.scheme]);
+  const followThemeColor = useThemeStore((state) => state.followThemeColor);
+  const headerInk =
+    background.choice !== 'plain' && !followThemeColor ? theme.profileInks.onImage : theme.colors;
   const viewMode = useBookshelfStore((state) => state.viewMode);
   const shelfLayout = useBookshelfStore((state) => state.shelfLayout);
   const classic = shelfLayout === 'classic';
@@ -617,7 +622,7 @@ export default function BookshelfScreen() {
             },
           ]}
         >
-          <BookshelfBackdrop />
+          <BookshelfBackdrop background={background} />
           <View style={[styles.header, { paddingTop: theme.spacing.md }]}>
             <View style={[styles.heading, { marginRight: theme.spacing.sm }]}>
               <AppText
@@ -626,12 +631,20 @@ export default function BookshelfScreen() {
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.65}
-                style={[styles.title, !classic && !selecting && styles.shelfTitle]}
+                style={[
+                  styles.title,
+                  !classic && !selecting && styles.shelfTitle,
+                  { color: headerInk.label },
+                ]}
               >
                 {selecting ? `已选 ${selectedCount} 本` : '书架'}
               </AppText>
               {!classic && !selecting && !hasFilters && books.length > 0 && contentWidth >= 320 ? (
-                <AppText variant="footnote" color="secondaryLabel" maxFontSizeMultiplier={1.2}>
+                <AppText
+                  variant="footnote"
+                  maxFontSizeMultiplier={1.2}
+                  style={{ color: headerInk.secondaryLabel }}
+                >
                   {books.length} 本
                 </AppText>
               ) : null}
@@ -709,6 +722,7 @@ export default function BookshelfScreen() {
             <BookshelfFilterTabs
               tabs={filterTabs}
               classic={classic}
+              ink={headerInk}
               onSelect={handleSelectFilter}
             />
           </View>

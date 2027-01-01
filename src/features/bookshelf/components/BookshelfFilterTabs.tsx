@@ -1,7 +1,7 @@
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
-import { useAppTheme } from '@/theme';
+import { useAppTheme, type ThemeColors } from '@/theme';
 
 export interface BookshelfFilterTab {
   key: string;
@@ -12,6 +12,7 @@ export interface BookshelfFilterTab {
 interface BookshelfFilterTabsProps {
   tabs: readonly BookshelfFilterTab[];
   classic?: boolean;
+  ink: Pick<ThemeColors, 'label' | 'secondaryLabel'>;
   onSelect: (key: string) => void;
 }
 
@@ -19,10 +20,15 @@ interface BookshelfFilterTabsProps {
  * 原木布局用下划线标识当前分组，经典布局用胶囊。
  * 横向滚动区域贴到页面两侧边缘，首尾再按页面边距留白。
  */
-export function BookshelfFilterTabs({ tabs, classic = false, onSelect }: BookshelfFilterTabsProps) {
+export function BookshelfFilterTabs({
+  tabs,
+  classic = false,
+  ink,
+  onSelect,
+}: BookshelfFilterTabsProps) {
   const theme = useAppTheme();
-  const selectedColor = classic ? 'onAccent' : 'label';
-  const unselectedColor = classic ? 'label' : 'secondaryLabel';
+  const selectedColor = classic ? theme.colors.onAccent : ink.label;
+  const unselectedColor = classic ? theme.colors.label : ink.secondaryLabel;
 
   return (
     <ScrollView
@@ -67,8 +73,10 @@ export function BookshelfFilterTabs({ tabs, classic = false, onSelect }: Bookshe
           <AppText
             variant={classic ? 'subheadline' : 'callout'}
             numberOfLines={1}
-            color={tab.selected ? selectedColor : unselectedColor}
-            style={{ fontWeight: !classic && tab.selected ? '700' : '500' }}
+            style={{
+              color: tab.selected ? selectedColor : unselectedColor,
+              fontWeight: !classic && tab.selected ? '700' : '500',
+            }}
           >
             {tab.label}
           </AppText>

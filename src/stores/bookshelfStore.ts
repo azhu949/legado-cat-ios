@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-import { changeBookshelfBackground } from '@/services/bookshelfBackground';
+import { changeBookshelfBackground, changeProfileBackground } from '@/services/bookshelfBackground';
 import { queueBookshelfPreferencesSave, type PersistedShelfLayout } from '@/services/preferences';
 import type { ColorSchemeName } from '@/theme';
 import {
@@ -38,13 +38,16 @@ export const BOOKSHELF_GROUP_ALL = 'all';
 
 export interface BookshelfState {
   backgrounds: BookshelfBackgrounds;
+  profileBackgrounds: BookshelfBackgrounds;
   changingBackground: ColorSchemeName | null;
+  changingProfileBackground: ColorSchemeName | null;
   changeBackground: (scheme: ColorSchemeName, action: BackgroundAction) => Promise<void>;
+  changeProfileBackground: (scheme: ColorSchemeName, action: BackgroundAction) => Promise<void>;
   viewMode: BookshelfViewMode;
   /** 页面布局与网格、列表视图独立切换。 */
   shelfLayout: BookshelfLayout;
   sortKey: BookshelfSortKey;
-  /** 用户是否在书架手动切换过排序；为 false 时启动使用「书架设置」里的默认排序 */
+  /** 用户是否在书架手动切换过排序。为 false 时启动使用「主页设置」里的默认排序。 */
   sortCustomized: boolean;
   activeGroupId: string;
   keyword: string;
@@ -61,7 +64,9 @@ export interface BookshelfState {
 
 export const useBookshelfStore = create<BookshelfState>((set, get) => ({
   backgrounds: { light: DEFAULT_BACKGROUND, dark: DEFAULT_BACKGROUND },
+  profileBackgrounds: { light: DEFAULT_BACKGROUND, dark: DEFAULT_BACKGROUND },
   changingBackground: null,
+  changingProfileBackground: null,
   changeBackground: async (scheme, action) => {
     if (get().changingBackground) return;
     set({ changingBackground: scheme });
@@ -72,6 +77,20 @@ export const useBookshelfStore = create<BookshelfState>((set, get) => ({
       }
     } finally {
       set({ changingBackground: null });
+    }
+  },
+  changeProfileBackground: async (scheme, action) => {
+    if (get().changingProfileBackground) return;
+    set({ changingProfileBackground: scheme });
+    try {
+      const background = await changeProfileBackground(scheme, action);
+      if (background !== null) {
+        set((state) => ({
+          profileBackgrounds: { ...state.profileBackgrounds, [scheme]: background },
+        }));
+      }
+    } finally {
+      set({ changingProfileBackground: null });
     }
   },
   viewMode: 'grid',

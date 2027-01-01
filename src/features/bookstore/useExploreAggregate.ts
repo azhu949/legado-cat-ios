@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { BookSource } from '@/domain';
+import type { ExploreSource } from '@/services/bookSources';
 import { classifyExploreEntry, type ExploreEntry } from '@/engine/source/legadoExplore';
 import {
   buildAggregateCategories,
@@ -13,7 +13,12 @@ import {
   type ExploreAggregateSource,
   type ExploreBookSnapshot,
 } from '@/services/exploreAggregate';
-import { changeExploreEntry } from '@/services/sourceExplore';
+import {
+  changeExploreEntries,
+  type ExploreChange,
+  type ExploreChangeFeedback,
+  type ExploreHostAction,
+} from '@/services/sourceExplore';
 import type { AsyncStatus } from '@/types';
 import { getErrorMessage } from '@/utils/errors';
 
@@ -36,16 +41,19 @@ export interface ExploreAggregateFeed {
     source: ExploreAggregateSource,
     entry: ExploreEntry,
     value?: string,
-  ) => Promise<string>;
+  ) => Promise<ExploreChangeFeedback | undefined>;
+  applyChanges: (
+    edits: ReadonlyMap<string, readonly ExploreChange[]>,
+  ) => Promise<ExploreChangeFeedback | undefined>;
   /** 单源视图修改过会话后，下次进入聚合时重新读取。 */
   invalidate: () => void;
-  reload: (nextSources?: readonly BookSource[]) => void;
+  reload: (nextSources?: readonly ExploreSource[]) => void;
   retryCategories: () => void;
   retryBooks: () => void;
 }
 
-function sourceSignatureOf(sources: readonly BookSource[]): string {
-  return sources.map((source) => `${source.id}:${source.name}`).join('|');
+function sourceSignatureOf(sources: readonly ExploreSource[]): string {
+  return sources.map((source) => `${source.id}:${source.updatedAt}:${source.name}`).join('|');
 }
 
 function selectEntries(
@@ -73,8 +81,9 @@ function availableSelection(
 /** 书城发现页的多源聚合：分类按同名合并，筛选和动作始终绑定原始书源。 */
 export function useExploreAggregate(
   active: boolean,
-  sources: BookSource[],
+  sources: ExploreSource[],
   sourceStatus: AsyncStatus,
+  onSourceAction?: ExploreHostAction,
 ): ExploreAggregateFeed {
   const [states, setStates] = useState<ExploreAggregateSource[]>([]);
   const categories = useMemo(() => buildAggregateCategories(states), [states]);
@@ -115,15 +124,15 @@ export function useExploreAggregate(
     async (
       next: ExploreAggregateSelection | null,
       list: ExploreAggregateCategory[],
-      changedSourceId?: string,
+      changedSourceIds?: readonly string[],
     ) => {
       const entries = selectEntries(next, list);
       booksAbortRef.current?.abort();
       booksAbortRef.current = null;
-      const snapshot: ExploreBookSnapshot = changedSourceId
+      const snapshot: ExploreBookSnapshot = changedSourceIds
         ? new Map(snapshotRef.current)
         : new Map();
-      if (changedSourceId) snapshot.delete(changedSourceId);
+      for (const id of changedSourceIds ?? []) snapshot.delete(id);
       setBooksError(null);
       setBooks([]);
       if (!entries.length) {
@@ -154,7 +163,7 @@ export function useExploreAggregate(
   );
 
   const loadCategories = useCallback(
-    async (list: readonly BookSource[]) => {
+    async (list: readonly ExploreSource[]) => {
       categoryAbortRef.current?.abort();
       booksAbortRef.current?.abort();
       changeRef.current?.abort();
@@ -205,7 +214,7 @@ export function useExploreAggregate(
   }, [active]);
 
   const reload = useCallback(
-    (list: readonly BookSource[] = sources) => {
+    (list: readonly ExploreSource[] = sources) => {
       loadedSignatureRef.current = sourceSignatureOf(list);
       void loadCategories(list);
     },
@@ -234,33 +243,49 @@ export function useExploreAggregate(
     void loadBooksFor(next, categories);
   };
 
-  const changeEntry = async (
-    source: ExploreAggregateSource,
-    entry: ExploreEntry,
-    value?: string,
-  ) => {
-    if (!active || changeRef.current || !states.includes(source)) return '';
+  // 同一次确认可能修改多个来源。依次执行，避免两个来源同时请求登录或验证码。
+  const applyChanges = async (edits: ReadonlyMap<string, readonly ExploreChange[]>) => {
+    if (!active || changeRef.current || !edits.size) return;
     const controller = new AbortController();
     changeRef.current = controller;
     setPending(true);
     try {
-      const { entries, infoMap, output } = await changeExploreEntry(
-        source.sourceId,
-        source.entries,
-        entry,
-        value,
-        { signal: controller.signal },
-      );
-      if (controller.signal.aborted) return '';
-      const next = states.map((item) => (item === source ? { ...source, entries, infoMap } : item));
-      const groups = buildAggregateCategories(next);
-      const selected = availableSelection(groups, selectionRef.current);
-      const keepSelection = selected === selectionRef.current;
-      setStates(next);
-      selectionRef.current = selected;
-      setSelection(selected);
-      await loadBooksFor(selected, groups, keepSelection ? source.sourceId : undefined);
-      return output;
+      const next = [...states];
+      const messages: string[] = [];
+      let failed = false;
+      const changed: string[] = [];
+      for (const [index, source] of states.entries()) {
+        const changes = edits.get(source.sourceId);
+        if (!changes?.length) continue;
+        try {
+          const {
+            entries,
+            infoMap,
+            output,
+            failed: sourceFailed,
+          } = await changeExploreEntries(source.sourceId, source.entries, changes, {
+            signal: controller.signal,
+            onSourceAction,
+          });
+          next[index] = { ...source, entries, infoMap };
+          changed.push(source.sourceId);
+          if (sourceFailed) failed = true;
+          else if (output) messages.push(source.sourceName + ' · ' + output);
+        } catch {
+          failed = true;
+        }
+        if (controller.signal.aborted) return;
+      }
+      if (changed.length) {
+        const groups = buildAggregateCategories(next);
+        const selected = availableSelection(groups, selectionRef.current);
+        const reuse = selected === selectionRef.current;
+        setStates(next);
+        selectionRef.current = selected;
+        setSelection(selected);
+        await loadBooksFor(selected, groups, reuse ? changed : undefined);
+      }
+      return { output: messages.join('\n'), failed };
     } finally {
       if (changeRef.current === controller) {
         changeRef.current = null;
@@ -282,7 +307,11 @@ export function useExploreAggregate(
     booksError,
     controlSources,
     pending,
-    changeEntry,
+    applyChanges,
+    changeEntry: (source, entry, value) =>
+      states.includes(source)
+        ? applyChanges(new Map([[source.sourceId, [{ entry, value }]]]))
+        : Promise.resolve(undefined),
     invalidate: () => {
       loadedSignatureRef.current = null;
     },

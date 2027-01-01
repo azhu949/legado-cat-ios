@@ -9,6 +9,7 @@ import {
   lineLimit,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
+import { useFonts } from 'expo-font';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -31,6 +32,7 @@ import { useStartupTabReady } from '@/hooks/useStartupSplash';
 import { GITHUB_URL } from '@/services/appUpdate';
 import { loadReadingHistory, type ReadingHistoryEntry } from '@/services/readingHistory';
 import { useAppStore } from '@/stores/appStore';
+import { useBookshelfStore } from '@/stores/bookshelfStore';
 import { THEME_MODE_LABELS, useThemeStore, type ThemeMode } from '@/stores/themeStore';
 import { useAppTheme } from '@/theme';
 
@@ -45,6 +47,9 @@ interface FeatureItem {
 
 const RECENT_BOOK_LIMIT = 10;
 const FEATURE_ICON_SIZE = 22;
+// 取自阅读字体目录的文楷轻便版。新增诗句时同步更新正文用字子集。
+const POEM_FONTS = { ProfileVerse: require('../../assets/fonts/ProfileVerse-Regular.ttf') };
+const POEM_LETTER_SPACING = 1;
 const THEME_ICONS: Record<ThemeMode, SymbolName> = {
   system: 'circle.lefthalf.filled',
   light: 'sun.max.fill',
@@ -59,11 +64,16 @@ export default function ProfileScreen() {
     Math.min(width, theme.layout.maxContentWidth) - 2 * theme.layout.screenPadding;
   const themeMode = useThemeStore((state) => state.mode);
   const cycleThemeMode = useThemeStore((state) => state.cycleMode);
+  const followThemeColor = useThemeStore((state) => state.followThemeColor);
+  const background = useBookshelfStore((state) => state.profileBackgrounds[theme.scheme]);
+  const headerInk =
+    background.choice !== 'plain' && !followThemeColor ? theme.profileInks.onImage : theme.colors;
   const bootstrapStatus = useAppStore((state) => state.bootstrapStatus);
 
   const [recentBooks, setRecentBooks] = useState<ReadingHistoryEntry[] | null | 'error'>(null);
   const [quote, setQuote] = useState<ReadingQuote | null>(null);
-  useStartupTabReady(quote !== null && recentBooks !== null);
+  const [fontLoaded, fontError] = useFonts(POEM_FONTS);
+  useStartupTabReady(quote !== null && recentBooks !== null && (fontLoaded || !!fontError));
 
   // 只有重新进入页面才换诗句，主题切换和历史记录加载不影响当前内容。
   useFocusEffect(
@@ -151,8 +161,9 @@ export default function ProfileScreen() {
       onPress: () => router.push('/reader-settings'),
     },
     {
-      label: '书架设置',
-      symbol: 'books.vertical.fill',
+      label: '主页设置',
+      symbol: 'house.fill',
+      hint: '设置主页外观、启动页面、书架排序与更新',
       onPress: () => router.push('/bookshelf-settings'),
     },
     { label: '网络设置', symbol: 'network', onPress: () => router.push('/network') },
@@ -181,8 +192,8 @@ export default function ProfileScreen() {
 
   const poem = quote ?? pickDailyQuote(null);
   // 七言两句加标点共 16 字。大字模式和较长的诗句允许换行，不截掉下句。
-  const poemSize = Math.max(16, Math.min(19, Math.floor(contentWidth / 16) - 1));
-  const fitsLine = poem.text.length * (poemSize + 1) * fontScale <= contentWidth;
+  const poemSize = Math.max(16, Math.min(19, Math.floor(contentWidth / 16) - POEM_LETTER_SPACING));
+  const fitsLine = poem.text.length * (poemSize + POEM_LETTER_SPACING) * fontScale <= contentWidth;
   const verse = fitsLine ? poem.text : poem.text.replace(/^([^，？]+[，？])([^，？]+)$/, '$1\n$2');
   const coverWidth = Math.floor((contentWidth - 3 * theme.spacing.md) / 4);
   const coverHeight = Math.round(coverWidth * 1.4);
@@ -193,13 +204,13 @@ export default function ProfileScreen() {
 
   return (
     <Screen scroll automaticInsets topInset={false}>
-      <ProfileBackdrop>
+      <ProfileBackdrop background={background}>
         <View style={styles.row}>
           <AppText
             variant="largeTitle"
             accessibilityRole="header"
             maxFontSizeMultiplier={1.4}
-            style={styles.title}
+            style={[styles.title, { color: headerInk.label }]}
           >
             我的
           </AppText>
@@ -217,16 +228,26 @@ export default function ProfileScreen() {
       <View style={{ gap: theme.spacing.sm, marginBottom: theme.spacing.xl }}>
         <AppText
           accessibilityLabel={poem.text}
-          style={[styles.poem, { fontSize: poemSize, lineHeight: Math.ceil(poemSize * 1.5) }]}
+          style={{
+            fontFamily: fontLoaded ? 'ProfileVerse' : 'Songti SC',
+            letterSpacing: POEM_LETTER_SPACING,
+            color: headerInk.label,
+            fontSize: poemSize,
+            lineHeight: Math.ceil(poemSize * 1.5),
+          }}
         >
           {verse}
         </AppText>
         <View style={[styles.byline, { gap: theme.spacing.sm }]}>
-          <AppText variant="subheadline" color="secondaryLabel" style={styles.source}>
+          <AppText
+            variant="subheadline"
+            style={[styles.source, { color: headerInk.secondaryLabel }]}
+          >
             {poem.source}
           </AppText>
           <Image
             source={require('../../assets/images/profile-seal.webp')}
+            cachePolicy="memory"
             accessible={false}
             style={styles.seal}
           />
@@ -411,7 +432,6 @@ function GithubMark({ color, size }: GithubMarkProps) {
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { flexShrink: 1, fontFamily: 'Songti SC', letterSpacing: 1 },
-  poem: { fontFamily: 'Songti SC', letterSpacing: 0.8, fontWeight: '500' },
   byline: { flexDirection: 'row', alignItems: 'center' },
   source: { flexShrink: 1, fontFamily: 'Songti SC', letterSpacing: 0.5 },
   seal: { width: 17, height: 17 },

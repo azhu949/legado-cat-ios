@@ -3,7 +3,7 @@ import { NativeTabs } from 'expo-router/native-tabs';
 import { useAppTheme } from '@/theme';
 import { MainPageTheme } from '@/theme/ReaderPageTheme';
 
-/** 四个主页和底栏共用阅读配色，离开 Tab 后由目标页面接管状态栏。 */
+/** 四个主页和底栏共用可选的阅读配色，离开 Tab 后由目标页面接管状态栏。 */
 export default function TabsLayout() {
   return (
     <MainPageTheme>

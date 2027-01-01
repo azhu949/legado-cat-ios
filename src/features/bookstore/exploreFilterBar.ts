@@ -74,6 +74,22 @@ export function exploreEntryLabel(entry: ExploreEntry): string {
   return (entry.viewText ?? '').trim() || entry.title;
 }
 
+/** 展示和 toggle 都按组内原值首次出现的顺序取项，避免合并仅展示名相同的选项。 */
+function exploreFilterChars(
+  entry: ExploreEntry,
+  defaultValue = defaultExploreFilterValue(entry),
+): string[] {
+  if (entry.type?.toLowerCase() === 'text') {
+    return [];
+  }
+
+  if (entry.chars.length === 0) {
+    return defaultValue ? [defaultValue] : [];
+  }
+
+  return [...new Set(entry.chars)];
+}
+
 /**
  * 构建发现页筛选条模型。
  *
@@ -110,12 +126,7 @@ export function buildExploreFilterBar(
     if (kind === 'filter') {
       const defaultValue = defaultExploreFilterValue(entry);
       const value = readStoredExploreFilterValue(entry, infoMap) ?? defaultValue;
-      const chars =
-        entry.type?.toLowerCase() === 'text'
-          ? []
-          : entry.chars.length > 0 || !defaultValue
-            ? entry.chars
-            : [defaultValue];
+      const chars = exploreFilterChars(entry, defaultValue);
 
       filters.push({
         ...base,
@@ -163,13 +174,28 @@ export function nextExploreFilterChar(
   entry: ExploreEntry,
   current: string | null | undefined,
 ): string {
-  const chars = entry.chars.length > 0 ? entry.chars : entry.default ? [entry.default] : [];
+  const chars = exploreFilterChars(entry);
 
   if (chars.length === 0) {
     return '';
   }
 
-  const index = current ? chars.indexOf(current) : -1;
+  const index = current == null ? -1 : chars.indexOf(current);
 
   return chars[(index + 1) % chars.length] ?? '';
+}
+
+/** 重按选中项时仅 toggle 循环。undefined 表示不提交，空字符串仍为合法选项。 */
+export function selectedExploreValue(
+  item: ExploreFilterItem,
+  key: string,
+  current = item.value,
+): string | undefined {
+  const option = item.options.find((candidate) => candidate.key === key);
+  if (!option) return undefined;
+  const value =
+    item.type?.toLowerCase() === 'toggle' && option.value === current
+      ? nextExploreFilterChar(item.entry, current)
+      : option.value;
+  return value === current ? undefined : value;
 }

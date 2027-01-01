@@ -696,6 +696,19 @@ export async function loadThemeMode(): Promise<ThemeMode | null> {
   }
 }
 
+const HOME_THEME_FOLLOW_KEY = 'preferences.homeThemeFollow';
+
+/** 读取主页是否跟随阅读主题。旧版本没有该设置，默认关闭。 */
+export async function loadHomeThemeFollow(): Promise<boolean | null> {
+  try {
+    const { settings } = createRepositories(await getDatabase());
+    const value = parseJson(await settings.get(HOME_THEME_FOLLOW_KEY))?.enabled;
+    return typeof value === 'boolean' ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 let preferenceSaveChain: Promise<void> = Promise.resolve();
 let preferenceSaveGeneration = 0;
 
@@ -724,6 +737,13 @@ export function queueThemeModeSave(mode: ThemeMode): void {
   queuePreferenceSave(async () => {
     const { settings } = createRepositories(await getDatabase());
     await settings.set(THEME_MODE_KEY, JSON.stringify({ mode }));
+  });
+}
+
+export function queueHomeThemeFollowSave(enabled: boolean): void {
+  queuePreferenceSave(async () => {
+    const { settings } = createRepositories(await getDatabase());
+    await settings.set(HOME_THEME_FOLLOW_KEY, JSON.stringify({ enabled }));
   });
 }
 

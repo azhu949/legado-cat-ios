@@ -114,6 +114,11 @@ export interface BookSourceOption {
   enabled: boolean;
 }
 
+export type ExploreSource = Pick<
+  BookSource,
+  'id' | 'name' | 'url' | 'enabled' | 'enabledExplore' | 'updatedAt'
+>;
+
 /** 书源管理列表只加载行内展示的字段，规则全文在打开详情时读取。 */
 export type BookSourceSummary = Pick<
   BookSource,
@@ -127,6 +132,7 @@ export type BookSourceOrderItem = Pick<
 
 export interface BookSourceRepository {
   list(query?: BookSourceQuery): Promise<BookSource[]>;
+  listForExplore(): Promise<ExploreSource[]>;
   /** 导入按地址匹配本地状态，规则原文由导入内容替换。 */
   listForImport(): Promise<Omit<BookSource, 'rawConfig'>[]>;
   listForOrder(): Promise<BookSourceOrderItem[]>;

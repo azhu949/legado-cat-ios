@@ -10,6 +10,7 @@ import {
   type BookSourceSortDirection,
   type BookSourceSortKey,
   type BookSourceSummary,
+  type ExploreSource,
   type Repositories,
 } from '@/database';
 import type { BookSource, BookSourceGroup } from '@/domain';
@@ -34,6 +35,7 @@ export type {
   BookSourceSortDirection,
   BookSourceSortKey,
   BookSourceSummary,
+  ExploreSource,
 };
 
 /**
@@ -76,6 +78,14 @@ async function loadSourcesData<T>(
 
 export function loadSources(query: BookSourceQuery = {}): Promise<SourcesData> {
   return loadSourcesData((repository) => repository.list(query));
+}
+
+export async function loadExploreSources(): Promise<ExploreSource[]> {
+  try {
+    return await withRepositories((repositories) => repositories.sources.listForExplore());
+  } catch (error) {
+    throw toAppError(error, 'DATABASE_QUERY_FAILED', '读取发现书源失败');
+  }
 }
 
 export function loadSourceSummaries(
