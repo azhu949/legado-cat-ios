@@ -48,6 +48,8 @@ interface CommentRowProps {
   replyContext?: ReplyRequestContext | null;
   onWebReplies?: (id: string) => void;
   webPending?: string;
+  webInlineReplies?: boolean;
+  webReplyFailed?: boolean;
   onOpenImage: (image: ReaderImageViewerImage) => void;
 }
 
@@ -58,6 +60,8 @@ export function CommentRow({
   onOpenImage,
   onWebReplies,
   webPending,
+  webInlineReplies,
+  webReplyFailed,
 }: CommentRowProps) {
   const theme = useAppTheme();
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -70,7 +74,7 @@ export function CommentRow({
   const [loadedPages, setLoadedPages] = useState(0);
   const [reachedEnd, setReachedEnd] = useState(false);
   const [replyStatus, setReplyStatus] = useState<ReplyStatus>('idle');
-  const [replyError, setReplyError] = useState<string | null>(null);
+  const [sourceReplyError, setSourceReplyError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
 
@@ -101,9 +105,16 @@ export function CommentRow({
 
   // 计数缺失时无法预估剩余条数，改为展示无计数的「查看更多回复」，由本次是否返回新数据决定是否继续
   const remaining = replyCount === null ? null : Math.max(0, replyCount - replies.length);
+  // 原地展开时只认网页上可用的按钮，加载中按钮暂时消失也要保留重试入口。
+  const canLoadWebReplies = Boolean(
+    onWebReplies &&
+    (comment.hasMoreReplies ||
+      webPending === comment.id ||
+      webReplyFailed ||
+      (!webInlineReplies && (remaining ?? 0) > 0)),
+  );
   const hasMore =
-    (canLoadReplies && !reachedEnd && (remaining === null || remaining > 0)) ||
-    Boolean(onWebReplies && (comment.hasMoreReplies || (remaining ?? 0) > 0));
+    (canLoadReplies && !reachedEnd && (remaining === null || remaining > 0)) || canLoadWebReplies;
 
   const loadReplies = async (page: number) => {
     if (onWebReplies) {
@@ -117,7 +128,7 @@ export function CommentRow({
     const controller = new AbortController();
     requestRef.current = controller;
     setReplyStatus('loading');
-    setReplyError(null);
+    setSourceReplyError(null);
 
     try {
       const items = await loadChapterCommentReplies({
@@ -164,7 +175,7 @@ export function CommentRow({
         return;
       }
 
-      setReplyError(getErrorMessage(error));
+      setSourceReplyError(getErrorMessage(error));
       setReplyStatus('error');
     } finally {
       requestRef.current = null;
@@ -174,8 +185,10 @@ export function CommentRow({
   const nested = depth > 0;
   const avatarUrl = !avatarFailed && comment.avatarUrl;
   const author = comment.author?.trim() || '书友';
+  const meta = [reviewDateLabel(comment.postedAt), comment.region].filter(Boolean).join(' · ');
   const loading = replyStatus === 'loading' || webPending === comment.id;
   const waiting = Boolean(webPending) && !loading;
+  const replyError = webReplyFailed ? '回复加载失败，可重试或打开原网页查看。' : sourceReplyError;
   const total = Math.max(replyCount ?? 0, replies.length);
   const canExpand = !nested && (hasMore || replies.length > 0);
   const replyLabel = expanded && replies.length ? '收起回复' : total ? `回复 ${total}` : '查看回复';
@@ -231,6 +244,15 @@ export function CommentRow({
             </AppText>
           </View>
         ))}
+        {comment.badgeImages?.map(({ url, aspectRatio }, i) => (
+          <Image
+            key={url + i}
+            source={{ uri: url }}
+            style={{ height: 17, aspectRatio }}
+            contentFit="contain"
+            cachePolicy="memory-disk"
+          />
+        ))}
       </View>
 
       {comment.content || comment.replyToName ? (
@@ -278,10 +300,10 @@ export function CommentRow({
         </Pressable>
       ) : null}
 
-      {comment.postedAt || canExpand || total > 0 || comment.likeCount != null ? (
+      {meta || canExpand || total > 0 || comment.likeCount != null ? (
         <View style={styles.footer}>
           <AppText variant="caption1" color="secondaryLabel" style={styles.time} numberOfLines={2}>
-            {reviewDateLabel(comment.postedAt)}
+            {meta}
           </AppText>
           {canExpand ? (
             <Pressable

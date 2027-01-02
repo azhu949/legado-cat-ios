@@ -23,6 +23,9 @@ let pendingSave = Promise.resolve();
 export function useBookshelfSettings() {
   const ready = useAppStore((state) => state.bootstrapStatus === 'ready');
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [savingSort, setSavingSort] = useState(false);
+  // 原生按钮可能在禁用状态渲染前收到点按，回调也要同步拦住旧的默认值。
+  const savingSortRef = useRef(false);
   const saved = useRef<Settings | null>(null);
 
   useEffect(() => {
@@ -41,6 +44,10 @@ export function useBookshelfSettings() {
   }, [ready]);
 
   function change<K extends keyof Settings>(key: K, value: Settings[K]) {
+    if (key === 'defaultBookshelfSortKey') {
+      savingSortRef.current = true;
+      setSavingSort(true);
+    }
     setSettings((current) => current && { ...current, [key]: value });
 
     // 连续点按步进器时立即反馈。逐项合并到已保存的值，失败的改动不会被下一次写入带回。
@@ -52,8 +59,9 @@ export function useBookshelfSettings() {
         if (key === 'defaultHomePage' || key === 'defaultBookshelfSortKey') {
           const startup = await saveStartupSettings(next);
           saved.current = { ...previous, ...startup };
-          if (key === 'defaultBookshelfSortKey' && !useBookshelfStore.getState().sortCustomized) {
-            useBookshelfStore.setState({ sortKey: startup.defaultBookshelfSortKey });
+          const shelf = useBookshelfStore.getState();
+          if (key === 'defaultBookshelfSortKey' && !shelf.sortCustomized) {
+            shelf.followDefaultSort(startup.defaultBookshelfSortKey);
           }
         } else {
           const update = await saveBookshelfUpdateSettings(next);
@@ -65,9 +73,17 @@ export function useBookshelfSettings() {
     });
     pendingSave = write;
     void write.then(() => {
-      if (pendingSave === write) setSettings(saved.current);
+      if (pendingSave !== write) return;
+      setSettings(saved.current);
+      savingSortRef.current = false;
+      setSavingSort(false);
     });
   }
 
-  return { settings, change };
+  function applyDefaultSort() {
+    if (savingSortRef.current || !saved.current) return;
+    useBookshelfStore.getState().followDefaultSort(saved.current.defaultBookshelfSortKey);
+  }
+
+  return { settings, change, savingSort, applyDefaultSort };
 }

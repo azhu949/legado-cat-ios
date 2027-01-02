@@ -2,6 +2,7 @@ import {
   BottomSheet,
   Button,
   Form,
+  LabeledContent,
   NavigationStack,
   ProgressView,
   Section,
@@ -37,24 +38,31 @@ import { Alert } from 'react-native';
 
 import {
   DICT_RULE_LIMIT,
-  isValidDictUrlRule,
+  dictUrlRuleError,
+  fetchDictRulesFromUrl,
+  parseImportedDictRules,
+  planDictImport,
+  type DictImportPlan,
   type DictRule,
   type DictRuleDraft,
 } from '@/services/dictRules';
+import { useDictRulesStore } from '@/stores/dictRulesStore';
 import { useAppTheme } from '@/theme';
-import type { ImportNotice } from './useDictRulesScreen';
+import { getErrorMessage } from '@/utils/errors';
+import type { DictTrialDraft } from './useDictRulesScreen';
 
 interface DictFormProps {
   title: string;
   action: string;
   onSubmit: () => void;
   onClose: () => void;
-  busy?: boolean;
+  busyLabel?: string;
   children: ReactNode;
 }
 
-function DictForm({ title, action, onSubmit, onClose, busy = false, children }: DictFormProps) {
+function DictForm({ title, action, onSubmit, onClose, busyLabel, children }: DictFormProps) {
   const { colors, scheme } = useAppTheme();
+  const busy = !!busyLabel;
   return (
     <NavigationStack
       modifiers={[
@@ -74,6 +82,7 @@ function DictForm({ title, action, onSubmit, onClose, busy = false, children }: 
             scrollContentBackground('hidden'),
             background(colors.background),
             scrollDismissesKeyboard('interactively'),
+            disabled(busy),
           ]}
         >
           {children}
@@ -83,8 +92,8 @@ function DictForm({ title, action, onSubmit, onClose, busy = false, children }: 
             <Button label="取消" role="cancel" onPress={onClose} modifiers={[disabled(busy)]} />
           </ToolbarItem>
           <ToolbarItem placement="confirmationAction">
-            {busy ? (
-              <ProgressView modifiers={[accessibilityLabel('正在导入')]} />
+            {busyLabel ? (
+              <ProgressView modifiers={[accessibilityLabel(busyLabel)]} />
             ) : (
               <Button label={action} onPress={onSubmit} />
             )}
@@ -137,23 +146,40 @@ function DictField({ label, placeholder, hint, error, modifiers = [], ...props }
 
 interface DictRuleEditorProps {
   rule: DictRule | null;
+  trialDraft: DictTrialDraft | null;
+  onTrial: (draft: DictTrialDraft) => void;
+  saving: boolean;
   onClose: () => void;
   onSave: (draft: DictRuleDraft) => void;
   onDelete: () => void;
 }
 
-export function DictRuleEditor({ rule, onClose, onSave, onDelete }: DictRuleEditorProps) {
+export function DictRuleEditor({
+  rule,
+  trialDraft,
+  onTrial,
+  saving,
+  onClose,
+  onSave,
+  onDelete,
+}: DictRuleEditorProps) {
   const { colors } = useAppTheme();
-  const name = useNativeState(rule?.name ?? '');
-  const url = useNativeState(rule?.urlRule ?? '');
-  const [invalidUrl, setInvalidUrl] = useState(false);
+  const initial = trialDraft ?? rule;
+  const name = useNativeState(initial?.name ?? '');
+  const url = useNativeState(initial?.urlRule ?? '');
+  const keyword = useNativeState(trialDraft?.keyword ?? '');
+  const [urlError, setUrlError] = useState(() =>
+    initial ? dictUrlRuleError(initial.urlRule) : undefined,
+  );
+  const readDraft = () => ({ name: name.get(), urlRule: url.get() });
 
   return (
     <DictForm
       title={rule ? '编辑词典' : '新建词典'}
       action={rule ? '保存' : '添加'}
       onClose={onClose}
-      onSubmit={() => onSave({ name: name.get(), urlRule: url.get() })}
+      busyLabel={saving ? '正在保存' : undefined}
+      onSubmit={() => onSave(readDraft())}
     >
       <DictField label="词典名称" text={name} placeholder="例如：百科" />
       <DictField
@@ -162,10 +188,35 @@ export function DictRuleEditor({ rule, onClose, onSave, onDelete }: DictRuleEdit
         axis="vertical"
         placeholder="https://example.com/search?q=%s"
         hint="用 %s 表示关键词位置。查询时，选中的文字会经过 URL 编码后替换 %s。"
-        error={invalidUrl ? '地址必须以 http:// 或 https:// 开头，并包含 %s' : undefined}
-        onTextChange={(value) => setInvalidUrl(!!value.trim() && !isValidDictUrlRule(value))}
+        error={urlError}
+        onTextChange={(value) => setUrlError(dictUrlRuleError(value))}
         modifiers={[...rawTextModifiers, keyboardType('url'), lineLimit({ min: 2, max: 6 })]}
       />
+      <Section
+        header={<Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>试运行</Text>}
+        footer={
+          <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
+            用当前地址查询，关闭查询页后可继续编辑。试运行不会保存词典。
+          </Text>
+        }
+      >
+        <TextField
+          text={keyword}
+          placeholder="输入测试关键词"
+          modifiers={[
+            ...rawTextModifiers,
+            listRowBackground(colors.fill),
+            foregroundStyle(colors.label),
+            accessibilityLabel('测试关键词'),
+          ]}
+        />
+        <Button
+          label="试查词典"
+          systemImage="magnifyingglass"
+          onPress={() => onTrial({ ...readDraft(), keyword: keyword.get() })}
+          modifiers={[listRowBackground(colors.fill)]}
+        />
+      </Section>
       {rule ? (
         <Section>
           <Button
@@ -184,35 +235,89 @@ export function DictRuleEditor({ rule, onClose, onSave, onDelete }: DictRuleEdit
 interface DictRuleImportSheetProps {
   isPresented: boolean;
   onIsPresentedChange: (open: boolean) => void;
-  busy: boolean;
-  onImport: (input: string) => Promise<ImportNotice | undefined>;
+}
+
+function DictImportPreview({ plan, onEdit }: { plan: DictImportPlan; onEdit: () => void }) {
+  const { colors } = useAppTheme();
+  const row = [listRowBackground(colors.fill)];
+  const count = (label: string, value: number) => (
+    <LabeledContent label={label} modifiers={row}>
+      <Text modifiers={[foregroundStyle(colors.label)]}>{`${value} 个`}</Text>
+    </LabeledContent>
+  );
+
+  return (
+    <Section
+      footer={
+        <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
+          {plan.additions.length
+            ? `只导入可新增的词典。相同地址会跳过，最多保存 ${DICT_RULE_LIMIT} 个词典。`
+            : '没有可新增的词典。请检查查询地址、%s 占位符和剩余名额。'}
+        </Text>
+      }
+    >
+      {count('可新增', plan.additions.length)}
+      {count('地址重复', plan.duplicates)}
+      {count('规则无效', plan.invalid)}
+      {count('超出上限', plan.overLimit)}
+      {plan.additions.length ? (
+        <Button label="返回修改" systemImage="pencil" onPress={onEdit} modifiers={row} />
+      ) : null}
+    </Section>
+  );
 }
 
 export function DictRuleImportSheet({
   isPresented,
   onIsPresentedChange,
-  busy,
-  onImport,
 }: DictRuleImportSheetProps) {
   const input = useNativeState('');
-  const notice = useRef<ImportNotice | null>(null);
+  const [plan, setPlan] = useState<DictImportPlan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const notice = useRef('');
   const close = () => onIsPresentedChange(false);
+  const edit = () => setPlan(null);
 
   const submit = async () => {
-    const result = await onImport(input.get());
-    if (result) {
-      notice.current = result;
+    if (submitting.current || notice.current) return;
+    if (plan && !plan.additions.length) {
+      edit();
+      return;
+    }
+    submitting.current = true;
+    setBusy(true);
+    try {
+      if (!plan) {
+        const raw = input.get().trim();
+        if (!raw) throw new Error('请填写规则地址或粘贴规则 JSON。');
+        const parsed = /^https?:\/\//i.test(raw)
+          ? await fetchDictRulesFromUrl(raw)
+          : parseImportedDictRules(raw);
+        setPlan(planDictImport(parsed, useDictRulesStore.getState().rules));
+        return;
+      }
+
+      await useDictRulesStore.getState().importRules(plan.additions);
+      const skipped = plan.invalid + plan.duplicates + plan.overLimit;
+      notice.current = `新增 ${plan.additions.length} 个词典，跳过 ${skipped} 个。`;
       close();
+    } catch (error) {
+      Alert.alert(plan ? '导入失败' : '无法预览', getErrorMessage(error));
+    } finally {
+      submitting.current = false;
+      setBusy(false);
     }
   };
 
   // 等系统弹层完全关闭再显示结果，取消或导入失败时保留输入。
   const onDismiss = () => {
+    setPlan(null);
     if (notice.current) {
-      const { title, message } = notice.current;
-      notice.current = null;
+      const message = notice.current;
+      notice.current = '';
       input.set('');
-      Alert.alert(title, message);
+      Alert.alert('导入完成', message);
     }
   };
 
@@ -222,15 +327,25 @@ export function DictRuleImportSheet({
       onIsPresentedChange={onIsPresentedChange}
       onDismiss={onDismiss}
     >
-      <DictForm title="导入词典" action="导入" onClose={close} onSubmit={submit} busy={busy}>
-        <DictField
-          label="规则地址或 JSON"
-          text={input}
-          axis="vertical"
-          placeholder="https://example.com/dict-rules.json 或粘贴 JSON"
-          hint={`输入 HTTP 或 HTTPS 地址，或粘贴 JSON 数组。支持 name、urlRule（或 url）和 enable 字段，最多保存 ${DICT_RULE_LIMIT} 个词典。`}
-          modifiers={[...rawTextModifiers, lineLimit({ min: 4, max: 10 }), disabled(busy)]}
-        />
+      <DictForm
+        title={plan ? '导入预览' : '导入词典'}
+        action={!plan ? '预览' : plan.additions.length ? '确认导入' : '返回修改'}
+        onClose={close}
+        onSubmit={submit}
+        busyLabel={busy ? (plan ? '正在导入' : '正在读取规则') : undefined}
+      >
+        {plan ? (
+          <DictImportPreview plan={plan} onEdit={edit} />
+        ) : (
+          <DictField
+            label="规则地址或 JSON"
+            text={input}
+            axis="vertical"
+            placeholder="https://example.com/dict-rules.json 或粘贴 JSON"
+            hint={`输入 HTTP 或 HTTPS 地址，或粘贴 JSON 数组。支持 name、urlRule（或 url）和 enable 字段，最多保存 ${DICT_RULE_LIMIT} 个词典。`}
+            modifiers={[...rawTextModifiers, lineLimit({ min: 4, max: 10 })]}
+          />
+        )}
       </DictForm>
     </BottomSheet>
   );

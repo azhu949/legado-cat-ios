@@ -12,6 +12,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-
 
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
+import { MessageDialog } from '@/components/ui/MessageDialog';
 import { ReviewWebView } from '@/components/ui/ReviewWebView';
 import { PageNotice } from '@/components/ui/SourceWebPage';
 import { useWebReviews } from '@/features/reader/useWebReviews';
@@ -430,19 +431,23 @@ export function ChapterCommentsPanel({
             </AppText>
           ) : null}
           {retryMore ? (
-            <AppButton
-              label="重试加载更多"
-              variant="secondary"
-              icon={RotateCw}
-              disabled={Boolean(web.pending)}
-              onPress={loadMore}
-            />
+            <View>
+              <AppButton
+                label="重试加载更多"
+                variant="secondary"
+                icon={RotateCw}
+                disabled={Boolean(web.pending)}
+                onPress={loadMore}
+              />
+            </View>
           ) : null}
         </>
       ) : items.length > 0 ? (
         <AppText variant="footnote" color="secondaryLabel" style={styles.stateMessage}>
           {pagination === 'end'
-            ? '没有更多评论'
+            ? fromWeb && belowCount
+              ? `已显示 ${items.length} 条主评论，已经到底了`
+              : '没有更多评论'
             : pagination === 'limited'
               ? `已达显示上限（${items.length} 条），可在右上角打开原网页`
               : `已显示 ${items.length} 条，无法确认是否还有更多评论`}
@@ -470,6 +475,8 @@ export function ChapterCommentsPanel({
         <AppText
           variant="headline"
           accessibilityRole="header"
+          onLongPress={fromWeb && showOriginal ? web.inspect : undefined}
+          accessibilityHint={fromWeb && showOriginal ? '长按查看脱敏的评论页面结构' : undefined}
           style={styles.title}
           numberOfLines={1}
         >
@@ -610,6 +617,8 @@ export function ChapterCommentsPanel({
                   replyContext={replyContext}
                   onWebReplies={fromWeb ? web.replies : undefined}
                   webPending={web.pending}
+                  webInlineReplies={web.snapshot?.inlineReplies}
+                  webReplyFailed={web.failedReplies.some((request) => request.id === item.id)}
                   onOpenImage={setViewerImage}
                 />
               )}
@@ -634,6 +643,14 @@ export function ChapterCommentsPanel({
       </View>
       {viewerImage ? (
         <ReaderImageViewer image={viewerImage} onClose={() => setViewerImage(null)} />
+      ) : null}
+      {web.structure ? (
+        <MessageDialog
+          visible
+          title="评论页面结构（已脱敏）"
+          message={web.structure}
+          onClose={web.closeStructure}
+        />
       ) : null}
     </View>
   );

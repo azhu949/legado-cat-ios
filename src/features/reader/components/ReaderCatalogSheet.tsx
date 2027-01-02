@@ -8,6 +8,7 @@ interface ReaderCatalogSheetProps {
   visible: boolean;
   backgroundColor: string;
   dismissDisabled?: boolean;
+  onDismissAttempt?: () => void;
   onClose: () => void;
   onDismiss?: () => void;
   children: ReactNode;
@@ -18,6 +19,7 @@ export function ReaderCatalogSheet({
   visible,
   backgroundColor,
   dismissDisabled = false,
+  onDismissAttempt,
   onClose,
   onDismiss,
   children,
@@ -30,7 +32,9 @@ export function ReaderCatalogSheet({
       allowSwipeDismissal={!dismissDisabled}
       onRequestClose={() => {
         // iOS 在禁止下滑时也会通知一次关闭尝试，不能因此丢弃编辑草稿。
-        if (visible && !dismissDisabled) onClose();
+        if (!visible) return;
+        if (dismissDisabled) onDismissAttempt?.();
+        else onClose();
       }}
       onDismiss={onDismiss}
     >

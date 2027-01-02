@@ -47,7 +47,7 @@ import type { LegadoChapterUpdate, LegadoJsAction } from '@/engine/legado-js/typ
 import { parseLegadoImageParams } from '@/engine/source/legadoImageParams';
 import { chapterThemeFingerprint, isCurrentChapterTheme } from '@/engine/legado-js/readBookConfig';
 import { isCatalogAudioUrl, isMediaManifestText } from '@/engine/source/legadoMediaSource';
-import { BookmarkEditPanel } from '@/features/bookmarks/BookmarkEditPanel';
+import { BookmarkEditPanel, type BookmarkEditHandle } from '@/features/bookmarks/BookmarkEditPanel';
 import { getBookmarkStyleColor } from '@/features/bookmarks/bookmarkStyles';
 import { shelfBookKind } from '@/features/book/bookKind';
 import { BookOpening } from '@/features/bookshelf/components/BookOpening';
@@ -723,6 +723,7 @@ function ReaderContent({
   const [catalogKeyword, setCatalogKeyword] = useState('');
   /** 正在编辑备注与样式的书签 */
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | null>(null);
+  const bookmarkEditor = useRef<BookmarkEditHandle>(null);
   const [replacePanelOpen, setReplacePanelOpen] = useState(false);
   const [chromeMode, setChromeMode] = useState<
     'hidden' | 'autoRead' | 'autoReadSetup' | ReaderBottomBarMode
@@ -5232,7 +5233,10 @@ function ReaderContent({
       : undefined;
   const bottomBarMaxHeight = windowHeight - insets.top - READER_TOP_BAR_HEIGHT;
   const closeCatalog = () => {
-    setEditingBookmark(null);
+    if (editingBookmark) {
+      bookmarkEditor.current?.requestClose();
+      return;
+    }
     if (highlightEditor?.surface === 'catalog') setHighlightEditor(null);
     setCatalogOpen(false);
   };
@@ -6012,6 +6016,7 @@ function ReaderContent({
         visible={catalogOpen}
         backgroundColor={palette.background}
         dismissDisabled={editingBookmark !== null || highlightEditor?.surface === 'catalog'}
+        onDismissAttempt={editingBookmark ? closeCatalog : undefined}
         onClose={closeCatalog}
         onDismiss={() => setCatalogClosingForEdit(false)}
       >
@@ -6275,7 +6280,10 @@ function ReaderContent({
         {editingBookmark ? (
           <BookmarkEditPanel
             key={editingBookmark.id}
+            ref={bookmarkEditor}
             bookmark={editingBookmark}
+            bookTitle={session.book.title}
+            bookAuthor={session.book.author}
             chapterTitle={
               chapterTitles.get(editingBookmark.chapterId ?? '') ??
               `第 ${editingBookmark.chapterIndex + 1} 章`

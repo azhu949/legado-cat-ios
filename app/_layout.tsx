@@ -182,7 +182,7 @@ function RootNavigator() {
         <Stack.Screen name="highlight-tag-rules" options={profileHeader('高亮标签规则')} />
         <Stack.Screen name="dict-rules" options={profileHeader('词典规则')} />
         <Stack.Screen name="tts-engines" options={profileHeader('朗读引擎')} />
-        <Stack.Screen name="dict-query" />
+        <Stack.Screen name="dict-query" options={profileHeader('词典')} />
         <Stack.Screen name="rss" options={profileHeader('RSS 订阅')} />
         <Stack.Screen name="rss-sources" />
         <Stack.Screen name="rss-source-edit" />

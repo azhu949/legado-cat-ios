@@ -1,267 +1,346 @@
-import { Button, HStack, Host, Image } from '@expo/ui/swift-ui';
+import {
+  Button,
+  Form,
+  Grid,
+  Host,
+  Image,
+  NavigationStack,
+  ProgressView,
+  Section,
+  Text,
+  TextField,
+  Toolbar,
+  ToolbarItem,
+  VStack,
+  useNativeState,
+} from '@expo/ui/swift-ui';
 import {
   accessibilityAddTraits,
   accessibilityLabel,
+  background,
   buttonStyle,
   contentShape,
   disabled,
+  fixedSize,
   font,
+  foregroundStyle,
   frame,
+  lineLimit,
+  listRowBackground,
+  listRowSeparatorTint,
+  navigationBarTitleDisplayMode,
+  navigationTitle,
+  scrollContentBackground,
+  scrollDismissesKeyboard,
   shapes,
+  tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { useState } from 'react';
-import { Alert, KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { type Ref, useImperativeHandle, useRef, useState } from 'react';
+import { Alert, StyleSheet, View, useWindowDimensions } from 'react-native';
 
-import { AppText } from '@/components/ui/AppText';
-import { FormField } from '@/components/ui/FormField';
-import { TextButton } from '@/components/ui/TextButton';
 import type { Bookmark, BookmarkStyle } from '@/domain';
-import { BOOKMARK_STYLE_OPTIONS } from '@/features/bookmarks/bookmarkStyles';
+import { BOOKMARK_STYLE_OPTIONS, getBookmarkStyle } from '@/features/bookmarks/bookmarkStyles';
 import { removeBookmark, updateBookmark } from '@/services/bookmarks';
 import { useAppTheme } from '@/theme';
 import { getErrorMessage } from '@/utils/errors';
 
-/**
- * 书签编辑面板：修改备注与颜色样式，或删除书签。
- *
- * 阅读器在目录内直接嵌入，跨书书签列表则在系统 Modal 内展示。
- * 调用方按 bookmark.id 设置 key，切换书签时重置草稿。
- */
+export interface BookmarkEditHandle {
+  requestClose: () => void;
+}
 
 interface BookmarkEditPanelProps {
+  ref: Ref<BookmarkEditHandle>;
   bookmark: Bookmark;
+  bookTitle: string;
+  bookAuthor: string | null;
   chapterTitle: string;
   onClose: () => void;
-  /** 保存成功后回调，由调用方同步列表状态 */
   onSaved: (bookmark: Bookmark) => void;
-  /** 删除成功后回调，由调用方同步列表状态 */
   onDeleted: (bookmark: Bookmark) => void;
 }
 
+function BookmarkColors({
+  style,
+  onSelect,
+}: {
+  style: BookmarkStyle;
+  onSelect: (style: BookmarkStyle) => void;
+}) {
+  const { colors, layout, typography } = useAppTheme();
+  const { width } = useWindowDimensions();
+  const available =
+    Math.min(width, layout.maxContentWidth) - 2 * (layout.screenPadding + layout.cardPadding);
+  const count = BOOKMARK_STYLE_OPTIONS.length;
+  const columns = available >= layout.minTouchTarget * count ? count : Math.ceil(count / 2);
+
+  return (
+    <Grid horizontalSpacing={0} verticalSpacing={0} modifiers={[listRowBackground(colors.fill)]}>
+      {Array.from({ length: Math.ceil(BOOKMARK_STYLE_OPTIONS.length / columns) }, (_, index) => {
+        const start = index * columns;
+        return (
+          <Grid.Row key={start}>
+            {BOOKMARK_STYLE_OPTIONS.slice(start, start + columns).map((option) => {
+              const selected = style === option.value;
+              return (
+                <Button
+                  key={option.value}
+                  onPress={() => onSelect(option.value)}
+                  modifiers={[
+                    buttonStyle('plain'),
+                    accessibilityLabel(`${option.label}书签`),
+                    ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
+                  ]}
+                >
+                  <Image
+                    systemName={selected ? 'checkmark.circle.fill' : 'circle.fill'}
+                    color={option.color}
+                    size={typography.title1.fontSize}
+                    modifiers={[
+                      frame({
+                        minWidth: layout.minTouchTarget,
+                        maxWidth: layout.maxContentWidth,
+                        minHeight: layout.minTouchTarget,
+                      }),
+                      contentShape(shapes.rectangle()),
+                    ]}
+                  />
+                </Button>
+              );
+            })}
+          </Grid.Row>
+        );
+      })}
+    </Grid>
+  );
+}
+
+/** 列表和阅读器均按书签 ID 挂载，所有关闭请求共用同一份草稿。 */
 export function BookmarkEditPanel({
+  ref,
   bookmark,
+  bookTitle,
+  bookAuthor,
   chapterTitle,
   onClose,
   onSaved,
   onDeleted,
 }: BookmarkEditPanelProps) {
-  const theme = useAppTheme();
-  const insets = useSafeAreaInsets();
-  const [draftNote, setDraftNote] = useState(bookmark.note ?? '');
-  const [draftStyle, setDraftStyle] = useState<BookmarkStyle>(bookmark.style);
-  const [saving, setSaving] = useState(false);
+  const { colors, scheme, layout, spacing } = useAppTheme();
+  const note = useNativeState(bookmark.note ?? '');
+  const originalNote = bookmark.note?.trim() ?? '';
+  const [noteChanged, setNoteChanged] = useState(false);
+  const [style, setStyle] = useState(bookmark.style);
+  const latestStyle = useRef(bookmark.style);
+  const [operation, setOperation] = useState<'save' | 'delete' | null>(null);
+  // 系统确认框和原生按钮事件可能在同一帧内连续到达。
+  const locked = useRef(false);
+  const busy = operation !== null;
+  const changed = noteChanged || style !== bookmark.style;
+  const title = bookTitle.trim() || '未命名书籍';
+  const chapter = chapterTitle.trim() || `第 ${bookmark.chapterIndex + 1} 章`;
 
-  const handleSave = async () => {
-    if (saving) {
+  function selectStyle(value: BookmarkStyle) {
+    if (locked.current) return;
+    latestStyle.current = value;
+    setStyle(value);
+  }
+
+  // 原生输入和选色后可能马上收到关闭或保存请求，不能依赖上一帧的渲染值。
+  function readChanges() {
+    const value = note.get().trim();
+    if (value === originalNote && latestStyle.current === bookmark.style) return null;
+    return { note: value || null, style: latestStyle.current };
+  }
+
+  function unlock() {
+    locked.current = false;
+    setOperation(null);
+  }
+
+  function requestClose() {
+    if (locked.current) return;
+    locked.current = true;
+    if (!readChanges()) {
+      onClose();
       return;
     }
+    Alert.alert('放弃书签修改？', '对备注和书签颜色的修改将不会保存。', [
+      { text: '继续编辑', style: 'cancel', onPress: unlock },
+      { text: '放弃修改', style: 'destructive', onPress: onClose },
+    ]);
+  }
 
-    setSaving(true);
+  useImperativeHandle(ref, () => ({ requestClose }));
 
+  async function save() {
+    if (locked.current) return;
+    const changes = readChanges();
+    if (!changes) return;
+
+    locked.current = true;
+    setOperation('save');
     try {
-      const updated = await updateBookmark(bookmark, { note: draftNote, style: draftStyle });
+      const updated = await updateBookmark(bookmark, changes);
       onSaved(updated);
-    } catch (saveError) {
-      Alert.alert('保存书签失败', getErrorMessage(saveError));
-      setSaving(false);
+    } catch (error) {
+      unlock();
+      Alert.alert('保存书签失败', getErrorMessage(error));
     }
-  };
+  }
 
-  const handleDelete = () => {
-    if (saving) {
-      return;
-    }
-
-    Alert.alert('删除书签', `确定删除「${chapterTitle}」的书签吗？`, [
-      { text: '取消', style: 'cancel' },
+  function confirmDelete() {
+    if (locked.current) return;
+    locked.current = true;
+    Alert.alert('删除书签？', `将删除《${title}》中「${chapter}」的书签及备注，删除后无法恢复。`, [
+      { text: '取消', style: 'cancel', onPress: unlock },
       {
         text: '删除',
         style: 'destructive',
-        onPress: () => {
-          setSaving(true);
-
-          void removeBookmark(bookmark.id)
-            .then(() => {
-              onDeleted(bookmark);
-            })
-            .catch((deleteError: unknown) => {
-              Alert.alert('删除书签失败', getErrorMessage(deleteError));
-              setSaving(false);
-            });
+        onPress: async () => {
+          setOperation('delete');
+          try {
+            await removeBookmark(bookmark.id);
+            onDeleted(bookmark);
+          } catch (error) {
+            unlock();
+            Alert.alert('删除书签失败', getErrorMessage(error));
+          }
         },
       },
     ]);
-  };
+  }
+
+  const row = [listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)];
+  const wrap = fixedSize({ horizontal: false, vertical: true });
+  const caption = (text: string) => (
+    <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>{text}</Text>
+  );
 
   return (
-    <KeyboardAvoidingView
+    <View
       accessibilityViewIsModal
-      behavior="padding"
-      style={[StyleSheet.absoluteFill, styles.root, { backgroundColor: theme.colors.background }]}
+      onAccessibilityEscape={requestClose}
+      style={[StyleSheet.absoluteFill, { zIndex: 30, backgroundColor: colors.background }]}
     >
-      <View
-        style={[
-          styles.header,
-          {
-            paddingTop: Math.max(insets.top, 12),
-            paddingHorizontal: theme.spacing.xl,
-            borderBottomColor: theme.colors.separator,
-          },
-        ]}
+      <Host
+        style={{ flex: 1, alignSelf: 'center', width: '100%', maxWidth: layout.maxContentWidth }}
+        colorScheme={scheme}
+        seedColor={colors.accent}
       >
-        <View style={{ width: theme.layout.minTouchTarget * 2 }}>
-          <TextButton
-            label="取消"
-            onPress={onClose}
-            disabled={saving}
-            accessibilityLabel="取消编辑书签"
-            size="body"
-            fullWidth
-          />
-        </View>
-
-        <AppText variant="headline" numberOfLines={1} style={styles.headerTitle}>
-          编辑书签
-        </AppText>
-
-        <View style={{ width: theme.layout.minTouchTarget * 2 }}>
-          <TextButton
-            label="保存"
-            onPress={() => void handleSave()}
-            busy={saving}
-            accessibilityLabel={saving ? '正在保存书签' : '保存书签'}
-            size="body"
-            weight="semibold"
-            fullWidth
-          />
-        </View>
-      </View>
-
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{
-          padding: theme.spacing.xl,
-          paddingBottom: insets.bottom + 32,
-          gap: theme.spacing.lg,
-        }}
-      >
-        <View>
-          <AppText variant="footnote" color="secondaryLabel">
-            章节
-          </AppText>
-          <AppText variant="body" numberOfLines={2} style={{ marginTop: theme.spacing.xs }}>
-            {chapterTitle}
-          </AppText>
-        </View>
-
-        {bookmark.excerpt ? (
-          <View>
-            <AppText variant="footnote" color="secondaryLabel">
-              原文摘录
-            </AppText>
-            <View
-              style={{
-                backgroundColor: theme.colors.fill,
-                borderRadius: theme.radius.sm,
-                padding: theme.spacing.md,
-                marginTop: theme.spacing.xs,
-              }}
+        <NavigationStack>
+          <Toolbar>
+            <Form
+              modifiers={[
+                navigationTitle('编辑书签'),
+                navigationBarTitleDisplayMode('inline'),
+                scrollContentBackground('hidden'),
+                background(colors.background),
+                scrollDismissesKeyboard('interactively'),
+                disabled(busy),
+              ]}
             >
-              <AppText variant="subheadline" color="secondaryLabel">
-                {bookmark.excerpt}
-              </AppText>
-            </View>
-          </View>
-        ) : null}
-
-        <FormField
-          label="备注"
-          value={draftNote}
-          onChangeText={setDraftNote}
-          placeholder="写下这一处的想法"
-          hint="留空则不保存备注"
-          multiline
-        />
-
-        <View>
-          <AppText variant="footnote" color="secondaryLabel">
-            样式
-          </AppText>
-
-          <Host
-            matchContents={{ vertical: true }}
-            ignoreSafeArea="container"
-            colorScheme={theme.scheme}
-            style={{ marginTop: theme.spacing.sm }}
-          >
-            <HStack spacing={0} modifiers={[disabled(saving)]}>
-              {BOOKMARK_STYLE_OPTIONS.map((option) => {
-                const selected = draftStyle === option.value;
-
-                return (
-                  <Button
-                    key={option.value}
-                    onPress={() => setDraftStyle(option.value)}
+              <Section>
+                <VStack alignment="leading" spacing={spacing.xs} modifiers={row}>
+                  <Text
                     modifiers={[
-                      buttonStyle('plain'),
-                      accessibilityLabel(`${option.label}书签样式`),
-                      ...(selected ? [accessibilityAddTraits(['isSelected'])] : []),
+                      font({ textStyle: 'headline' }),
+                      foregroundStyle(colors.label),
+                      wrap,
                     ]}
                   >
-                    <Image
-                      systemName={selected ? 'checkmark.circle.fill' : 'circle.fill'}
-                      color={option.color}
+                    {title}
+                  </Text>
+                  {bookAuthor?.trim() ? (
+                    <Text
                       modifiers={[
-                        font({ size: theme.typography.largeTitle.fontSize }),
-                        frame({
-                          minWidth: theme.layout.minTouchTarget,
-                          maxWidth: theme.layout.maxContentWidth,
-                          minHeight: theme.layout.minTouchTarget,
-                        }),
-                        contentShape(shapes.rectangle()),
+                        font({ textStyle: 'footnote' }),
+                        foregroundStyle(colors.secondaryLabel),
+                        wrap,
                       ]}
-                    />
-                  </Button>
-                );
-              })}
-            </HStack>
-          </Host>
-
-          <AppText variant="caption1" color="tertiaryLabel" style={{ marginTop: theme.spacing.xs }}>
-            颜色用于书签列表标记与分页阅读时的书签角标
-          </AppText>
-        </View>
-
-        <View style={{ marginTop: theme.spacing.sm }}>
-          <TextButton
-            label="删除书签"
-            color="danger"
-            symbol="trash"
-            size="body"
-            onPress={handleDelete}
-            disabled={saving}
-            fullWidth
-          />
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+                    >
+                      {bookAuthor.trim()}
+                    </Text>
+                  ) : null}
+                </VStack>
+                <Text modifiers={[...row, foregroundStyle(colors.label), wrap]}>{chapter}</Text>
+              </Section>
+              {bookmark.excerpt?.trim() ? (
+                <Section header={caption('原文摘录')}>
+                  <Text
+                    modifiers={[
+                      ...row,
+                      font({ textStyle: 'subheadline' }),
+                      foregroundStyle(colors.secondaryLabel),
+                      wrap,
+                    ]}
+                  >
+                    {bookmark.excerpt}
+                  </Text>
+                </Section>
+              ) : null}
+              <Section
+                header={caption('备注')}
+                footer={originalNote ? caption('清空后保存会移除原备注。') : undefined}
+              >
+                <TextField
+                  text={note}
+                  axis="vertical"
+                  onTextChange={(value) => setNoteChanged(value.trim() !== originalNote)}
+                  modifiers={[
+                    ...row,
+                    foregroundStyle(colors.label),
+                    accessibilityLabel('书签备注'),
+                    lineLimit({ min: 3, max: 8 }),
+                  ]}
+                >
+                  <TextField.Placeholder>
+                    <Text modifiers={[foregroundStyle(colors.tertiaryLabel)]}>
+                      写下这一处的想法
+                    </Text>
+                  </TextField.Placeholder>
+                </TextField>
+              </Section>
+              <Section header={caption(`书签颜色 · ${getBookmarkStyle(style).label}`)}>
+                <BookmarkColors style={style} onSelect={selectStyle} />
+              </Section>
+              <Section>
+                {operation === 'delete' ? (
+                  <ProgressView modifiers={[...row, tint(colors.danger)]}>
+                    <Text modifiers={[foregroundStyle(colors.label)]}>正在删除书签</Text>
+                  </ProgressView>
+                ) : (
+                  <Button
+                    label="删除书签"
+                    role="destructive"
+                    systemImage="trash"
+                    modifiers={row}
+                    onPress={confirmDelete}
+                  />
+                )}
+              </Section>
+            </Form>
+            <Toolbar.Content>
+              <ToolbarItem placement="cancellationAction">
+                <Button
+                  label="取消"
+                  role="cancel"
+                  onPress={requestClose}
+                  modifiers={[disabled(busy)]}
+                />
+              </ToolbarItem>
+              <ToolbarItem placement="confirmationAction">
+                {operation === 'save' ? (
+                  <ProgressView
+                    modifiers={[tint(colors.accent), accessibilityLabel('正在保存书签')]}
+                  />
+                ) : (
+                  <Button label="保存" onPress={save} modifiers={[disabled(busy || !changed)]} />
+                )}
+              </ToolbarItem>
+            </Toolbar.Content>
+          </Toolbar>
+        </NavigationStack>
+      </Host>
+    </View>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    zIndex: 30,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerTitle: {
-    flex: 1,
-    textAlign: 'center',
-  },
-});

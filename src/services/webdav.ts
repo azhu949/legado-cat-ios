@@ -19,7 +19,8 @@ import { MAX_BACKUP_ZIP_BYTES } from '@/services/backup';
 
 const CONFIG_KEY = 'webdav.config';
 const SECRET_KEY = 'readflow.webdav.secret';
-export const WEBDAV_DEFAULT_DIRECTORY = 'readflow';
+export const WEBDAV_DEFAULT_DIRECTORY = 'LegadoCat';
+export const WEBDAV_LEGACY_DIRECTORY = 'readflow';
 const REQUEST_TIMEOUT_MS = 20_000;
 const UPLOAD_BASE_TIMEOUT_MS = 60_000;
 const UPLOAD_MAX_TIMEOUT_MS = 10 * 60_000;
@@ -113,11 +114,15 @@ export async function loadWebDavConfig(): Promise<WebDavConfig> {
     return createEmptyWebDavConfig();
   }
 
+  // 旧版保存时会把默认目录一起写入。仅转换旧版的完整默认值，保留根目录和自定义路径。
+  const directory = normalizeDirectory(record.directory);
+  const useNewDefault =
+    record.directoryVersion === undefined && directory === WEBDAV_LEGACY_DIRECTORY;
   return {
     url: typeof record.url === 'string' ? record.url : '',
     username: typeof record.username === 'string' ? record.username : '',
     secret: await loadWebDavSecret(),
-    directory: normalizeDirectory(record.directory),
+    directory: useNewDefault ? WEBDAV_DEFAULT_DIRECTORY : directory,
   };
 }
 
@@ -140,6 +145,8 @@ export async function saveWebDavConfig(config: WebDavConfig): Promise<void> {
     JSON.stringify({
       url,
       username: config.username.trim(),
+      // 新版允许用户显式选回旧目录，再次读取时尊重该选择。
+      directoryVersion: 2,
       directory: normalizeDirectory(config.directory),
     }),
   );
@@ -404,7 +411,7 @@ export async function testWebDavConnection(
   return { directoryExists: false };
 }
 
-/** 逐级创建远程目录：配置成 readflow/backup 这类多级路径时不会因为父目录缺失失败 */
+/** 逐级创建远程目录，避免多级路径因父目录缺失而失败。 */
 async function ensureRemoteDirectory(config: WebDavConfig): Promise<void> {
   const base = config.url.trim().replace(/\/+$/, '');
   const segments = splitDirectorySegments(normalizeDirectory(config.directory));
@@ -452,8 +459,11 @@ async function removeRemoteFile(url: string, config: WebDavConfig): Promise<void
   }
 }
 
-export async function uploadBackupToWebDav(file: { uri: string; fileName: string }): Promise<void> {
-  const config = await loadWebDavConfig();
+export async function uploadBackupToWebDav(
+  file: { uri: string; fileName: string },
+  configOverride?: WebDavConfig,
+): Promise<void> {
+  const config = configOverride ?? (await loadWebDavConfig());
   assertConfigured(config);
   await ensureRemoteDirectory(config);
 
@@ -532,8 +542,10 @@ function decodeHrefName(href: string): string {
 }
 
 /** 列出远程目录里的 zip 备份，按文件名倒序（时间戳命名） */
-export async function listWebDavBackups(): Promise<WebDavBackupEntry[]> {
-  const config = await loadWebDavConfig();
+export async function listWebDavBackups(
+  configOverride?: WebDavConfig,
+): Promise<WebDavBackupEntry[]> {
+  const config = configOverride ?? (await loadWebDavConfig());
   assertConfigured(config);
 
   const xml = await request(
@@ -620,9 +632,17 @@ function cleanupCachedDownloads(): void {
 }
 
 /** 下载远程备份到本地缓存目录，返回可直接读取的 file:// 地址 */
-export async function downloadWebDavBackup(fileName: string): Promise<string> {
+export async function downloadWebDavBackup(fileName: string, directory?: string): Promise<string> {
   const config = await loadWebDavConfig();
   assertConfigured(config);
+
+  // 从列表选中哪个目录就从那里下载，避免同名 ZIP 混淆。切换列表不改变上传位置。
+  if (directory !== undefined && directory !== config.directory) {
+    if (directory !== WEBDAV_LEGACY_DIRECTORY || config.directory !== WEBDAV_DEFAULT_DIRECTORY) {
+      throw new Error('远程目录已更改，请重新选择备份');
+    }
+    config.directory = directory;
+  }
 
   const buffer = await request(
     buildFileUrl(config, fileName),

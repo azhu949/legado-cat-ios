@@ -13,16 +13,7 @@ import {
   type LocalBackupFile,
   type RestoreResult,
 } from '@/services/backup';
-import {
-  MAX_BOOK_LIST_BYTES,
-  MAX_IMPORT_BOOKS,
-  MAX_IMPORT_SEARCH_SOURCES,
-  exportBookListFile,
-  importBookList,
-  readBookListFile,
-  type BookListItem,
-  type ImportBookListResult,
-} from '@/services/bookList';
+import { exportBookListFile, type BookListItem } from '@/services/bookList';
 import { clearCachedChapterCacheLimit, loadChapterCacheLimit } from '@/services/chapterCacheLimit';
 import { clearCachedNetworkSettings, loadNetworkSettings } from '@/services/networkSettings';
 import {
@@ -38,6 +29,8 @@ import {
   resolveStartupShelfSortKey,
 } from '@/services/startupSettings';
 import {
+  WEBDAV_DEFAULT_DIRECTORY,
+  WEBDAV_LEGACY_DIRECTORY,
   downloadWebDavBackup,
   isWebDavConfigured,
   listWebDavBackups,
@@ -56,9 +49,9 @@ import { useRssSourcesStore } from '@/stores/rssSourcesStore';
 import { hydrateThemeMode } from '@/stores/themeStore';
 import { useTxtTocRulesStore } from '@/stores/txtTocRulesStore';
 import { getErrorMessage } from '@/utils/errors';
+import { useBookListImport } from './useBookListImport';
 
-type BusyState =
-  'backup' | 'restore' | 'upload' | 'webdav-list' | 'export-list' | 'import-list' | null;
+type BusyState = 'backup' | 'restore' | 'upload' | 'webdav-list' | 'export-list' | null;
 
 const RESTORE_NOTICE =
   '恢复前会自动备份当前数据。备份中包含的在线书、RSS 书、书源、规则、订阅和设置将覆盖对应数据。本地 TXT / EPUB 书籍与原文件会保留。';
@@ -125,37 +118,6 @@ function formatRestoreResult(result: RestoreResult, safetyFileName: string): str
   return lines.join('\n');
 }
 
-function formatImportResult(result: ImportBookListResult): string {
-  const processed = result.items.length;
-  const summary = result.canceled
-    ? `书单共 ${result.total} 本，已取消：已处理 ${processed} 本（新增 ${result.added} 本，已存在 ${result.existed} 本，未找到 ${result.notFound} 本，失败 ${result.failed} 本），未处理 ${Math.max(result.total - processed, 0)} 本。`
-    : `书单共 ${result.total} 本：新增 ${result.added} 本，已存在 ${result.existed} 本，未找到 ${result.notFound} 本，失败 ${result.failed} 本。`;
-  const lines = [summary];
-  const problems = result.items.filter(
-    (item) => item.outcome === 'not_found' || item.outcome === 'failed',
-  );
-
-  if (problems.length > 0) {
-    lines.push('', '未找到或失败的书籍：');
-
-    problems.slice(0, 30).forEach((item) => {
-      const author = item.author ? `（${item.author}）` : '';
-      lines.push(`《${item.name}》${author}：${item.detail ?? '未能加入书架'}`);
-    });
-
-    if (problems.length > 30) {
-      lines.push(`……另有 ${problems.length - 30} 本未列出`);
-    }
-  }
-
-  lines.push(
-    '',
-    '书单不含书源地址，在线书已按当前启用的书源重新加入，章节目录可在书籍详情页更新；本地 TXT / EPUB 与 RSS 书无法仅凭书单恢复。',
-  );
-
-  return lines.join('\n');
-}
-
 async function refreshRuleStores(): Promise<void> {
   await cancelPendingPreferenceSaves();
   // 网络设置与正文缓存上限以内存副本参与请求与写入，恢复后必须丢弃，否则新配置要等重启才生效
@@ -214,20 +176,19 @@ async function refreshRuleStores(): Promise<void> {
 export function useBackupScreen() {
   const router = useRouter();
 
-  const [busy, setBusy] = useState<BusyState>(null);
+  const [operation, setBusy] = useState<BusyState>(null);
+  const bookImport = useBookListImport(operation !== null);
+  const busy = bookImport.reading || bookImport.progress ? 'import-list' : operation;
+  const exportingList = useRef(false);
   const [webdavConfigured, setWebdavConfigured] = useState<boolean | 'error' | null>(null);
   const [webdavListOpen, setWebdavListOpen] = useState(false);
-  const [webdavEntries, setWebdavEntries] = useState<WebDavBackupEntry[]>([]);
+  const [webdavList, setWebdavList] = useState<{
+    entries: WebDavBackupEntry[];
+    directory: string;
+    canSwitch: boolean;
+  }>({ entries: [], directory: '', canSwitch: false });
   const [localBackups, setLocalBackups] = useState<LocalBackupFile[] | 'error' | null>(null);
   const [result, setResult] = useState<{ title: string; message: string } | null>(null);
-  const [importProgress, setImportProgress] = useState<{
-    done: number;
-    total: number;
-    title: string;
-  } | null>(null);
-  const [importCanceling, setImportCanceling] = useState(false);
-  const importControllerRef = useRef<AbortController | null>(null);
-  const screenActiveRef = useRef(true);
 
   const refreshLocalBackups = useCallback(async () => {
     try {
@@ -241,7 +202,6 @@ export function useBackupScreen() {
     useCallback(() => {
       let active = true;
 
-      screenActiveRef.current = true;
       void refreshLocalBackups();
 
       loadWebDavConfig()
@@ -258,8 +218,6 @@ export function useBackupScreen() {
 
       return () => {
         active = false;
-        screenActiveRef.current = false;
-        importControllerRef.current?.abort();
       };
     }, [refreshLocalBackups]),
   );
@@ -384,169 +342,58 @@ export function useBackupScreen() {
     }
   }, [busy, runRestore]);
 
-  const runImportBookList = useCallback(
-    async (items: BookListItem[]) => {
-      if (busy) {
-        return;
-      }
-
-      const controller = new AbortController();
-      importControllerRef.current = controller;
-      setImportCanceling(false);
-      setBusy('import-list');
-      setImportProgress({
-        done: 0,
-        total: items.length,
-        title: items[0]?.name ?? '',
-      });
+  const handleExportBookList = useCallback(
+    async (failedBooks?: readonly BookListItem[]) => {
+      if (busy || exportingList.current) return;
+      exportingList.current = true;
+      setBusy('export-list');
 
       try {
-        const result = await importBookList(items, {
-          signal: controller.signal,
-          shouldCancel: () => controller.signal.aborted,
-          onProgress: (done, total, current) => {
-            if (!controller.signal.aborted) {
-              setImportProgress({ done, total, title: current.name });
-            }
-          },
-        });
-
-        if (result.added > 0) {
-          useBookshelfUpdateStore.getState().bumpRefreshTick();
-        }
-
-        if (!screenActiveRef.current) {
+        if (!(await Sharing.isAvailableAsync())) {
+          Alert.alert('无法导出书单', '当前设备不支持系统分享。');
           return;
         }
-
-        setResult({
-          title: result.canceled ? '书单导入已取消' : '书单导入完成',
-          message: formatImportResult(result),
-        });
+        const exported = await exportBookListFile(failedBooks);
+        await Sharing.shareAsync(exported.uri, { mimeType: exported.mimeType });
       } catch (error) {
-        if (screenActiveRef.current) {
-          Alert.alert('导入书单失败', getErrorMessage(error));
-        }
+        Alert.alert('导出书单失败', getErrorMessage(error));
       } finally {
-        if (importControllerRef.current === controller) {
-          importControllerRef.current = null;
-        }
-        setImportCanceling(false);
+        exportingList.current = false;
         setBusy(null);
-        setImportProgress(null);
       }
     },
     [busy],
   );
 
-  const handleExportBookList = useCallback(async () => {
-    if (busy) {
-      return;
-    }
-
-    setBusy('export-list');
-
-    try {
-      const exported = await exportBookListFile();
-      const available = await Sharing.isAvailableAsync();
-
-      if (!available) {
-        Alert.alert(
-          '书单已生成',
-          `已生成 ${exported.fileName}（${exported.count} 本）。当前设备不支持系统分享。`,
-        );
-        return;
-      }
-
-      await Sharing.shareAsync(exported.uri, { mimeType: exported.mimeType });
-    } catch (error) {
-      Alert.alert('导出书单失败', getErrorMessage(error));
-    } finally {
-      setBusy(null);
-    }
-  }, [busy]);
-
-  const handlePickBookList = useCallback(async () => {
-    if (busy) {
-      return;
-    }
-
-    try {
-      const picked = await DocumentPicker.getDocumentAsync({
-        type: '*/*',
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
-
-      if (picked.canceled) {
-        return;
-      }
-
-      const asset = picked.assets?.[0];
-
-      if (!asset) {
-        return;
-      }
-
-      if (!asset.name.toLowerCase().endsWith('.json')) {
-        Alert.alert('不支持的格式', '请选择 JSON 书单文件，例如 Legado 导出的 books.json。');
-        return;
-      }
-
-      if (typeof asset.size === 'number' && asset.size > MAX_BOOK_LIST_BYTES) {
-        Alert.alert('读取书单失败', '书单文件过大，请精简后再导入');
-        return;
-      }
-
-      let items: BookListItem[];
+  const handleOpenWebDavList = useCallback(
+    async (legacy = false) => {
+      if (busy) return;
+      setBusy('webdav-list');
 
       try {
-        items = await readBookListFile(asset.uri);
-      } catch (readError) {
-        Alert.alert('读取书单失败', getErrorMessage(readError));
-        return;
+        const config = await loadWebDavConfig();
+
+        if (!isWebDavConfigured(config)) {
+          Alert.alert('还没有配置 WebDAV', '请先在「WebDAV 设置」里填写服务器地址和账号。', [
+            { text: '取消', style: 'cancel' },
+            { text: '去设置', onPress: () => router.push('/webdav') },
+          ]);
+          return;
+        }
+
+        const canSwitch = config.directory === WEBDAV_DEFAULT_DIRECTORY;
+        const directory = legacy && canSwitch ? WEBDAV_LEGACY_DIRECTORY : config.directory;
+        const entries = await listWebDavBackups({ ...config, directory });
+        setWebdavList({ entries, directory, canSwitch });
+        if (!webdavListOpen) setWebdavListOpen(true);
+      } catch (error) {
+        Alert.alert('读取备份列表失败', getErrorMessage(error));
+      } finally {
+        setBusy(null);
       }
-
-      Alert.alert(
-        '导入书单',
-        `将从「${asset.name}」导入 ${items.length} 本书。\n\n会逐本用已启用的书源按书名、作者搜索并加入书架；每本最多使用 ${MAX_IMPORT_SEARCH_SOURCES} 个搜索书源，单次最多导入 ${MAX_IMPORT_BOOKS} 本，导入过程中可随时取消。已有同名同作者的书籍跳过；本地书与 RSS 书无法仅凭书单恢复。`,
-        [
-          { text: '取消', style: 'cancel' },
-          { text: '开始导入', onPress: () => void runImportBookList(items) },
-        ],
-      );
-    } catch (error) {
-      Alert.alert('选择文件失败', getErrorMessage(error));
-    }
-  }, [busy, runImportBookList]);
-
-  const handleOpenWebDavList = useCallback(async () => {
-    if (busy) {
-      return;
-    }
-
-    setBusy('webdav-list');
-
-    try {
-      const config = await loadWebDavConfig();
-
-      if (!isWebDavConfigured(config)) {
-        Alert.alert('还没有配置 WebDAV', '请先在「WebDAV 设置」里填写服务器地址和账号。', [
-          { text: '取消', style: 'cancel' },
-          { text: '去设置', onPress: () => router.push('/webdav') },
-        ]);
-        return;
-      }
-
-      const entries = await listWebDavBackups();
-      setWebdavEntries(entries);
-      setWebdavListOpen(true);
-    } catch (error) {
-      Alert.alert('读取备份列表失败', getErrorMessage(error));
-    } finally {
-      setBusy(null);
-    }
-  }, [busy, router]);
+    },
+    [busy, router, webdavListOpen],
+  );
 
   const handleUpload = useCallback(async () => {
     if (busy) {
@@ -568,10 +415,11 @@ export function useBackupScreen() {
 
       const backup = await createBackupFile();
 
-      await uploadBackupToWebDav(backup);
+      await uploadBackupToWebDav(backup, config);
+      const directory = config.directory || '服务器根目录';
       Alert.alert(
         '上传完成',
-        [`${backup.fileName} 已保存到 WebDAV。`, ...backup.warnings].join('\n'),
+        [`${backup.fileName} 已保存到 WebDAV 的「${directory}」。`, ...backup.warnings].join('\n'),
       );
     } catch (error) {
       Alert.alert('上传失败', getErrorMessage(error));
@@ -583,17 +431,21 @@ export function useBackupScreen() {
 
   const handleRestoreFromWebDav = useCallback(
     (fileName: string) => {
-      Alert.alert('从 WebDAV 恢复', `将下载「${fileName}」并恢复。\n\n${RESTORE_NOTICE}`, [
+      const { directory } = webdavList;
+      const path = directory ? `${directory}/${fileName}` : fileName;
+      Alert.alert('从 WebDAV 恢复', `将下载「${path}」并恢复。\n\n${RESTORE_NOTICE}`, [
         { text: '取消', style: 'cancel' },
         {
           text: '开始恢复',
           style: 'destructive',
           onPress: () =>
-            void runRestore(async () => readBackupFile(await downloadWebDavBackup(fileName))),
+            void runRestore(async () =>
+              readBackupFile(await downloadWebDavBackup(fileName, directory)),
+            ),
         },
       ]);
     },
-    [runRestore],
+    [runRestore, webdavList],
   );
 
   const handleRestoreLocalBackup = useCallback(
@@ -648,31 +500,20 @@ export function useBackupScreen() {
     [refreshLocalBackups],
   );
 
-  const cancelImport = () => {
-    const controller = importControllerRef.current;
-    if (controller && !controller.signal.aborted) {
-      setImportCanceling(true);
-      controller.abort();
-    }
-  };
-
   return {
     busy,
     webdavConfigured,
     webdavListOpen,
     setWebdavListOpen,
-    webdavEntries,
+    webdavList,
     localBackups,
     refreshLocalBackups,
     result,
     closeResult: () => setResult(null),
-    importProgress,
-    importCanceling,
-    cancelImport,
+    bookImport,
     handleBackup,
     handlePickBackup,
     handleExportBookList,
-    handlePickBookList,
     handleOpenWebDavList,
     handleUpload,
     handleRestoreFromWebDav,

@@ -10,18 +10,9 @@ import { loadChapterCacheLimit } from '@/services/chapterCacheLimit';
 import { loadNetworkSettings } from '@/services/networkSettings';
 import { loadReaderSettings } from '@/services/preferences';
 import { getStorageOverview } from '@/services/storage';
-import { getErrorMessage } from '@/utils/errors';
 import { formatFileSize } from '@/utils/format';
-import { readRuntimeLogs } from '@/utils/logger';
 
-/**
- * 诊断报告。
- *
- * 汇总最近运行日志、应用与系统信息、数据库表行数、存储概览与设置摘要，
- * 导出为文本文件并通过系统分享；不写入 Cookie、密码、书源规则正文与请求明细。
- */
-
-export type DiagnosticExportResult = 'shared' | 'unavailable';
+export type DiagnosticExportResult = 'dismissed' | 'unavailable';
 
 function padNumber(value: number): string {
   return `${value}`.padStart(2, '0');
@@ -33,8 +24,8 @@ function formatDateTime(date: Date): string {
   )}:${padNumber(date.getMinutes())}:${padNumber(date.getSeconds())}`;
 }
 
-async function appendStorageSection(lines: string[]): Promise<void> {
-  lines.push('[存储概览]');
+async function loadStorageSummary(): Promise<string[]> {
+  const lines: string[] = [];
 
   try {
     const overview = await getStorageOverview();
@@ -58,15 +49,14 @@ async function appendStorageSection(lines: string[]): Promise<void> {
     overview.database.tables.forEach((table) => {
       lines.push(`  ${table.label}(${table.name}): ${table.rows}`);
     });
-  } catch (error) {
-    lines.push(`存储概览读取失败: ${getErrorMessage(error)}`);
+  } catch {
+    lines.push('存储概览读取失败');
   }
-
-  lines.push('');
+  return lines;
 }
 
-async function appendSettingsSection(lines: string[]): Promise<void> {
-  lines.push('[设置摘要]');
+async function loadSettingsSummary(): Promise<string[]> {
+  const lines: string[] = [];
 
   try {
     const [networkSettings, readerSettings, chapterCacheLimit] = await Promise.all([
@@ -92,8 +82,8 @@ async function appendSettingsSection(lines: string[]): Promise<void> {
     } else {
       lines.push('阅读设置: 尚未保存（使用默认值）');
     }
-  } catch (error) {
-    lines.push(`设置摘要读取失败: ${getErrorMessage(error)}`);
+  } catch {
+    lines.push('设置摘要读取失败');
   }
 
   try {
@@ -102,66 +92,53 @@ async function appendSettingsSection(lines: string[]): Promise<void> {
     const settings = await repositories.settings.getAll();
 
     lines.push(`已保存设置项: ${settings.length} 项`);
-  } catch (error) {
-    lines.push(`设置项统计失败: ${getErrorMessage(error)}`);
+  } catch {
+    lines.push('设置项统计失败');
   }
-
-  lines.push('');
+  return lines;
 }
 
-/** 生成诊断报告文本 */
-export async function buildDiagnosticReport(): Promise<string> {
-  const lines: string[] = [];
-
-  lines.push('阅读喵 · LegadoCat 诊断报告');
-  lines.push(`生成时间: ${formatDateTime(new Date())}`);
-  lines.push('');
-
-  lines.push('[应用]');
-  lines.push(
-    `应用版本: ${Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? '未知'}`,
-  );
-  lines.push(`构建号: ${Application.nativeBuildVersion ?? '未知'}`);
-  lines.push(`应用标识: ${Application.applicationId ?? '未知'}`);
-  lines.push(`运行模式: ${__DEV__ ? '开发' : '生产'}`);
-  lines.push('');
-
-  lines.push('[设备与系统]');
-  lines.push(`平台: ${Platform.OS} ${String(Platform.Version)}`);
-  lines.push(`系统: ${`${Device.osName ?? '未知'} ${Device.osVersion ?? ''}`.trim()}`);
-  lines.push(`机型: ${Device.modelName ?? '未知'}`);
-  lines.push(`CPU 架构: ${Device.supportedCpuArchitectures?.join(', ') || '未知'}`);
-  lines.push('');
-
-  await appendStorageSection(lines);
-  await appendSettingsSection(lines);
-
-  const logs = await readRuntimeLogs();
-
-  lines.push('[最近运行日志]');
-  lines.push(`行数: ${logs.entries.length}，占用: ${formatFileSize(logs.bytes)}`);
-  lines.push('');
-  lines.push(logs.text || '（暂无运行日志）');
-  lines.push('');
-
-  return lines.join('\n');
+/** 仅在打开预览时收集一次。日志沿用页面快照，不在分享时重新采集。 */
+export async function loadDiagnosticDetails() {
+  const [storage, settings] = await Promise.all([loadStorageSummary(), loadSettingsSummary()]);
+  return {
+    generatedAt: formatDateTime(new Date()),
+    app: [
+      `应用版本: ${Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? '未知'}`,
+      `构建号: ${Application.nativeBuildVersion ?? '未知'}`,
+      `应用标识: ${Application.applicationId ?? '未知'}`,
+      `运行模式: ${__DEV__ ? '开发' : '生产'}`,
+    ],
+    device: [
+      `平台: ${Platform.OS} ${String(Platform.Version)}`,
+      `系统: ${`${Device.osName ?? '未知'} ${Device.osVersion ?? ''}`.trim()}`,
+      `机型: ${Device.modelName ?? '未知'}`,
+      `CPU 架构: ${Device.supportedCpuArchitectures?.join(', ') || '未知'}`,
+    ],
+    storage,
+    settings,
+  };
 }
 
-/** 导出诊断报告：写入缓存目录并调起系统分享 */
-export async function exportDiagnosticReport(): Promise<DiagnosticExportResult> {
+/** 只写出用户确认过的预览文本。系统分享关闭也可能代表取消。 */
+export async function exportDiagnosticReport(report: string): Promise<DiagnosticExportResult> {
   const available = await Sharing.isAvailableAsync();
 
   if (!available) {
     return 'unavailable';
   }
 
-  const report = await buildDiagnosticReport();
   const file = new File(Paths.cache, `legadocat-diagnostics-${Date.now()}.txt`);
-
-  file.create({ overwrite: true });
-  await file.write(report);
-
-  await Sharing.shareAsync(file.uri, { mimeType: 'text/plain' });
-
-  return 'shared';
+  file.create({ overwrite: false });
+  try {
+    await file.write(report);
+    await Sharing.shareAsync(file.uri, { mimeType: 'text/plain' });
+    return 'dismissed';
+  } finally {
+    try {
+      if (file.exists) file.delete();
+    } catch {
+      // 缓存回收失败不应把已关闭的分享误报为失败。
+    }
+  }
 }

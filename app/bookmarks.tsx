@@ -8,7 +8,7 @@ import type { SearchBarCommands } from 'react-native-screens';
 import { Screen } from '@/components/ui/Screen';
 import { Spinner } from '@/components/ui/Spinner';
 import type { Bookmark } from '@/domain';
-import { BookmarkEditPanel } from '@/features/bookmarks/BookmarkEditPanel';
+import { BookmarkEditPanel, type BookmarkEditHandle } from '@/features/bookmarks/BookmarkEditPanel';
 import { BookmarkList, type BookmarkGroup } from '@/features/bookmarks/BookmarkList';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
 import { loadAllBookmarks, type BookmarkWithBook } from '@/services/bookmarks';
@@ -40,6 +40,7 @@ function BookmarksContent() {
   const [error, setError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
   const [editing, setEditing] = useState<BookmarkWithBook | null>(null);
+  const editor = useRef<BookmarkEditHandle>(null);
 
   const loadBookmarks = useCallback(async () => {
     try {
@@ -222,11 +223,14 @@ function BookmarksContent() {
         <Modal
           animationType="slide"
           presentationStyle="fullScreen"
-          onRequestClose={() => setEditing(null)}
+          onRequestClose={() => editor.current?.requestClose()}
         >
           <BookmarkEditPanel
             key={editing.id}
+            ref={editor}
             bookmark={editing}
+            bookTitle={editing.bookTitle}
+            bookAuthor={editing.bookAuthor}
             chapterTitle={editing.chapterTitle ?? `第 ${editing.chapterIndex + 1} 章`}
             onClose={() => setEditing(null)}
             onSaved={handleSaved}

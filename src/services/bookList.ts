@@ -165,30 +165,38 @@ export async function readBookListFile(uri: string): Promise<BookListItem[]> {
   }
 }
 
-/** 把当前书架的书籍导出为 Legado 兼容的 books.json 并写入缓存目录 */
-export async function exportBookListFile(): Promise<BookListExportResult> {
-  try {
-    const db = await getDatabase();
-    const repositories = createRepositories(db);
-    const books = await repositories.books.list({ limit: BOOK_LIMIT });
+async function getBookshelfItems(): Promise<BookListItem[]> {
+  const db = await getDatabase();
+  const books = await createRepositories(db).books.list({ limit: BOOK_LIMIT });
+  return books.map((book) => ({
+    name: book.title,
+    author: book.author ?? '',
+    intro: book.intro ?? '',
+  }));
+}
 
-    if (books.length === 0) {
-      throw new AppError('VALIDATION_FAILED', '书架还是空的，没有可导出的书单');
+/** 失败书单沿用原始条目和 Legado 格式，单独写入缓存，避免覆盖整份书架的导出。 */
+export async function exportBookListFile(
+  failedBooks?: readonly BookListItem[],
+): Promise<BookListExportResult> {
+  try {
+    const items = failedBooks ?? (await getBookshelfItems());
+    if (items.length === 0) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        failedBooks ? '没有需要重试的书籍' : '书架还是空的，没有可导出的书单',
+      );
     }
 
-    const items = books.map((book) => ({
-      name: book.title,
-      author: book.author ?? '',
-      intro: book.intro ?? '',
-    }));
-    const target = new File(Paths.cache, BOOK_LIST_FILE_NAME);
+    const fileName = failedBooks ? 'failed-books.json' : BOOK_LIST_FILE_NAME;
+    const target = new File(Paths.cache, fileName);
 
     target.create({ overwrite: true });
-    await target.write(JSON.stringify(items, null, 2));
+    await target.write(JSON.stringify(items, ['name', 'author', 'intro'], 2));
 
     return {
       uri: target.uri,
-      fileName: BOOK_LIST_FILE_NAME,
+      fileName,
       mimeType: 'application/json',
       count: items.length,
     };

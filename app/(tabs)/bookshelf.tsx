@@ -55,6 +55,7 @@ import {
   exportBooksZip,
 } from '@/services/bookExport';
 import { checkBookshelfUpdates } from '@/services/onlineBook';
+import { getStartupSettings } from '@/services/startupSettings';
 import { BOOKSHELF_GROUP_ALL, useBookshelfStore } from '@/stores/bookshelfStore';
 import { useBookshelfUpdateStore } from '@/stores/bookshelfUpdateStore';
 import { useThemeStore } from '@/stores/themeStore';
@@ -82,6 +83,7 @@ export default function BookshelfScreen() {
   const shelfLayout = useBookshelfStore((state) => state.shelfLayout);
   const classic = shelfLayout === 'classic';
   const sortKey = useBookshelfStore((state) => state.sortKey);
+  const sortCustomized = useBookshelfStore((state) => state.sortCustomized);
   const activeGroupId = useBookshelfStore((state) => state.activeGroupId);
   const keyword = useBookshelfStore((state) => state.keyword);
   const favoriteOnly = useBookshelfStore((state) => state.favoriteOnly);
@@ -89,6 +91,7 @@ export default function BookshelfScreen() {
   const setViewMode = useBookshelfStore((state) => state.setViewMode);
   const setShelfLayout = useBookshelfStore((state) => state.setShelfLayout);
   const setSortKey = useBookshelfStore((state) => state.setSortKey);
+  const followDefaultSort = useBookshelfStore((state) => state.followDefaultSort);
   const setActiveGroup = useBookshelfStore((state) => state.setActiveGroup);
   const setKeyword = useBookshelfStore((state) => state.setKeyword);
   const setFavoriteOnly = useBookshelfStore((state) => state.setFavoriteOnly);
@@ -650,13 +653,20 @@ export default function BookshelfScreen() {
                 viewMode={viewMode}
                 shelfLayout={shelfLayout}
                 sortKey={sortKey}
+                sortCustomized={sortCustomized}
                 onSearch={toggleSearch}
                 onImportFile={() => void handleImport()}
                 onImportUrl={() => router.push('/book/import-url')}
                 onSelectBooks={enterSelecting}
                 onViewModeChange={setViewMode}
                 onLayoutChange={setShelfLayout}
-                onSortKeyChange={setSortKey}
+                onSortKeyChange={(key) => {
+                  if (key === 'default') {
+                    followDefaultSort(getStartupSettings().defaultBookshelfSortKey);
+                  } else {
+                    setSortKey(key);
+                  }
+                }}
                 onManageGroups={() => router.push('/group/manage')}
               />
             )}

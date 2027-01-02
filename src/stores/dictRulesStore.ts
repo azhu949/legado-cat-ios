@@ -3,159 +3,152 @@ import { create } from 'zustand';
 import {
   DICT_RULE_LIMIT,
   createEmptyDictRule,
+  dictUrlRuleError,
   loadDictRules,
   saveDictRules,
   type DictRule,
   type DictRuleDraft,
 } from '@/services/dictRules';
 
-/**
- * 词典规则。
- *
- * 阅读页用这里的启用规则生成「词典」菜单，管理页负责增删改。
- * 规则为空时不显示划词入口。
- */
-
 export interface DictRulesState {
   rules: DictRule[];
   loaded: boolean;
+  loadError: string | null;
+  saving: boolean;
   load: () => Promise<void>;
-  /** 新增规则；已达上限时返回 null，不写入 store */
-  addRule: (draft: DictRuleDraft) => DictRule | null;
-  updateRule: (id: string, draft: DictRuleDraft) => void;
-  removeRule: (id: string) => void;
-  setRuleEnabled: (id: string, enabled: boolean) => void;
-  moveRule: (id: string, direction: -1 | 1) => void;
-  /** 批量导入，返回真正新增的条数；相同查询地址视为重复 */
-  importRules: (drafts: readonly DictRuleDraft[]) => number;
+  saveRule: (id: string | null, draft: DictRuleDraft) => Promise<void>;
+  removeRule: (id: string) => Promise<void>;
+  setRuleEnabled: (id: string, enabled: boolean) => Promise<void>;
+  moveRule: (id: string, direction: -1 | 1) => Promise<void>;
+  importRules: (additions: readonly DictRuleDraft[]) => Promise<void>;
 }
 
-function persistRules(rules: readonly DictRule[]): void {
-  void saveDictRules(rules).catch(() => undefined);
+function checkAddress(urlRule: string, rules: readonly DictRule[], id?: string) {
+  const error = dictUrlRuleError(urlRule);
+  if (error) throw new Error(error);
+  if (rules.some((rule) => rule.id !== id && rule.urlRule === urlRule)) {
+    throw new Error('这个查询地址已存在，请编辑已有词典或更换地址。');
+  }
 }
 
-function normalizeDraft(draft: DictRuleDraft): DictRuleDraft {
-  return {
-    name: draft.name.trim().slice(0, 60),
-    urlRule: draft.urlRule.trim().slice(0, 2000),
-    enabled: draft.enabled,
-  };
-}
-
-function toRule(draft: DictRuleDraft, order: number): DictRule {
-  const normalized = normalizeDraft(draft);
-
-  return {
+function appendRule(rules: DictRule[], draft: DictRuleDraft) {
+  if (rules.length >= DICT_RULE_LIMIT) {
+    throw new Error(`最多支持 ${DICT_RULE_LIMIT} 个词典，请先删除不用的词典。`);
+  }
+  const urlRule = draft.urlRule.trim();
+  checkAddress(urlRule, rules);
+  rules.push({
     ...createEmptyDictRule(),
-    name: normalized.name,
-    urlRule: normalized.urlRule,
-    enabled: normalized.enabled ?? true,
-    order,
-  };
+    name: draft.name.trim().slice(0, 60),
+    urlRule,
+    enabled: draft.enabled ?? true,
+    order: rules.length,
+  });
 }
 
-export const useDictRulesStore = create<DictRulesState>((set, get) => ({
-  rules: [],
-  loaded: false,
+export const useDictRulesStore = create<DictRulesState>((set, get) => {
+  let loading: Promise<void> | null = null;
+  let queue = Promise.resolve();
 
-  load: async () => {
-    if (get().loaded) {
-      return;
-    }
-
-    const rules = await loadDictRules();
-    set({ rules, loaded: true });
-  },
-
-  addRule: (draft) => {
-    if (get().rules.length >= DICT_RULE_LIMIT) {
-      return null;
-    }
-
-    const next = toRule(draft, get().rules.length);
-    const rules = [...get().rules, next];
-    set({ rules });
-    persistRules(rules);
-
-    return next;
-  },
-
-  updateRule: (id, draft) => {
-    const normalized = normalizeDraft(draft);
-    const rules = get().rules.map((rule) =>
-      rule.id === id
-        ? {
-            ...rule,
-            name: normalized.name,
-            urlRule: normalized.urlRule,
-            enabled: normalized.enabled ?? rule.enabled,
-          }
-        : rule,
-    );
-
-    set({ rules });
-    persistRules(rules);
-  },
-
-  removeRule: (id) => {
-    const rules = get()
-      .rules.filter((rule) => rule.id !== id)
-      .map((rule, index) => ({ ...rule, order: index }));
-
-    set({ rules });
-    persistRules(rules);
-  },
-
-  setRuleEnabled: (id, enabled) => {
-    const rules = get().rules.map((rule) => (rule.id === id ? { ...rule, enabled } : rule));
-    set({ rules });
-    persistRules(rules);
-  },
-
-  moveRule: (id, direction) => {
-    const rules = [...get().rules];
-    const index = rules.findIndex((rule) => rule.id === id);
-    const target = index + direction;
-
-    if (index < 0 || target < 0 || target >= rules.length) {
-      return;
-    }
-
-    const [moved] = rules.splice(index, 1);
-    rules.splice(target, 0, moved);
-
-    const reordered = rules.map((rule, position) => ({ ...rule, order: position }));
-    set({ rules: reordered });
-    persistRules(reordered);
-  },
-
-  importRules: (drafts) => {
-    const existing = new Set(get().rules.map((rule) => rule.urlRule));
-    const additions: DictRule[] = [];
-
-    drafts.forEach((draft) => {
-      if (get().rules.length + additions.length >= DICT_RULE_LIMIT) {
-        return;
+  // 整表保存。每次都从上次成功写入的快照开始，失败不影响后续操作。
+  function mutate(change: (rules: DictRule[]) => void) {
+    const result = queue.then(async () => {
+      if (!get().loaded) throw new Error('请先重新读取词典规则。');
+      const rules = [...get().rules];
+      change(rules);
+      set({ saving: true });
+      try {
+        await saveDictRules(rules);
+        set({ rules });
+      } catch {
+        throw new Error('词典规则未能保存，原有规则未更改，请重试。');
+      } finally {
+        set({ saving: false });
       }
-
-      const normalized = normalizeDraft(draft);
-
-      if (normalized.urlRule.length === 0 || existing.has(normalized.urlRule)) {
-        return;
-      }
-
-      existing.add(normalized.urlRule);
-      additions.push(toRule(normalized, get().rules.length + additions.length));
     });
+    queue = result.catch(() => undefined);
+    return result;
+  }
 
-    if (additions.length === 0) {
-      return 0;
-    }
+  function indexOf(rules: DictRule[], id: string) {
+    const index = rules.findIndex((rule) => rule.id === id);
+    if (index < 0) throw new Error('词典已不存在，请重新打开列表。');
+    return index;
+  }
 
-    const rules = [...get().rules, ...additions];
-    set({ rules });
-    persistRules(rules);
+  function reorder(rules: DictRule[]) {
+    rules.forEach((rule, order) => {
+      if (rule.order !== order) rules[order] = { ...rule, order };
+    });
+  }
 
-    return additions.length;
-  },
-}));
+  return {
+    rules: [],
+    loaded: false,
+    loadError: null,
+    saving: false,
+
+    load: async () => {
+      if (get().loaded) return;
+      if (loading) return loading;
+
+      set({ loadError: null });
+      loading = loadDictRules()
+        .then((rules) => set({ rules, loaded: true }))
+        .catch(() =>
+          set({ loaded: false, loadError: '未能读取本地词典，已暂停修改以保护原有规则。' }),
+        )
+        .finally(() => {
+          loading = null;
+        });
+      return loading;
+    },
+
+    saveRule: (id, draft) =>
+      mutate((rules) => {
+        const name = draft.name.trim();
+        if (!name) throw new Error('请填写词典名称。');
+        if (!id) {
+          appendRule(rules, draft);
+          return;
+        }
+
+        const index = indexOf(rules, id);
+        const urlRule = draft.urlRule.trim();
+        checkAddress(urlRule, rules, id);
+        rules[index] = { ...rules[index], name: name.slice(0, 60), urlRule };
+      }),
+
+    removeRule: (id) =>
+      mutate((rules) => {
+        rules.splice(indexOf(rules, id), 1);
+        reorder(rules);
+      }),
+
+    setRuleEnabled: (id, enabled) =>
+      mutate((rules) => {
+        const index = indexOf(rules, id);
+        const rule = rules[index];
+        if (enabled && dictUrlRuleError(rule.urlRule)) {
+          throw new Error('请先编辑词典并修正查询地址。');
+        }
+        rules[index] = { ...rule, enabled };
+      }),
+
+    moveRule: (id, direction) =>
+      mutate((rules) => {
+        const index = indexOf(rules, id);
+        const target = index + direction;
+        if (target < 0 || target >= rules.length) return;
+        const [moved] = rules.splice(index, 1);
+        rules.splice(target, 0, moved);
+        reorder(rules);
+      }),
+
+    importRules: (additions) =>
+      mutate((rules) => {
+        // 只写入确认过的条目。预览后如有冲突，整批保留在预览页。
+        for (const draft of additions) appendRule(rules, draft);
+      }),
+  };
+});

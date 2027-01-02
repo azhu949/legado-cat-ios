@@ -31,7 +31,8 @@ interface RuntimeLogLine {
 export interface RuntimeLogSnapshot {
   entries: string[];
   bytes: number;
-  text: string;
+  /** 历史未读到或新记录暂未落盘时，不能把内存副本当作完整文件。 */
+  warning: string | null;
 }
 
 const LOG_FLUSH_DEBOUNCE_MS = 800;
@@ -155,6 +156,13 @@ function trimRuntimeLogLines(lines: RuntimeLogLine[]): void {
   }
 }
 
+function mergeRuntimeLogs(diskLines: RuntimeLogLine[]): void {
+  const merged = [...diskLines, ...(runtimeLogLines ?? [])];
+  trimRuntimeLogLines(merged);
+  runtimeLogLines = merged;
+  logsHydrated = true;
+}
+
 async function hydrateRuntimeLogs(): Promise<void> {
   if (logsHydrated) {
     return;
@@ -164,27 +172,10 @@ async function hydrateRuntimeLogs(): Promise<void> {
     const epoch = clearEpoch;
 
     hydratePromise = (async () => {
-      let diskLines: RuntimeLogLine[] = [];
-
-      try {
-        const file = getRuntimeLogFile();
-
-        if (file.exists) {
-          diskLines = parseRuntimeLogLines(await file.text());
-        }
-      } catch {
-        diskLines = [];
-      }
-
-      if (epoch !== clearEpoch) {
-        return;
-      }
-
-      // 首次落盘前把磁盘旧日志与内存里刚写入的新日志合并后统一裁剪
-      const merged = [...diskLines, ...(runtimeLogLines ?? [])];
-      trimRuntimeLogLines(merged);
-      runtimeLogLines = merged;
-      logsHydrated = true;
+      // info 会检查读取权限。读取出错时保留未加载状态，阻止本轮覆盖磁盘并允许重试。
+      const file = getRuntimeLogFile();
+      const lines = file.info().exists ? parseRuntimeLogLines(await file.text()) : [];
+      if (epoch === clearEpoch && !logsHydrated) mergeRuntimeLogs(lines);
     })().finally(() => {
       hydratePromise = null;
     });
@@ -193,36 +184,23 @@ async function hydrateRuntimeLogs(): Promise<void> {
   await hydratePromise;
 }
 
-async function writeRuntimeLogLines(lines: readonly RuntimeLogLine[]): Promise<void> {
-  const directory = getRuntimeLogDirectory();
-
-  if (!directory.exists) {
-    directory.create({ intermediates: true, idempotent: true });
-  }
-
+function prepareRuntimeLogFile(): File {
   const file = getRuntimeLogFile();
-
-  if (!file.exists) {
-    file.create({ intermediates: true, overwrite: true });
-  }
-
-  await file.write(lines.map((line) => line.text).join('\n'));
+  if (!file.exists) file.create({ intermediates: true });
+  return file;
 }
 
-function writeRuntimeLogLinesSync(lines: readonly RuntimeLogLine[]): void {
-  const directory = getRuntimeLogDirectory();
+function runtimeLogText(): string {
+  return (runtimeLogLines ?? []).map((line) => line.text).join('\n');
+}
 
-  if (!directory.exists) {
-    directory.create({ intermediates: true, idempotent: true });
+function writeRuntimeLogLinesSync(): void {
+  // 致命异常可能早于首次异步读取。无法确认历史内容时，宁可跳过本次写入。
+  if (!logsHydrated) {
+    const file = getRuntimeLogFile();
+    mergeRuntimeLogs(file.info().exists ? parseRuntimeLogLines(file.textSync()) : []);
   }
-
-  const file = getRuntimeLogFile();
-
-  if (!file.exists) {
-    file.create({ intermediates: true, overwrite: true });
-  }
-
-  file.writeSync(lines.map((line) => line.text).join('\n'));
+  prepareRuntimeLogFile().writeSync(runtimeLogText());
 }
 
 function clearFlushTimers(): void {
@@ -274,7 +252,7 @@ function requestFlush(): Promise<void> {
 
       const version = runtimeLogVersion;
 
-      await writeRuntimeLogLines(runtimeLogLines ?? []);
+      await prepareRuntimeLogFile().write(runtimeLogText());
 
       if (runtimeLogVersion === version) {
         runtimeLogDirty = false;
@@ -302,23 +280,6 @@ function requestFlush(): Promise<void> {
   });
 
   return task;
-}
-
-async function flushRuntimeLogs(): Promise<void> {
-  // 两轮保证等待期间新增的日志也能接着落盘
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    await requestFlush();
-  }
-}
-
-function toRuntimeLogSnapshot(lines: readonly RuntimeLogLine[]): RuntimeLogSnapshot {
-  const entries = lines.map((line) => line.text);
-
-  return {
-    entries,
-    bytes: lines.reduce((total, line) => total + line.bytes, 0),
-    text: entries.join('\n'),
-  };
 }
 
 function appendRuntimeLog(level: RuntimeLogLevel, args: LogPayload): void {
@@ -349,25 +310,25 @@ function appendRuntimeLog(level: RuntimeLogLevel, args: LogPayload): void {
   }
 }
 
-/** 读取最近运行日志：先落盘未写入的内存日志，再按需读取磁盘文件 */
+/** 加载历史后以内存为准，避免写入失败时读到缺少最新异常的旧文件。 */
 export async function readRuntimeLogs(): Promise<RuntimeLogSnapshot> {
-  try {
-    await flushRuntimeLogs();
-  } catch {
-    // 落盘失败时仍尽量返回磁盘与内存里已有内容
+  await requestFlush();
+  // 等待写入期间可能又追加了新记录。
+  if (logsHydrated && runtimeLogDirty) await requestFlush();
+  const lines = runtimeLogLines ?? [];
+  if (!logsHydrated && !lines.length) {
+    throw new Error('暂时无法读取历史日志，请稍后重试。');
   }
 
-  try {
-    const file = getRuntimeLogFile();
-
-    if (file.exists) {
-      return toRuntimeLogSnapshot(parseRuntimeLogLines(await file.text()));
-    }
-  } catch {
-    // 读盘失败时回退内存副本
-  }
-
-  return toRuntimeLogSnapshot(runtimeLogLines ?? []);
+  return {
+    entries: lines.map((line) => line.text),
+    bytes: lines.reduce((total, line) => total + line.bytes, 0),
+    warning: !logsHydrated
+      ? '历史日志读取失败，目前仅有本次运行的内存记录。'
+      : runtimeLogDirty
+        ? '部分日志尚未保存，目前显示的是内存中的记录。'
+        : null,
+  };
 }
 
 /** 清空运行日志文件与内存副本；等待在途写入结束，避免旧日志被写回 */
@@ -390,7 +351,7 @@ export async function clearRuntimeLogs(): Promise<void> {
   try {
     const file = getRuntimeLogFile();
 
-    if (file.exists) {
+    if (file.info().exists) {
       file.delete();
     }
   } catch (error) {
@@ -436,7 +397,7 @@ export function installGlobalErrorLogging(): void {
         if (isFatal) {
           // 致命异常继续交给原处理器前同步兜底，尽量保留崩溃现场
           try {
-            writeRuntimeLogLinesSync(runtimeLogLines ?? []);
+            writeRuntimeLogLinesSync();
           } catch {
             // 日志落盘失败不能影响错误处理
           }

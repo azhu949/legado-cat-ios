@@ -447,7 +447,8 @@ export async function buildBackupArchive(): Promise<{
       }
 
       try {
-        return normalizeDictRules(JSON.parse(raw));
+        // 与本地读取一致，保留旧版地址供修正，无效规则会自动禁用。
+        return normalizeDictRules(JSON.parse(raw), true);
       } catch {
         return [];
       }
@@ -1939,7 +1940,7 @@ export async function restoreBackupBytes(bytes: Uint8Array): Promise<RestoreResu
         throw new AppError('VALIDATION_FAILED', '词典规则文件不是有效的 JSON 数组');
       }
 
-      const rules = normalizeDictRules(parseDictRulesJson(JSON.stringify(parsed)));
+      const rules = normalizeDictRules(parseDictRulesJson(JSON.stringify(parsed)), true);
 
       await saveDictRules(rules, { throwOnError: true });
       result.dictRules = rules.length;

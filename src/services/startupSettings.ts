@@ -34,7 +34,7 @@ export const STARTUP_HOME_PAGE_ROUTES = {
 export interface StartupSettings {
   /** 冷启动进入的底部 Tab，默认书架 */
   defaultHomePage: StartupHomePage;
-  /** 书架默认排序：仅在用户未在书架手动切换过排序时生效 */
+  /** 书架处于「跟随默认排序」模式时使用的排序方式 */
   defaultBookshelfSortKey: BookshelfSortKey;
 }
 
@@ -152,10 +152,7 @@ export function startupHomeHref(
   return STARTUP_HOME_PAGE_ROUTES[page];
 }
 
-/**
- * 计算书架初始排序：用户在书架手动切换过排序时以手动选择为准，
- * 否则使用启动行为里的默认书架排序。
- */
+/** 启动或恢复备份时，保留书架单独指定的排序，否则读取当前默认值。 */
 export function resolveStartupShelfSortKey(
   shelfPreferences: { sortKey: BookshelfSortKey; sortCustomized: boolean } | null,
   startupSettings: StartupSettings,

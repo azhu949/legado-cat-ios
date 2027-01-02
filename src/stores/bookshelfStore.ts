@@ -47,7 +47,7 @@ export interface BookshelfState {
   /** 页面布局与网格、列表视图独立切换。 */
   shelfLayout: BookshelfLayout;
   sortKey: BookshelfSortKey;
-  /** 用户是否在书架手动切换过排序。为 false 时启动使用「主页设置」里的默认排序。 */
+  /** true 表示书架单独指定了排序，即使排序值与默认值相同也不跟随。 */
   sortCustomized: boolean;
   activeGroupId: string;
   keyword: string;
@@ -56,6 +56,7 @@ export interface BookshelfState {
   setViewMode: (mode: BookshelfViewMode) => void;
   setShelfLayout: (layout: BookshelfLayout) => void;
   setSortKey: (key: BookshelfSortKey) => void;
+  followDefaultSort: (key: BookshelfSortKey) => void;
   setActiveGroup: (groupId: string) => void;
   setKeyword: (keyword: string) => void;
   setFavoriteOnly: (value: boolean) => void;
@@ -104,6 +105,7 @@ export const useBookshelfStore = create<BookshelfState>((set, get) => ({
   setViewMode: (viewMode) => set({ viewMode }),
   setShelfLayout: (shelfLayout) => set({ shelfLayout }),
   setSortKey: (sortKey) => set({ sortKey, sortCustomized: true }),
+  followDefaultSort: (sortKey) => set({ sortKey, sortCustomized: false }),
   setActiveGroup: (activeGroupId) => set({ activeGroupId }),
   setKeyword: (keyword) => set({ keyword }),
   setFavoriteOnly: (favoriteOnly) => set({ favoriteOnly }),

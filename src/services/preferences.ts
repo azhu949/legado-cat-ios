@@ -227,7 +227,7 @@ export interface PersistedBookshelfPreferences {
   shelfLayout: PersistedShelfLayout;
   sortKey: PersistedShelfSortKey;
   favoriteOnly: boolean;
-  /** 用户是否在书架手动切换过排序；为 false 时启动使用默认书架排序 */
+  /** 为 true 时使用书架单独指定的排序，为 false 时跟随默认排序 */
   sortCustomized: boolean;
 }
 

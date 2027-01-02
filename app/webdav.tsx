@@ -119,14 +119,16 @@ function WebDavForm({
       </Section>
       <Section
         header={heading('远程目录')}
-        footer={caption(`默认为 ${WEBDAV_DEFAULT_DIRECTORY}，上传时会自动创建目录。`)}
+        footer={caption(
+          `默认目录为 ${WEBDAV_DEFAULT_DIRECTORY}，上传时自动创建。留空会使用服务器根目录。`,
+        )}
       >
         <TextField
           text={directory}
           onTextChange={clearStatus}
           modifiers={[...field, accessibilityLabel('远程目录')]}
         >
-          <TextField.Placeholder>{placeholder(WEBDAV_DEFAULT_DIRECTORY)}</TextField.Placeholder>
+          <TextField.Placeholder>{placeholder('服务器根目录')}</TextField.Placeholder>
         </TextField>
       </Section>
       <Section footer={status ? caption(status) : undefined}>

@@ -1,6 +1,9 @@
-import type { RuntimeLogLevel } from '@/utils/logger';
+import type { RuntimeLogLevel, RuntimeLogSnapshot } from '@/utils/logger';
 
 export type LogFilter = 'ALL' | RuntimeLogLevel;
+export const logFilters = ['ALL', 'ERROR', 'WARN', 'INFO'] as const;
+export type RuntimeLogList = ReturnType<typeof parseRuntimeLogs> &
+  Pick<RuntimeLogSnapshot, 'bytes' | 'warning'>;
 
 export const logLabels = {
   ALL: '全部',
@@ -19,6 +22,10 @@ export interface RuntimeLogEntry {
 }
 
 const LOG_HEADER = /^\[([^\]]+)\]\s+\[(INFO|WARN|ERROR)\]\s?(.*)$/;
+
+export function filterRuntimeLogs(entries: RuntimeLogEntry[], filter: LogFilter) {
+  return filter === 'ALL' ? entries : entries.filter((entry) => entry.level === filter);
+}
 
 /** 先按日志头合并续行，再倒序展示。裁剪后留下的无头片段只计入「全部」。 */
 export function parseRuntimeLogs(lines: readonly string[]) {

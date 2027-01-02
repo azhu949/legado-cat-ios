@@ -13,10 +13,17 @@ import { AppText } from '@/components/ui/AppText';
 import { Screen } from '@/components/ui/Screen';
 import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import { TextButton } from '@/components/ui/TextButton';
+import { DiagnosticReportSheet } from '@/features/profile/components/DiagnosticReportSheet';
 import { DocumentCopyNotice, useDocumentCopy } from '@/features/profile/components/DocumentCopy';
 import { RuntimeLogRow } from '@/features/profile/components/RuntimeLogRow';
-import { logLabels, parseRuntimeLogs, type LogFilter } from '@/features/profile/runtimeLogs';
-import { exportDiagnosticReport } from '@/services/diagnostics';
+import {
+  filterRuntimeLogs,
+  logFilters,
+  logLabels,
+  parseRuntimeLogs,
+  type LogFilter,
+  type RuntimeLogList,
+} from '@/features/profile/runtimeLogs';
 import { useAppTheme } from '@/theme';
 import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
@@ -27,8 +34,6 @@ import {
   clearRuntimeLogs,
   readRuntimeLogs,
 } from '@/utils/logger';
-
-const filters = ['ALL', 'ERROR', 'WARN', 'INFO'] as const;
 
 export default function DiagnosticsScreen() {
   return (
@@ -43,21 +48,28 @@ function DiagnosticsContent() {
   const { colors, spacing } = theme;
   const { width, fontScale } = useWindowDimensions();
   const { copyText, status } = useDocumentCopy();
-  const [logs, setLogs] = useState(() => ({ ...parseRuntimeLogs([]), bytes: 0 }));
+  const [logs, setLogs] = useState<RuntimeLogList>(() => ({
+    ...parseRuntimeLogs([]),
+    bytes: 0,
+    warning: null,
+  }));
   const [filter, setFilter] = useState<LogFilter>('ALL');
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [operation, setOperation] = useState<'clear' | 'export' | null>(null);
+  const [clearing, setClearing] = useState(false);
+  const [preview, setPreview] = useState<{ logs: RuntimeLogList | null; filter: LogFilter } | null>(
+    null,
+  );
   const request = useRef(0);
 
   const load = useCallback(async () => {
     const current = ++request.current;
     setLoading(true);
     try {
-      const { entries, bytes } = await readRuntimeLogs();
+      const { entries, bytes, warning } = await readRuntimeLogs();
       if (current !== request.current) return;
-      setLogs({ ...parseRuntimeLogs(entries), bytes });
+      setLogs({ ...parseRuntimeLogs(entries), bytes, warning });
       setExpanded(new Set());
       setError(null);
     } catch (cause) {
@@ -76,26 +88,12 @@ function DiagnosticsContent() {
     }, [load]),
   );
 
-  const busy = operation !== null || loading;
-  const canClear = !busy && !error && logs.entries.length > 0;
-
-  const exportReport = async () => {
-    if (busy) return;
-    setOperation('export');
-    try {
-      if ((await exportDiagnosticReport()) === 'unavailable') {
-        Alert.alert('无法导出', '当前设备不支持系统分享。');
-      }
-    } catch (cause) {
-      Alert.alert('导出失败', getErrorMessage(cause));
-    } finally {
-      setOperation(null);
-    }
-  };
+  const busy = clearing || loading || !!preview;
+  const canClear = !busy && !error && !logs.warning && logs.entries.length > 0;
 
   const clear = async () => {
     if (!canClear) return;
-    setOperation('clear');
+    setClearing(true);
     try {
       await clearRuntimeLogs();
       setFilter('ALL');
@@ -103,7 +101,7 @@ function DiagnosticsContent() {
     } catch (cause) {
       Alert.alert('清空失败', getErrorMessage(cause));
     } finally {
-      setOperation(null);
+      setClearing(false);
     }
   };
 
@@ -124,16 +122,12 @@ function DiagnosticsContent() {
     });
   }, []);
 
-  const entries = useMemo(
-    () =>
-      filter === 'ALL' ? logs.entries : logs.entries.filter((entry) => entry.level === filter),
-    [filter, logs.entries],
-  );
+  const entries = useMemo(() => filterRuntimeLogs(logs.entries, filter), [filter, logs.entries]);
   const initialLoad = loading && !logs.entries.length;
   const showCounts =
     (Math.min(width, theme.layout.maxContentWidth) - theme.layout.screenPadding * 2) / fontScale >=
     300;
-  const options = filters.map((value) => ({
+  const options = logFilters.map((value) => ({
     value,
     label:
       showCounts && !initialLoad && !error
@@ -150,11 +144,11 @@ function DiagnosticsContent() {
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Menu icon="ellipsis.circle" accessibilityLabel="日志操作" disabled={busy}>
           <Stack.Toolbar.MenuAction
-            icon="square.and.arrow.up"
-            subtitle="含全部日志、设备信息和设置摘要"
-            onPress={exportReport}
+            icon="doc.text.magnifyingglass"
+            subtitle="选择内容，确认后分享"
+            onPress={() => setPreview({ logs: error ? null : logs, filter })}
           >
-            导出完整诊断报告
+            预览与导出诊断报告
           </Stack.Toolbar.MenuAction>
           <Stack.Toolbar.MenuAction
             icon="trash"
@@ -173,14 +167,14 @@ function DiagnosticsContent() {
           options={options}
           value={filter}
           onChange={setFilter}
-          disabled={initialLoad || !!error || operation === 'clear'}
+          disabled={initialLoad || !!error || clearing}
           style={{ marginVertical: spacing.md }}
         />
-        {operation ? (
+        {clearing ? (
           <View style={[styles.progress, { gap: spacing.sm, paddingBottom: spacing.md }]}>
             <ActivityIndicator color={colors.accent} />
             <AppText variant="footnote" color="secondaryLabel">
-              {operation === 'clear' ? '正在清空日志' : '正在导出诊断报告'}
+              正在清空日志
             </AppText>
           </View>
         ) : null}
@@ -208,14 +202,23 @@ function DiagnosticsContent() {
             initialNumToRender={8}
             maxToRenderPerBatch={6}
             windowSize={7}
+            showsVerticalScrollIndicator={false}
             contentInsetAdjustmentBehavior="never"
             contentContainerStyle={{ paddingBottom: spacing.huge }}
-            refreshing={loading && !operation}
+            refreshing={loading && !clearing}
             onRefresh={() => {
               if (!busy) void load();
             }}
             ListHeaderComponent={
               <View style={{ gap: spacing.sm, paddingVertical: spacing.lg }}>
+                {logs.warning ? (
+                  <View>
+                    <AppText variant="callout" color="warning" accessibilityRole="alert">
+                      {`${logs.warning}暂时无法清空日志。`}
+                    </AppText>
+                    <TextButton label="重试" onPress={load} disabled={busy} fullWidth />
+                  </View>
+                ) : null}
                 <View style={[styles.summary, { gap: spacing.sm }]}>
                   <AppText variant="title3" accessibilityRole="header" style={styles.heading}>
                     {filter === 'ALL' ? '最近记录' : `${logLabels[filter]}记录`}
@@ -249,7 +252,7 @@ function DiagnosticsContent() {
             ListEmptyComponent={
               <View style={[styles.state, { gap: spacing.md }]}>
                 <AppText variant="headline">
-                  {emptyFilter ? `暂无${logLabels[filter]}记录` : '暂无运行日志'}
+                  {emptyFilter ? `当前没有匹配的${logLabels[filter]}记录` : '暂无运行日志'}
                 </AppText>
                 {emptyFilter ? (
                   <TextButton label="查看全部" onPress={() => setFilter('ALL')} fullWidth />
@@ -273,7 +276,7 @@ function DiagnosticsContent() {
                   {`logs/readflow.log 最多保留 ${RUNTIME_LOG_MAX_LINES} 行或 ${formatFileSize(RUNTIME_LOG_MAX_BYTES)}，超出后移除较早的记录。`}
                 </AppText>
                 <AppText variant="footnote" color="secondaryLabel">
-                  诊断报告包含全部日志、系统信息和存储概览。分享前请检查敏感信息。
+                  从右上角菜单预览诊断报告，可选择日志级别和附带信息。
                 </AppText>
               </View>
             }
@@ -281,6 +284,7 @@ function DiagnosticsContent() {
         )}
         <DocumentCopyNotice status={status} />
       </Screen>
+      {preview ? <DiagnosticReportSheet {...preview} onClose={() => setPreview(null)} /> : null}
     </>
   );
 }

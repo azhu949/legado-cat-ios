@@ -37,7 +37,7 @@ import { useState } from 'react';
 
 import { DictRuleEditor, DictRuleImportSheet } from '@/features/dictRules/DictRuleSheets';
 import { useDictRulesScreen } from '@/features/dictRules/useDictRulesScreen';
-import type { DictRule } from '@/services/dictRules';
+import { isValidDictUrlRule, type DictRule } from '@/services/dictRules';
 import { useAppTheme } from '@/theme';
 import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 
@@ -60,6 +60,9 @@ function DictRulesContent() {
   const {
     rules,
     loaded,
+    loadError,
+    load,
+    saving,
     enabledCount,
     setRuleEnabled,
     moveRule,
@@ -67,10 +70,11 @@ function DictRulesContent() {
     editingRule,
     openEditor,
     closeEditor,
+    trialDraft,
+    runTrial,
+    onEditorDismiss,
     handleSave,
     handleDelete,
-    importBusy,
-    handleImport,
     exportBusy,
     handleExport,
   } = useDictRulesScreen();
@@ -82,7 +86,8 @@ function DictRulesContent() {
   );
 
   const renderRule = ({ item: rule, index }: { item: DictRule; index: number }) => {
-    const title = rule.name || rule.urlRule;
+    const title = rule.name || rule.urlRule || '未命名词典';
+    const invalid = !isValidDictUrlRule(rule.urlRule);
     const size = theme.layout.minTouchTarget;
 
     return (
@@ -107,7 +112,11 @@ function DictRulesContent() {
             >
               {title}
             </Text>
-            {rule.name ? (
+            {invalid ? (
+              <Text modifiers={[font({ textStyle: 'footnote' }), foregroundStyle(colors.danger)]}>
+                查询地址无效，点此修正
+              </Text>
+            ) : rule.name ? (
               <Text
                 modifiers={[
                   font({ textStyle: 'footnote' }),
@@ -125,7 +134,7 @@ function DictRulesContent() {
           label={`启用词典 ${title}`}
           isOn={rule.enabled}
           onIsOnChange={(enabled) => setRuleEnabled(rule.id, enabled)}
-          modifiers={[toggleStyle('switch'), labelsHidden()]}
+          modifiers={[toggleStyle('switch'), labelsHidden(), disabled(invalid)]}
         />
         {rules.length > 1 ? (
           <Menu
@@ -164,7 +173,7 @@ function DictRulesContent() {
           icon="ellipsis"
           tintColor={colors.accent}
           accessibilityLabel="更多操作"
-          disabled={!loaded}
+          disabled={!loaded || saving}
         >
           <Stack.Toolbar.MenuAction icon="square.and.arrow.down" onPress={openImport}>
             导入规则
@@ -180,7 +189,7 @@ function DictRulesContent() {
         <Stack.Toolbar.Button
           icon="plus"
           tintColor={colors.accent}
-          disabled={!loaded}
+          disabled={!loaded || saving}
           onPress={openCreate}
         >
           新建词典
@@ -193,7 +202,12 @@ function DictRulesContent() {
         colorScheme={theme.scheme}
         seedColor={colors.accent}
       >
-        {!loaded ? (
+        {loadError ? (
+          <VStack spacing={theme.spacing.md}>
+            {caption(loadError)}
+            <Button label="重新读取" systemImage="arrow.clockwise" onPress={() => void load()} />
+          </VStack>
+        ) : !loaded ? (
           <ProgressView modifiers={[tint(colors.accent)]}>{caption('正在读取词典')}</ProgressView>
         ) : (
           <List
@@ -201,6 +215,7 @@ function DictRulesContent() {
               listStyle('insetGrouped'),
               scrollContentBackground('hidden'),
               tint(colors.accent),
+              disabled(saving),
             ]}
           >
             {rules.length === 0 ? (
@@ -233,23 +248,22 @@ function DictRulesContent() {
 
         <BottomSheet
           isPresented={editorOpen}
+          onDismiss={onEditorDismiss}
           onIsPresentedChange={(open) => {
             if (!open) closeEditor();
           }}
         >
           <DictRuleEditor
             rule={editingRule}
+            trialDraft={trialDraft}
+            onTrial={runTrial}
+            saving={saving}
             onClose={closeEditor}
             onSave={handleSave}
             onDelete={handleDelete}
           />
         </BottomSheet>
-        <DictRuleImportSheet
-          isPresented={importOpen}
-          onIsPresentedChange={setImportOpen}
-          busy={importBusy}
-          onImport={handleImport}
-        />
+        <DictRuleImportSheet isPresented={importOpen} onIsPresentedChange={setImportOpen} />
       </Host>
     </>
   );

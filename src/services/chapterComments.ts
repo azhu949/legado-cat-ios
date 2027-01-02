@@ -123,10 +123,14 @@ export interface ChapterCommentItem {
   author: string | null;
   avatarUrl: string | null;
   postedAt: string | null;
+  /** 原网页在发布时间旁显示的地区。 */
+  region?: string | null;
   /** 新版协议附加字段：被回复者名称（ContentProtocol.replyToName） */
   replyToName?: string | null;
   /** 新版协议附加字段：徽章/称号（detailBadgeRule / replyBadgeRule） */
   badges?: string[];
+  /** 网页中随昵称展示的图片徽章，和评论配图分开处理。 */
+  badgeImages?: { url: string; aspectRatio: number }[];
   /** 新版协议附加字段：内容图片与音频地址（ContentProtocol.img / audio） */
   imageUrl?: string | null;
   audioUrl?: string | null;

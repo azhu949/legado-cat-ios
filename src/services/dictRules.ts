@@ -41,11 +41,25 @@ export function createEmptyDictRule(): DictRule {
   };
 }
 
-/** 查询地址必须是 http(s) 且带 %s 占位符 */
-export function isValidDictUrlRule(urlRule: string): boolean {
-  const value = urlRule.trim();
+function isHttpAddress(value: string): boolean {
+  if (!/^https?:\/\/[^/?#]/i.test(value) || /[\s\\]/.test(value)) return false;
+  try {
+    return !!new URL(value).hostname;
+  } catch {
+    return false;
+  }
+}
 
-  return /^https?:\/\//i.test(value) && value.includes('%s');
+export function dictUrlRuleError(urlRule: string): string | undefined {
+  const value = urlRule.trim();
+  if (!value) return '请填写查询地址。';
+  if (value.length > MAX_URL_LENGTH) return `查询地址不能超过 ${MAX_URL_LENGTH} 个字符。`;
+  if (!isHttpAddress(value)) return '请填写有效的 HTTP 或 HTTPS 地址，地址中不能有空格。';
+  if (!value.includes('%s')) return '请用 %s 表示关键词位置。';
+}
+
+export function isValidDictUrlRule(urlRule: string): boolean {
+  return !dictUrlRuleError(urlRule);
 }
 
 /** 用关键词生成查询地址；关键词会做 URL 编码 */
@@ -53,14 +67,12 @@ export function buildDictQueryUrl(urlRule: string, keyword: string): string {
   const target = urlRule.trim();
   const term = keyword.trim();
 
-  if (!target || !term) {
-    return '';
-  }
+  if (!term || !isValidDictUrlRule(target)) return '';
 
   return target.split('%s').join(encodeURIComponent(term));
 }
 
-export function normalizeDictRules(value: unknown): DictRule[] {
+export function normalizeDictRules(value: unknown, keepInvalid = false): DictRule[] {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -72,19 +84,17 @@ export function normalizeDictRules(value: unknown): DictRule[] {
       }
 
       const record = item as Record<string, unknown>;
-      const urlRule =
-        typeof record.urlRule === 'string' ? record.urlRule.trim().slice(0, MAX_URL_LENGTH) : '';
-
-      if (!isValidDictUrlRule(urlRule)) {
-        return [];
-      }
+      if (typeof record.urlRule !== 'string') return [];
+      const urlRule = record.urlRule.trim();
+      const valid = isValidDictUrlRule(urlRule);
+      if (!valid && !keepInvalid) return [];
 
       return [
         {
           id: typeof record.id === 'string' && record.id.length > 0 ? record.id : createId('dict'),
           name: typeof record.name === 'string' ? record.name.slice(0, MAX_NAME_LENGTH) : '',
           urlRule,
-          enabled: record.enabled !== false,
+          enabled: valid && record.enabled !== false,
           order:
             typeof record.order === 'number' && Number.isFinite(record.order)
               ? record.order
@@ -98,21 +108,17 @@ export function normalizeDictRules(value: unknown): DictRule[] {
 }
 
 export async function loadDictRules(): Promise<DictRule[]> {
-  try {
-    const db = await getDatabase();
-    const repositories = createRepositories(db);
-    const raw = await repositories.settings.get(RULES_KEY);
+  const db = await getDatabase();
+  const raw = await createRepositories(db).settings.get(RULES_KEY);
+  if (raw === null) return [];
 
-    if (raw === null) {
-      return [];
-    }
-
-    const parsed: unknown = JSON.parse(raw);
-
-    return Array.isArray(parsed) ? normalizeDictRules(parsed) : [];
-  } catch {
-    return [];
+  const parsed: unknown = JSON.parse(raw);
+  // 旧版本允许保存无效地址，保留原文供修正。遇到无法还原的记录时禁止整表覆盖。
+  const rules = normalizeDictRules(parsed, true);
+  if (!Array.isArray(parsed) || rules.length !== parsed.length) {
+    throw new Error('本地词典规则格式有误');
   }
+  return rules;
 }
 
 export async function saveDictRules(
@@ -136,19 +142,22 @@ export async function saveDictRules(
       ),
     );
   } catch (error) {
-    if (options?.throwOnError) {
+    if (options?.throwOnError !== false) {
       throw error;
     }
-    // 保存失败不影响本次查询，下次修改会再次尝试
   }
 }
 
-/**
- * 解析导入的词典规则：
- * 兼容本应用数组格式与 Legado 的 `{ name, urlRule, showRule, charset }`。
- * `showRule` 当前不参与查询，保留字段只是为了能直接导入 Legado 的规则文件。
- */
-export function parseImportedDictRules(raw: string): { rules: DictRuleDraft[] } {
+export interface ParsedDictRules {
+  rules: DictRuleDraft[];
+  invalid: number;
+}
+
+/** 兼容本应用与 Legado 的词典数组。无效项也计入预览，整批无效时仍可返回修改。 */
+export function parseImportedDictRules(raw: string): ParsedDictRules {
+  if (raw.length > MAX_IMPORT_CHARS) {
+    throw new Error('规则内容过大，请分批导入');
+  }
   let parsed: unknown;
 
   try {
@@ -180,7 +189,7 @@ export function parseImportedDictRules(raw: string): { rules: DictRuleDraft[] } 
         : typeof record.url === 'string'
           ? record.url
           : '';
-    const value = urlRule.trim().slice(0, MAX_URL_LENGTH);
+    const value = urlRule.trim();
 
     if (!isValidDictUrlRule(value)) {
       return [];
@@ -188,26 +197,43 @@ export function parseImportedDictRules(raw: string): { rules: DictRuleDraft[] } 
 
     return [
       {
-        name: typeof record.name === 'string' ? record.name.slice(0, MAX_NAME_LENGTH) : '',
+        name: typeof record.name === 'string' ? record.name.trim().slice(0, MAX_NAME_LENGTH) : '',
         urlRule: value,
         enabled: record.enabled !== false && record.enable !== false,
       },
     ];
   });
 
-  if (rules.length === 0) {
-    throw new Error('导入内容里没有可用的规则');
-  }
-
-  return { rules };
+  return { rules, invalid: list.length - rules.length };
 }
 
+/** 文件内与本地已有的地址统一去重，每条记录只计入一个类别。 */
+export function planDictImport(parsed: ParsedDictRules, current: readonly DictRule[]) {
+  const seen = new Set(current.map((rule) => rule.urlRule));
+  const additions: DictRuleDraft[] = [];
+  let duplicates = 0;
+  let overLimit = 0;
+  for (const rule of parsed.rules) {
+    if (seen.has(rule.urlRule)) {
+      duplicates++;
+      continue;
+    }
+    seen.add(rule.urlRule);
+    if (current.length + additions.length >= DICT_RULE_LIMIT) overLimit++;
+    else additions.push(rule);
+  }
+
+  return { additions, duplicates, overLimit, invalid: parsed.invalid };
+}
+
+export type DictImportPlan = ReturnType<typeof planDictImport>;
+
 /** 从地址拉取规则文本；15 秒内没有响应就中断 */
-export async function fetchDictRulesFromUrl(url: string): Promise<{ rules: DictRuleDraft[] }> {
+export async function fetchDictRulesFromUrl(url: string): Promise<ParsedDictRules> {
   const target = url.trim();
 
-  if (!/^https?:\/\//i.test(target)) {
-    throw new Error('请填写 http 或 https 地址');
+  if (!isHttpAddress(target)) {
+    throw new Error('请填写有效的 HTTP 或 HTTPS 地址');
   }
 
   const controller = new AbortController();
@@ -220,13 +246,7 @@ export async function fetchDictRulesFromUrl(url: string): Promise<{ rules: DictR
       throw new Error(`请求失败（HTTP ${response.status}）`);
     }
 
-    const text = await response.text();
-
-    if (text.length > MAX_IMPORT_CHARS) {
-      throw new Error('返回内容过大，请改用更小的规则文件');
-    }
-
-    return parseImportedDictRules(text);
+    return parseImportedDictRules(await response.text());
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw new Error('请求超时，请检查网络或地址');

@@ -1,4 +1,5 @@
 import {
+  Button,
   Form,
   Host,
   Picker,
@@ -9,6 +10,7 @@ import {
   Toggle,
 } from '@expo/ui/swift-ui';
 import {
+  disabled,
   foregroundStyle,
   listRowBackground,
   listRowSeparatorTint,
@@ -23,7 +25,11 @@ import { BookshelfBackgroundPicker } from '@/features/bookshelf/components/Books
 import { useBookshelfSettings } from '@/features/bookshelf/hooks/useBookshelfSettings';
 import { BOOKSHELF_UPDATE_COUNT_MAX, BOOKSHELF_UPDATE_COUNT_MIN } from '@/services/bookshelfUpdate';
 import { STARTUP_HOME_PAGE_LABELS, STARTUP_HOME_PAGE_ORDER } from '@/services/startupSettings';
-import { BOOKSHELF_SORT_LABELS, BOOKSHELF_SORT_ORDER } from '@/stores/bookshelfStore';
+import {
+  BOOKSHELF_SORT_LABELS,
+  BOOKSHELF_SORT_ORDER,
+  useBookshelfStore,
+} from '@/stores/bookshelfStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { useAppTheme } from '@/theme';
 import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
@@ -41,7 +47,13 @@ function BookshelfSettingsForm() {
   const { colors, scheme, layout } = theme;
   const followThemeColor = useThemeStore((state) => state.followThemeColor);
   const setFollowThemeColor = useThemeStore((state) => state.setFollowThemeColor);
-  const { settings, change } = useBookshelfSettings();
+  const { settings, change, savingSort, applyDefaultSort } = useBookshelfSettings();
+  const sortKey = useBookshelfStore((state) => state.sortKey);
+  const sortCustomized = useBookshelfStore((state) => state.sortCustomized);
+  const sortLabel = BOOKSHELF_SORT_LABELS[sortKey];
+  const sortStatus = sortCustomized
+    ? `书架已单独设为「${sortLabel}」，修改默认排序不会改变当前顺序。`
+    : `书架跟随默认排序，当前按「${sortLabel}」排列。`;
   const rowColor = followThemeColor ? colors.fill : colors.surface;
   const row = [
     listRowBackground(rowColor),
@@ -82,7 +94,7 @@ function BookshelfSettingsForm() {
 
             <Section
               header={caption('启动与排序')}
-              footer={caption('启动页下次启动时生效。书架手动排序优先。')}
+              footer={caption(`启动页下次启动时生效。\n${sortStatus}`)}
             >
               <Picker
                 label="启动页面"
@@ -110,6 +122,18 @@ function BookshelfSettingsForm() {
                   </Text>
                 ))}
               </Picker>
+              {sortCustomized ? (
+                <Button
+                  label={savingSort ? '正在保存默认排序…' : '应用并跟随默认排序'}
+                  systemImage="arrow.triangle.2.circlepath"
+                  onPress={applyDefaultSort}
+                  modifiers={[
+                    listRowBackground(rowColor),
+                    listRowSeparatorTint(colors.separator),
+                    disabled(savingSort),
+                  ]}
+                />
+              ) : null}
             </Section>
 
             <Section

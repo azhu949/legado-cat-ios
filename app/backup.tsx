@@ -36,6 +36,7 @@ import { useWindowDimensions } from 'react-native';
 
 import { MessageDialog } from '@/components/ui/MessageDialog';
 import { LocalBackupHistory, WebDavBackupSheet } from '@/features/backup/BackupFiles';
+import { BookListImportSheet } from '@/features/backup/BookListImportSheet';
 import { formatBackupTime, useBackupScreen } from '@/features/backup/useBackupScreen';
 import { useAppTheme } from '@/theme';
 import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
@@ -242,7 +243,8 @@ function BackupContent() {
   const router = useRouter();
   const [helpOpen, setHelpOpen] = useState(false);
   const state = useBackupScreen();
-  const { busy, webdavConfigured, localBackups, result, importProgress, importCanceling } = state;
+  const { busy, webdavConfigured, localBackups, result, bookImport } = state;
+  const { progress, report } = bookImport;
   const inactive = busy !== null;
   const heading = (title: string) => (
     <Text modifiers={[font({ textStyle: 'headline' }), foregroundStyle(colors.label)]}>
@@ -352,7 +354,7 @@ function BackupContent() {
                 title="从 WebDAV 恢复"
                 pending={busy === 'webdav-list' ? '正在读取远程列表' : undefined}
                 inactive={inactive}
-                onPress={state.handleOpenWebDavList}
+                onPress={() => void state.handleOpenWebDavList()}
               />
             ) : null}
           </Section>
@@ -368,40 +370,59 @@ function BackupContent() {
               title="导出书单"
               pending={busy === 'export-list' ? '正在导出书单' : undefined}
               inactive={inactive}
-              onPress={state.handleExportBookList}
+              onPress={() => void state.handleExportBookList()}
             />
-            {busy === 'import-list' && importProgress ? (
+            {progress ? (
               <VStack
                 alignment="leading"
                 spacing={spacing.sm}
                 modifiers={[listRowBackground(colors.fill)]}
               >
                 <ProgressView
-                  value={importProgress.done / importProgress.total}
+                  value={progress.done / progress.total}
                   modifiers={[progressViewStyle('linear'), tint(colors.accent)]}
                 >
                   <Text modifiers={[lineLimit(2), foregroundStyle(colors.label)]}>
-                    {`正在搜索 ${importProgress.done + 1}/${importProgress.total}：${importProgress.title}`}
+                    {progress.canceling
+                      ? '正在停止导入，已加入书架的书籍会保留'
+                      : `正在处理 ${progress.done + 1}/${progress.total}：${progress.title}`}
                   </Text>
                 </ProgressView>
                 <Button
-                  label={importCanceling ? '取消中' : '取消导入书单'}
-                  onPress={state.cancelImport}
-                  modifiers={[buttonStyle('borderless'), disabled(importCanceling)]}
+                  label={progress.canceling ? '取消中' : '取消导入书单'}
+                  onPress={bookImport.cancel}
+                  modifiers={[buttonStyle('borderless'), disabled(progress.canceling)]}
                 />
               </VStack>
             ) : (
               <BackupAction
                 symbol="books.vertical"
                 title="导入书单"
+                pending={bookImport.reading ? '正在读取书单' : undefined}
                 inactive={inactive}
-                onPress={state.handlePickBookList}
+                onPress={bookImport.pick}
               />
             )}
+            {report && !progress ? (
+              <BackupAction
+                symbol="list.bullet.rectangle"
+                title="上次导入结果"
+                status={`${report.rows.length} 本`}
+                inactive={inactive}
+                onPress={() => bookImport.setReportOpen(true)}
+              />
+            ) : null}
           </Section>
         </List>
+        <BookListImportSheet
+          bookImport={bookImport}
+          handleExportBookList={state.handleExportBookList}
+          busy={busy}
+        />
         <WebDavBackupSheet
-          webdavEntries={state.webdavEntries}
+          busy={busy}
+          webdavList={state.webdavList}
+          handleOpenWebDavList={state.handleOpenWebDavList}
           webdavListOpen={state.webdavListOpen}
           setWebdavListOpen={state.setWebdavListOpen}
           handleRestoreFromWebDav={state.handleRestoreFromWebDav}

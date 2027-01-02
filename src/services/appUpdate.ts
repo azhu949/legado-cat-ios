@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import { File, Paths, type DownloadProgress } from 'expo-file-system';
+import { parse } from 'node-html-parser';
 
 import { createRepositories, getDatabase } from '@/database';
 import { AppError, toAppError } from '@/utils/errors';
@@ -13,7 +14,7 @@ const RELEASES_URL = `${GITHUB_URL}/releases`;
 export const LATEST_RELEASE_URL = `${RELEASES_URL}/latest`;
 const TAG_PREFIX = `${RELEASES_URL}/tag/`;
 const DOWNLOAD_PREFIX = `${RELEASES_URL}/download/`;
-const RELEASE_API_PREFIX = `https://api.github.com/repos/${REPOSITORY}/releases/tags/`;
+const RELEASES_API_URL = `https://api.github.com/repos/${REPOSITORY}/releases`;
 const RAW_CHANGELOG_PREFIX = `https://raw.githubusercontent.com/${REPOSITORY}`;
 const FALLBACK_PROXY_PREFIX = 'https://gh-proxy.com/';
 const REMINDERS_KEY = 'preferences.appUpdateReminder';
@@ -54,6 +55,10 @@ export async function markUpdateNotified(version: string): Promise<void> {
 export type AppUpdateProgress =
   ({ stage: 'direct' | 'fallback' } & DownloadProgress) | { stage: 'checksum' | 'verifying' };
 
+function ipaFilename(version: string): string {
+  return `LegadoCat-${version}-unsigned.ipa`;
+}
+
 export async function downloadAppUpdate(
   version: string,
   onProgress?: (progress: AppUpdateProgress) => void,
@@ -62,7 +67,7 @@ export async function downloadAppUpdate(
   versionParts(version);
 
   const tag = `v${version}`;
-  const filename = `LegadoCat-${version}-unsigned.ipa`;
+  const filename = ipaFilename(version);
   const destination = new File(Paths.cache, filename);
   const url = `${DOWNLOAD_PREFIX}${tag}/${filename}`;
   const checkCanceled = () => {
@@ -120,7 +125,7 @@ async function fetchReleaseSha256(
   filename: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  const url = `${RELEASE_API_PREFIX}${tag}`;
+  const url = `${RELEASES_API_URL}/tags/${tag}`;
   const response = await fetchWithTimeout(url, {
     signal,
     credentials: 'omit',
@@ -165,7 +170,12 @@ export async function fetchAppUpdateNotes(version: string): Promise<AppUpdateNot
 
 export async function fetchAppUpdateVersions(): Promise<readonly AppUpdateVersion[]> {
   const changelog = await fetchChangelog('master');
-  return parseChangelogVersions(changelog.text);
+  const versions = parseChangelogVersions(changelog.text);
+  if (!versions.some(({ version }) => newerVersion(version, APP_VERSION))) return versions;
+
+  // master 的日志可能先于构建上线。无法核实发布状态时仍可查看已安装版本及历史记录。
+  const latest = (await checkForAppUpdate(false).catch(() => null)) ?? APP_VERSION;
+  return versions.filter(({ version }) => !newerVersion(version, latest));
 }
 
 export function formatAppUpdateNotes(notes: AppUpdateNotes): string {
@@ -190,38 +200,84 @@ function versionParts(version: string): number[] {
   return parts;
 }
 
+interface GitHubRelease {
+  tag_name: string;
+  draft: boolean;
+  prerelease: boolean;
+  published_at: string | null;
+  assets: { name: string; state: string; size: number }[];
+}
+
 async function fetchNewerVersion(): Promise<string | null> {
+  const url = `${RELEASES_API_URL}/latest`;
+  let release: GitHubRelease;
   try {
-    // GitHub 的 latest 会跳转到正式版标签，只请求响应头，无需下载页面或安装包。
-    const response = await fetchWithTimeout(LATEST_RELEASE_URL, {
-      method: 'HEAD',
+    const response = await fetchWithTimeout(url, {
       credentials: 'omit',
-      headers: { 'Cache-Control': 'no-cache' },
+      headers: { Accept: 'application/vnd.github+json', 'Cache-Control': 'no-cache' },
     });
-    if (!response.ok) {
-      throw new AppError('NETWORK_ERROR', '无法获取最新版本，请稍后重试或前往发布页查看。');
-    }
-
-    const match = response.url.match(/\/releases\/tag\/v?(\d+\.\d+\.\d+)\/?$/);
-    if (!match) {
-      throw new AppError('NETWORK_ERROR', '无法识别最新版本，请稍后重试或前往发布页查看。');
-    }
-
-    return newerVersion(match[1], APP_VERSION);
-  } catch (directError) {
-    try {
-      // latest 代理地址会返回代理首页，改用仓库中的版本日志作为稳定回退元数据。
-      const changelog = await fetchChangelog('master');
-      const latest = extractLatestChangelogVersion(changelog.text);
-      return newerVersion(latest, APP_VERSION);
-    } catch (fallbackError) {
-      throw new AppError(
-        'NETWORK_ERROR',
-        '无法连接 GitHub，请稍后重试或前往发布页查看。',
-        fallbackError ?? directError,
-      );
-    }
+    if (!response.ok || response.url !== url) throw new Error('GitHub Release API unavailable');
+    release = await response.json();
+  } catch {
+    // API 可能被限流。仅从 GitHub 正式发布页及其附件列表核实，不能用更新日志推断。
+    return fetchNewerVersionFromPage().catch((error) => {
+      throw toAppError(error, 'NETWORK_ERROR', '无法核实发布信息，请稍后重试或前往发布页查看。');
+    });
   }
+
+  if (release?.draft === true || release?.prerelease === true || release?.published_at === null) {
+    return null;
+  }
+  if (
+    release?.draft !== false ||
+    release.prerelease !== false ||
+    typeof release.published_at !== 'string' ||
+    !Number.isFinite(Date.parse(release.published_at)) ||
+    typeof release.tag_name !== 'string' ||
+    !release.tag_name.startsWith('v') ||
+    !Array.isArray(release.assets)
+  ) {
+    throw new AppError('VALIDATION_FAILED', '无法识别最新发布信息，请前往发布页查看。');
+  }
+
+  const version = newerVersion(release.tag_name.slice(1), APP_VERSION);
+  if (!version) return null;
+  const filename = ipaFilename(version);
+  const asset = release.assets.find((item) => item?.name === filename);
+  return asset?.state === 'uploaded' && Number.isSafeInteger(asset.size) && asset.size > 0
+    ? version
+    : null;
+}
+
+async function fetchNewerVersionFromPage(): Promise<string | null> {
+  const options = { credentials: 'omit', headers: { 'Cache-Control': 'no-cache' } } as const;
+  const page = await fetchWithTimeout(LATEST_RELEASE_URL, { ...options, method: 'HEAD' });
+  const prefix = `${TAG_PREFIX}v`;
+  if (!page.ok || !page.url.startsWith(prefix)) {
+    throw new AppError('NETWORK_ERROR', '无法获取最新版本，请稍后重试或前往发布页查看。');
+  }
+
+  const version = newerVersion(page.url.slice(prefix.length).replace(/\/$/, ''), APP_VERSION);
+  if (!version) return null;
+
+  const url = `${RELEASES_URL}/expanded_assets/v${version}`;
+  const response = await fetchWithTimeout(url, options);
+  if (!response.ok || response.url !== url) {
+    throw new AppError('NETWORK_ERROR', '无法获取发布附件，请稍后重试或前往发布页查看。');
+  }
+
+  // 只检查同一附件行中的下载路径、摘要和大小，不访问 IPA 下载地址。
+  const href = `/${REPOSITORY}/releases/download/v${version}/${ipaFilename(version)}`;
+  const rows = parse(await response.text()).querySelectorAll('li');
+  if (!rows.some((row) => row.querySelector('a[href]'))) {
+    throw new AppError('VALIDATION_FAILED', '无法识别发布附件，请前往发布页查看。');
+  }
+  const row = rows.find((item) => item.querySelector('a')?.getAttribute('href') === href);
+  if (!row) return null;
+  const text = row.text;
+  if (!/\bsha256:[a-f0-9]{64}\b/i.test(text)) return null;
+  const size = text.match(/\b(\d+(?:\.\d+)?)\s+(?:[KMGT]?B|Bytes?)\b/i);
+  return size && Number(size[1]) > 0 ? version : null;
 }
 
 interface FetchedChangelog {
@@ -340,15 +396,6 @@ function parseChangelogVersions(markdown: string): AppUpdateVersion[] {
   }
 
   return versions;
-}
-
-function extractLatestChangelogVersion(markdown: string): string {
-  const match = markdown.match(/^##\s+\[?(\d+\.\d+\.\d+)\]?\s*(?:-|$)/m);
-  if (!match) {
-    throw new AppError('VALIDATION_FAILED', '无法识别最新版本，请前往发布页查看。');
-  }
-  versionParts(match[1]);
-  return match[1];
 }
 
 function cleanMarkdownText(value: string): string {

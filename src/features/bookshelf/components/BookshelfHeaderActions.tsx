@@ -32,13 +32,14 @@ interface BookshelfHeaderActionsProps {
   viewMode: BookshelfViewMode;
   shelfLayout: BookshelfLayout;
   sortKey: BookshelfSortKey;
+  sortCustomized: boolean;
   onSearch: () => void;
   onImportFile: () => void;
   onImportUrl: () => void;
   onSelectBooks: () => void;
   onViewModeChange: (mode: BookshelfViewMode) => void;
   onLayoutChange: (layout: BookshelfLayout) => void;
-  onSortKeyChange: (key: BookshelfSortKey) => void;
+  onSortKeyChange: (key: BookshelfSortKey | 'default') => void;
   onManageGroups: () => void;
 }
 
@@ -49,6 +50,7 @@ export function BookshelfHeaderActions({
   viewMode,
   shelfLayout,
   sortKey,
+  sortCustomized,
   onSearch,
   onImportFile,
   onImportUrl,
@@ -133,10 +135,15 @@ export function BookshelfHeaderActions({
               <Picker
                 label="排序方式"
                 systemImage="arrow.up.arrow.down"
-                selection={sortKey}
+                selection={sortCustomized ? sortKey : 'default'}
                 onSelectionChange={onSortKeyChange}
                 modifiers={[pickerStyle('menu')]}
               >
+                <Text modifiers={[tag('default')]}>
+                  {sortCustomized
+                    ? '跟随默认排序'
+                    : `跟随默认排序（${BOOKSHELF_SORT_LABELS[sortKey]}）`}
+                </Text>
                 {BOOKSHELF_SORT_ORDER.map((key) => (
                   <Text key={key} modifiers={[tag(key)]}>
                     {BOOKSHELF_SORT_LABELS[key]}

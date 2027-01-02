@@ -7,6 +7,8 @@ import {
   List,
   Menu,
   NavigationStack,
+  ProgressView,
+  Section,
   Text,
   Toolbar,
   ToolbarItem,
@@ -40,7 +42,7 @@ import {
 import { useRef, useState } from 'react';
 
 import type { LocalBackupFile } from '@/services/backup';
-import type { WebDavBackupEntry } from '@/services/webdav';
+import { WEBDAV_LEGACY_DIRECTORY, type WebDavBackupEntry } from '@/services/webdav';
 import { useAppTheme } from '@/theme';
 import { formatBackupTime, formatSize, type useBackupScreen } from './useBackupScreen';
 
@@ -183,17 +185,27 @@ function remoteKey(item: WebDavBackupEntry) {
 
 type WebDavBackupSheetProps = Pick<
   BackupState,
-  'webdavEntries' | 'webdavListOpen' | 'setWebdavListOpen' | 'handleRestoreFromWebDav'
+  | 'busy'
+  | 'webdavList'
+  | 'webdavListOpen'
+  | 'setWebdavListOpen'
+  | 'handleOpenWebDavList'
+  | 'handleRestoreFromWebDav'
 >;
 
 export function WebDavBackupSheet({
-  webdavEntries,
+  busy,
+  webdavList,
   webdavListOpen,
   setWebdavListOpen,
+  handleOpenWebDavList,
   handleRestoreFromWebDav,
 }: WebDavBackupSheetProps) {
   const { colors, scheme } = useAppTheme();
   const selectedFile = useRef<string | null>(null);
+  const { entries, directory, canSwitch } = webdavList;
+  const legacy = directory === WEBDAV_LEGACY_DIRECTORY;
+  const loading = busy === 'webdav-list';
 
   // 等系统面板完全关闭后再显示确认框。下滑或点关闭时不触发恢复。
   const handleDismiss = () => {
@@ -227,14 +239,37 @@ export function WebDavBackupSheet({
               background(colors.background),
             ]}
           >
-            {webdavEntries.length ? (
-              <List.ForEach data={webdavEntries} keyExtractor={remoteKey}>
+            {canSwitch ? (
+              <Section
+                header={
+                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
+                    {`当前目录 · ${directory}`}
+                  </Text>
+                }
+              >
+                {loading ? (
+                  <ProgressView modifiers={[listRowBackground(colors.fill), tint(colors.accent)]}>
+                    <Text modifiers={[foregroundStyle(colors.label)]}>正在读取备份</Text>
+                  </ProgressView>
+                ) : (
+                  <Button
+                    label={legacy ? '返回新版备份' : '查看旧版备份'}
+                    systemImage="folder"
+                    modifiers={[listRowBackground(colors.fill)]}
+                    onPress={() => void handleOpenWebDavList(!legacy)}
+                  />
+                )}
+              </Section>
+            ) : null}
+            {entries.length ? (
+              <List.ForEach data={entries} keyExtractor={remoteKey}>
                 {({ item }) => (
                   <Button
                     modifiers={[
                       listRowBackground(colors.fill),
                       listRowSeparatorTint(colors.separator),
                       buttonStyle('plain'),
+                      disabled(loading),
                       accessibilityLabel(`从 ${item.fileName} 恢复`),
                     ]}
                     onPress={() => {
