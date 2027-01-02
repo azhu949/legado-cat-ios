@@ -1,0 +1,9 @@
+{
+  "name": "readflow-document-text",
+  "version": "1.0.0",
+  "description": "Selectable document paragraphs with the iOS edit menu",
+  "license": "MIT",
+  "author": "LegadoCat",
+  "homepage": "https://github.com/azhu949/legado-cat-ios",
+  "private": true
+}

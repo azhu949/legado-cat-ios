@@ -27,6 +27,8 @@ export type { BookSortKey, BookStatusFilter } from '@/types';
 export interface BookQuery {
   /** 按书名或作者模糊匹配 */
   keyword?: string;
+  /** 在排序和限制条数前筛选文件格式 */
+  formats?: readonly Book['format'][];
   /** undefined 表示不过滤；null 表示未分组 */
   groupId?: string | null;
   /** 按阅读状态过滤 */

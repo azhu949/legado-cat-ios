@@ -14,7 +14,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import RawWebView from 'react-native-webview';
 
-import { base64Decode } from '@/engine/legado-js/encoding';
+import { decodeDataPage } from '@/services/sourceBrowser';
 import { useAppTheme } from '@/theme';
 
 import { AppButton } from './AppButton';
@@ -68,46 +68,6 @@ interface SourceWebPageProps {
   onShouldStartLoadWithRequest?: (event: { url: string }) => boolean;
   /** 关闭时回传最终 HTML 与页面 Cookie、地址；点右上角关闭回传空串 */
   onClose: (html: string, meta?: { cookie?: string; url?: string }) => void;
-}
-
-/**
- * 解析 data: 网页。
- *
- * 书源把设置页整页塞进 data:text/html;base64，地址尾部还可能带
- * 一个选项 JSON（如 ,{"js":...}），这里一并剥掉。
- */
-function decodeDataPage(url: string): string | null {
-  if (!url.trim().startsWith('data:')) {
-    return null;
-  }
-
-  const comma = url.indexOf(',');
-
-  if (comma < 0) {
-    return null;
-  }
-
-  const meta = url.slice(5, comma);
-  let payload = url.slice(comma + 1);
-  const optionIndex = payload.lastIndexOf(',{');
-
-  if (optionIndex >= 0) {
-    payload = payload.slice(0, optionIndex);
-  }
-
-  if (meta.includes('base64')) {
-    try {
-      return base64Decode(payload);
-    } catch {
-      return '';
-    }
-  }
-
-  try {
-    return decodeURIComponent(payload);
-  } catch {
-    return payload;
-  }
 }
 
 interface BrowserPageConfig {
@@ -190,7 +150,7 @@ function pixels(value?: number): number | undefined {
   return value === undefined ? undefined : value / PixelRatio.get();
 }
 
-function buildPreloadScript(
+export function buildPreloadScript(
   preloadJs: string | undefined,
   pageId: number,
   capture: boolean,
@@ -214,7 +174,7 @@ function buildPreloadScript(
   return `(function(){${bridge}})(); (function(){${preloadJs}\n})(); true;`;
 }
 
-function PageNotice({ text }: { text: string }) {
+export function PageNotice({ text }: { text: string }) {
   const [visible, setVisible] = useState(true);
   useEffect(() => {
     const timer = setTimeout(() => setVisible(false), 3200);

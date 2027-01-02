@@ -11,12 +11,10 @@ import {
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
-import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { AppButton } from '@/components/ui/AppButton';
-import { AppText } from '@/components/ui/AppText';
+import { StartupScreen } from '@/components/StartupScreen';
 import { SourceBrowserHost } from '@/components/ui/SourceBrowserHost';
 import { SourceWebViewHost } from '@/components/ui/SourceWebViewHost';
 import { BookOpeningProvider } from '@/features/bookshelf/components/BookOpening';
@@ -90,36 +88,6 @@ function RootNavigator() {
       },
     };
   }, [theme]);
-
-  if (status === 'error') {
-    return (
-      <View
-        style={{
-          flex: 1,
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: theme.spacing.xxl,
-          backgroundColor: theme.colors.background,
-        }}
-      >
-        <AppText variant="title2" style={{ textAlign: 'center' }}>
-          无法打开本地数据库
-        </AppText>
-
-        <AppText
-          variant="subheadline"
-          color="secondaryLabel"
-          style={{ marginTop: theme.spacing.sm, textAlign: 'center' }}
-        >
-          {error ?? '请稍后重试'}
-        </AppText>
-
-        <View style={{ marginTop: theme.spacing.xl }}>
-          <AppButton label="重试" onPress={retry} />
-        </View>
-      </View>
-    );
-  }
 
   // 在入栈时就确定导航栏和返回键的布局，页面只负责搜索、操作按钮等动态内容。
   const nativeHeader = (title: string) => ({
@@ -241,6 +209,7 @@ function RootNavigator() {
       <SourceBrowserHost />
       <SourceWebViewHost />
       <AppUpdateDownload />
+      {splashVisible ? <StartupScreen status={status} error={error} onRetry={retry} /> : null}
     </NavigationThemeProvider>
   );
 }

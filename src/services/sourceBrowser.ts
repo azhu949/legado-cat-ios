@@ -1,3 +1,4 @@
+import { base64Decode } from '@/engine/legado-js/encoding';
 import type {
   LegadoBrowserPageOptions,
   LegadoBrowserRequest,
@@ -30,6 +31,35 @@ export interface SourceBrowserPage {
   /** 是否需要把页面结果回传给调用方（startBrowserAwait） */
   capture: boolean;
   resolve?: (result: LegadoBrowserResult) => void;
+}
+
+/** 书源可用 data: 传入整页 HTML，并在末尾追加 ,{"js":...} 等选项。 */
+export function decodeDataPage(url: string): string | null {
+  const value = url.trim();
+  if (!/^data:/i.test(value)) return null;
+  const comma = value.indexOf(',');
+  if (comma < 0) return null;
+
+  const meta = value.slice(5, comma);
+  let payload = value.slice(comma + 1);
+  const optionIndex = payload.lastIndexOf(',{');
+  if (optionIndex >= 0 && payload.endsWith('}')) {
+    payload = payload.slice(0, optionIndex);
+  }
+
+  if (/;base64(?:;|$)/i.test(meta)) {
+    try {
+      return base64Decode(payload);
+    } catch {
+      return '';
+    }
+  }
+
+  try {
+    return decodeURIComponent(payload);
+  } catch {
+    return payload;
+  }
 }
 
 export interface SourceVerificationRequest {

@@ -60,6 +60,11 @@ function buildFilters(query: BookQuery): BookFilters {
   const clauses: string[] = ['b.is_temporary = 0'];
   const params: SqlParams = [];
 
+  if (query.formats) {
+    clauses.push(`b.format IN (${query.formats.map(() => '?').join(', ')})`);
+    params.push(...query.formats);
+  }
+
   if (query.keyword) {
     clauses.push("(b.title LIKE ? OR COALESCE(b.author, '') LIKE ?)");
     const pattern = `%${query.keyword}%`;

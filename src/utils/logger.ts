@@ -1,5 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
+import { toAppError } from './errors';
+
 /**
  * 轻量日志封装与运行日志持久化。
  *
@@ -370,6 +372,9 @@ export async function readRuntimeLogs(): Promise<RuntimeLogSnapshot> {
 
 /** 清空运行日志文件与内存副本；等待在途写入结束，避免旧日志被写回 */
 export async function clearRuntimeLogs(): Promise<void> {
+  const previousLines = runtimeLogLines;
+  const wasDirty = runtimeLogDirty;
+  const wasHydrated = logsHydrated;
   clearEpoch += 1;
   clearFlushTimers();
   flushRequested = false;
@@ -388,8 +393,14 @@ export async function clearRuntimeLogs(): Promise<void> {
     if (file.exists) {
       file.delete();
     }
-  } catch {
-    // 删除失败时下次写入会覆盖该文件
+  } catch (error) {
+    // 保留等待落盘期间新增的记录，避免下次写入覆盖未能删除的旧日志。
+    runtimeLogLines = [...(previousLines ?? []), ...runtimeLogLines];
+    trimRuntimeLogLines(runtimeLogLines);
+    logsHydrated = wasHydrated;
+    runtimeLogDirty ||= wasDirty;
+    if (runtimeLogDirty) scheduleFlush();
+    throw toAppError(error, 'STORAGE_CLEAR_FAILED', '无法删除日志文件，请稍后重试。');
   }
 }
 

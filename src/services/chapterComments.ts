@@ -133,6 +133,8 @@ export interface ChapterCommentItem {
   /** 新版协议附加字段：点赞数、回复数（ContentProtocol.likeCount / replyCount） */
   likeCount?: number | null;
   replyCount?: number | null;
+  /** 网页提供了展开或加载更多回复的按钮，即使没有声明回复总数。 */
+  hasMoreReplies?: boolean;
   /** 新版协议附加字段：内嵌回复（reviewQuoteUrl 为空时由 replyListRule 解析） */
   replies?: ChapterCommentItem[];
 }

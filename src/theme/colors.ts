@@ -93,6 +93,24 @@ export function getColors(scheme: ColorSchemeName): ThemeColors {
   return palettes[scheme];
 }
 
+/** 启动时跟随系统外观，背景与 app.json 的原生启动屏保持一致。 */
+export const startupColors = {
+  light: {
+    background: '#FBF7F0',
+    label: '#492F23',
+    secondaryLabel: '#756052',
+    accent: '#A3422E',
+    onAccent: '#FFFFFF',
+  },
+  dark: {
+    background: '#171411',
+    label: '#F6E5D1',
+    secondaryLabel: '#CEBBA9',
+    accent: '#FFAA83',
+    onAccent: '#291B14',
+  },
+} as const;
+
 /**
  * 书籍封面占位配色。没有真实封面时按索引取色，保证书架视觉不单调。
  * 这些色值与浅色/深色主题均保持足够的文字对比度。

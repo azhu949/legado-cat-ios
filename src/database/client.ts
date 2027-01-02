@@ -24,7 +24,13 @@ export interface DatabaseInitResult extends MigrationResult {
 
 export function getDatabase(): Promise<SqlDatabase> {
   if (!databasePromise) {
-    databasePromise = SQLite.openDatabaseAsync(DATABASE_NAME).then(createExpoSqlDatabase);
+    databasePromise = SQLite.openDatabaseAsync(DATABASE_NAME)
+      .then(createExpoSqlDatabase)
+      .catch((error) => {
+        // 并发调用共享当前连接，打开失败后允许下一次重试重新连接。
+        databasePromise = null;
+        throw toAppError(error, 'DATABASE_OPEN_FAILED', '无法打开本地数据库');
+      });
   }
 
   return databasePromise;
@@ -45,7 +51,9 @@ export async function listTables(db: SqlDatabase): Promise<string[]> {
 export async function initializeDatabase(): Promise<DatabaseInitResult> {
   try {
     const db = await getDatabase();
-    const migrationResult = await runMigrations(db);
+    const migrationResult = await runMigrations(db).catch((error) => {
+      throw toAppError(error, 'DATABASE_MIGRATION_FAILED', '无法更新本地数据库，请重试');
+    });
     const tables = await listTables(db);
 
     lastInitResult = {

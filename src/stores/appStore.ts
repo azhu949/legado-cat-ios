@@ -6,6 +6,7 @@ import { create } from 'zustand';
  */
 
 export type BootstrapStatus = 'idle' | 'initializing' | 'ready' | 'error';
+export type BootstrapStage = 'database' | 'cleanup' | 'preferences';
 
 export interface DatabaseInfo {
   version: number;
@@ -14,16 +15,14 @@ export interface DatabaseInfo {
 
 export interface AppState {
   bootstrapStatus: BootstrapStatus;
+  bootstrapStage: BootstrapStage;
   bootstrapError: string | null;
-  /** 原生启动屏只在冷启动期间显示。 */
+  /** 原生启动屏和应用内的启动反馈均已交接给首屏。 */
   splashHidden: boolean;
   /** 初始化完成后的数据库摘要，供设置页展示 */
   databaseInfo: DatabaseInfo | null;
   /** 书城搜索历史，持久化在 app_settings 中 */
   searchHistory: string[];
-  setBootstrapStatus: (status: BootstrapStatus) => void;
-  setBootstrapError: (message: string | null) => void;
-  setDatabaseInfo: (info: DatabaseInfo | null) => void;
   setSearchHistory: (history: string[]) => void;
   addSearchHistory: (keyword: string) => void;
   removeSearchHistory: (keyword: string) => void;
@@ -32,14 +31,12 @@ export interface AppState {
 
 export const useAppStore = create<AppState>((set) => ({
   bootstrapStatus: 'idle',
+  bootstrapStage: 'database',
   bootstrapError: null,
   splashHidden: false,
   databaseInfo: null,
   searchHistory: [],
 
-  setBootstrapStatus: (bootstrapStatus) => set({ bootstrapStatus }),
-  setBootstrapError: (bootstrapError) => set({ bootstrapError }),
-  setDatabaseInfo: (databaseInfo) => set({ databaseInfo }),
   setSearchHistory: (searchHistory) => set({ searchHistory }),
 
   addSearchHistory: (keyword) =>

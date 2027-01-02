@@ -1,35 +1,41 @@
-import { Image } from 'expo-image';
-import { CircleAlert, Globe, RotateCw, X } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { BottomSheet, Group, Host, RNHostView } from '@expo/ui/swift-ui';
 import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Modal,
-  Pressable,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+  onAppear,
+  preferredColorScheme,
+  presentationBackground,
+  presentationDetents,
+  presentationDragIndicator,
+} from '@expo/ui/swift-ui/modifiers';
+import { ChevronDown, ChevronUp, CircleAlert, Globe, List, RotateCw, X } from 'lucide-react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
 import { ReviewWebView } from '@/components/ui/ReviewWebView';
+import { PageNotice } from '@/components/ui/SourceWebPage';
+import { useWebReviews } from '@/features/reader/useWebReviews';
+import {
+  reviewTime,
+  sortReviews,
+  type ReviewPage,
+  type ReviewPageLoader,
+  type ReviewSort,
+} from '@/features/reader/utils/chapterReviews';
+import { reviewPageScript } from '@/features/reader/web/reviewPage';
 import {
   loadChapterCommentBootstrap,
   loadChapterCommentPage,
-  loadChapterCommentReplies,
-  loadChapterCommentSummary,
-  type ChapterCommentBookInfo,
-  type ChapterCommentChapterInfo,
+  type ChapterCommentBootstrapInput,
   type ChapterCommentItem,
   type ChapterCommentKind,
   type ChapterCommentSummary,
 } from '@/services/chapterComments';
-import { useAppTheme } from '@/theme';
+import { useReaderPageTheme } from '@/theme/ReaderPageTheme';
+import { AppThemeScope } from '@/theme/ThemeProvider';
 import { getErrorMessage } from '@/utils/errors';
 
+import { CommentRow, type ReplyRequestContext } from './CommentRow';
 import { ReaderImageViewer, type ReaderImageViewerImage } from './ReaderImageViewer';
 
 export interface ChapterCommentsPanelProps {
@@ -47,6 +53,9 @@ export interface ChapterCommentsPanelProps {
   paraIndex?: number | string | null;
   /** 段评所在段落文本（新版段评协议 paraData），缺省时回落段落序号 */
   paraData?: unknown;
+  loadSourcePage?: ReviewPageLoader;
+  bubbleCount?: number;
+  summary?: ChapterCommentSummary | null;
   onClose: () => void;
 }
 
@@ -116,324 +125,15 @@ function parseReviewUriParagraph(uri: string): {
 
 type PanelMode = 'loading' | 'list' | 'web' | 'error';
 type MoreStatus = 'idle' | 'loading' | 'error';
-type ReplyStatus = 'idle' | 'loading' | 'error';
 
-/** 加载段评回复所需的请求上下文（reviewQuoteUrl + reviewId + paraIndex 透传） */
-interface ReplyRequestContext {
-  sourceId: string;
-  book: ChapterCommentBookInfo;
-  chapter: ChapterCommentChapterInfo;
-  paraIndex: number | string | null;
-  paraData: unknown;
-}
+const compactDetent = { fraction: 0.68 };
 
-/** 评论条目 id 取回书源真实段评 ID（`source:` 前缀由 mapReviewItemToComment 统一添加） */
-function reviewIdFromCommentId(id: string): string | null {
-  const trimmed = id.trim();
+const sorts = [
+  { key: 'default', label: '默认', title: '推荐排序' },
+  { key: 'hot', label: '最热', title: '最热排序' },
+  { key: 'latest', label: '最新', title: '最新排序' },
+] as const;
 
-  if (!trimmed.startsWith('source:')) {
-    return null;
-  }
-
-  const value = trimmed.slice('source:'.length).trim();
-
-  return value || null;
-}
-
-interface CommentRowProps {
-  comment: ChapterCommentItem;
-  /** 嵌套层级：0 为顶层评论，内嵌回复与分页加载的回复层级更深 */
-  depth?: number;
-  /** 顶层条目可用的回复请求上下文；为空时只展示响应内嵌的 replies */
-  replyContext?: ReplyRequestContext | null;
-  onOpenImage: (image: ReaderImageViewerImage) => void;
-}
-
-function CommentRow({ comment, depth = 0, replyContext = null, onOpenImage }: CommentRowProps) {
-  const theme = useAppTheme();
-  const [avatarFailed, setAvatarFailed] = useState(false);
-  const replyCount = comment.replyCount ?? null;
-  const reviewId = reviewIdFromCommentId(comment.id);
-  const canLoadReplies = Boolean(replyContext && reviewId && depth === 0);
-  // 详情响应内嵌的 replies 已包含第一页回复，分页从第二页继续
-  const inlinePageCount = (comment.replies?.length ?? 0) > 0 ? 1 : 0;
-  const [extraReplies, setExtraReplies] = useState<ChapterCommentItem[]>([]);
-  const [loadedPages, setLoadedPages] = useState(0);
-  const [reachedEnd, setReachedEnd] = useState(false);
-  const [replyStatus, setReplyStatus] = useState<ReplyStatus>('idle');
-  const [replyError, setReplyError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-  const loadingRepliesRef = useRef(false);
-
-  useEffect(
-    () => () => {
-      mountedRef.current = false;
-    },
-    [],
-  );
-
-  // 分页加载的回复按 id 去重后追加到内嵌回复之后
-  const replies = useMemo(() => {
-    const seen = new Set<string>();
-    const merged: ChapterCommentItem[] = [];
-
-    for (const item of [...(comment.replies ?? []), ...extraReplies]) {
-      if (seen.has(item.id)) {
-        continue;
-      }
-
-      seen.add(item.id);
-      merged.push(item);
-    }
-
-    return merged;
-  }, [comment.replies, extraReplies]);
-  const loadedPage = inlinePageCount + loadedPages;
-
-  // 计数缺失时无法预估剩余条数，改为展示无计数的「查看更多回复」，由本次是否返回新数据决定是否继续
-  const remaining = replyCount === null ? null : Math.max(0, replyCount - replies.length);
-  const showExpand = canLoadReplies && !reachedEnd && (remaining === null || remaining > 0);
-
-  const loadReplies = async (page: number) => {
-    if (!replyContext || !reviewId || loadingRepliesRef.current) {
-      return;
-    }
-
-    loadingRepliesRef.current = true;
-    setReplyStatus('loading');
-    setReplyError(null);
-
-    try {
-      const items = await loadChapterCommentReplies({
-        sourceId: replyContext.sourceId,
-        book: replyContext.book,
-        chapter: replyContext.chapter,
-        paraIndex: replyContext.paraIndex,
-        paraData: replyContext.paraData,
-        reviewId,
-        page,
-      });
-
-      if (!mountedRef.current) {
-        return;
-      }
-
-      const knownIds = new Set<string>([
-        ...(comment.replies ?? []).map((item) => item.id),
-        ...extraReplies.map((item) => item.id),
-      ]);
-      // 书源不支持回复时服务层返回 null：按没有更多回复收起入口
-      const fresh = (items ?? []).filter((item) => {
-        if (knownIds.has(item.id)) {
-          return false;
-        }
-
-        knownIds.add(item.id);
-        return true;
-      });
-
-      if (items === null || fresh.length === 0) {
-        setReachedEnd(true);
-      }
-
-      if (fresh.length > 0) {
-        setExtraReplies((current) => {
-          const seen = new Set(current.map((item) => item.id));
-          return [...current, ...fresh.filter((item) => !seen.has(item.id))];
-        });
-      }
-
-      setLoadedPages((value) => value + 1);
-      setReplyStatus('idle');
-    } catch (error) {
-      if (!mountedRef.current) {
-        return;
-      }
-
-      setReplyError(getErrorMessage(error));
-      setReplyStatus('error');
-    } finally {
-      loadingRepliesRef.current = false;
-    }
-  };
-
-  // 计数缺失时不显示具体条数，避免出现「展开 0 条回复」
-  const expandLabel =
-    replyStatus === 'error'
-      ? '重试加载回复'
-      : remaining === null
-        ? '查看更多回复'
-        : `展开 ${remaining} 条回复`;
-  const avatarUrl = comment.avatarUrl && !avatarFailed ? comment.avatarUrl : null;
-  const initial = comment.author?.trim().slice(0, 1) || '评';
-  const badges = comment.badges ?? [];
-  const likeCount = comment.likeCount ?? 0;
-
-  return (
-    <View style={[styles.row, { paddingVertical: theme.spacing.md }]}>
-      {avatarUrl ? (
-        <Image
-          source={{ uri: avatarUrl }}
-          style={[
-            styles.avatar,
-            depth > 0 ? styles.replyAvatar : null,
-            { backgroundColor: theme.colors.fill },
-          ]}
-          contentFit="cover"
-          transition={120}
-          onError={() => setAvatarFailed(true)}
-        />
-      ) : (
-        <View
-          style={[
-            styles.avatar,
-            styles.avatarFallback,
-            depth > 0 ? styles.replyAvatar : null,
-            { backgroundColor: theme.colors.fill },
-          ]}
-        >
-          <AppText variant="footnote" color="secondaryLabel">
-            {initial}
-          </AppText>
-        </View>
-      )}
-
-      <View style={styles.rowBody}>
-        <View style={styles.metaRow}>
-          {comment.author ? (
-            <AppText variant="footnote" style={styles.author}>
-              {comment.author}
-            </AppText>
-          ) : null}
-          {badges.map((badge, index) => (
-            <View
-              key={`${badge}-${index}`}
-              style={[
-                styles.badge,
-                { backgroundColor: theme.colors.fill, borderColor: theme.colors.separator },
-              ]}
-            >
-              <AppText variant="caption2" color="secondaryLabel">
-                {badge}
-              </AppText>
-            </View>
-          ))}
-          {comment.replyToName ? (
-            <AppText variant="caption1" color="secondaryLabel">
-              回复 {comment.replyToName}
-            </AppText>
-          ) : null}
-          {comment.postedAt ? (
-            <AppText variant="caption1" color="secondaryLabel">
-              {comment.postedAt}
-            </AppText>
-          ) : null}
-        </View>
-
-        <AppText variant="subheadline" style={styles.content}>
-          {comment.content}
-        </AppText>
-
-        {comment.imageUrl ? (
-          <Pressable
-            onPress={() =>
-              onOpenImage({
-                uri: comment.imageUrl ?? '',
-                alt: comment.author ? `${comment.author} 的评论图片` : '评论图片',
-              })
-            }
-            accessibilityRole="button"
-            accessibilityLabel="查看评论图片"
-            style={styles.commentImageWrap}
-          >
-            <Image
-              source={{ uri: comment.imageUrl }}
-              style={[styles.commentImage, { backgroundColor: theme.colors.fill }]}
-              contentFit="cover"
-              transition={120}
-            />
-          </Pressable>
-        ) : null}
-
-        {comment.audioUrl ? (
-          <Pressable
-            onPress={() => {
-              Alert.alert('语音评论', '暂不支持在应用内播放语音评论，可在评论网页中收听。');
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="语音评论"
-            style={[
-              styles.audioChip,
-              { backgroundColor: theme.colors.fill, borderColor: theme.colors.separator },
-            ]}
-          >
-            <AppText variant="caption1" color="accent">
-              语音评论
-            </AppText>
-          </Pressable>
-        ) : null}
-
-        {likeCount > 0 ? (
-          <AppText variant="caption1" color="secondaryLabel" style={styles.statsText}>
-            赞 {likeCount}
-          </AppText>
-        ) : null}
-
-        {replies.length > 0 ? (
-          <View style={[styles.replyList, { borderLeftColor: theme.colors.separator }]}>
-            {replies.map((reply) => (
-              <CommentRow
-                key={reply.id}
-                comment={reply}
-                depth={depth + 1}
-                onOpenImage={onOpenImage}
-              />
-            ))}
-          </View>
-        ) : null}
-
-        {showExpand ? (
-          replyStatus === 'loading' ? (
-            <View style={styles.replyStatus}>
-              <ActivityIndicator size="small" color={theme.colors.accent} />
-              <AppText variant="caption1" color="secondaryLabel">
-                正在加载回复
-              </AppText>
-            </View>
-          ) : (
-            <View style={styles.replyStatus}>
-              {replyStatus === 'error' && replyError ? (
-                <AppText variant="caption1" color="secondaryLabel">
-                  {replyError}
-                </AppText>
-              ) : null}
-              <Pressable
-                onPress={() => {
-                  void loadReplies(loadedPage + 1);
-                }}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel={expandLabel}
-              >
-                <AppText variant="footnote" color="accent">
-                  {expandLabel}
-                </AppText>
-              </Pressable>
-            </View>
-          )
-        ) : null}
-      </View>
-    </View>
-  );
-}
-
-/**
- * 独立评论面板。
- *
- * 书源配置了 ruleReview 时展示原生评论列表，支持分页加载更多、首屏与加载更多失败重试；
- * 未配置规则或只提供评论网页时回退到网页视图，同样支持失败重试。
- * 新版段评协议下额外展示段落统计（summary）并支持按段评 ID 展开回复列表（replies）。
- */
 export function ChapterCommentsPanel({
   uri,
   kind,
@@ -446,90 +146,102 @@ export function ChapterCommentsPanel({
   chapterIndex,
   paraIndex,
   paraData,
+  loadSourcePage,
+  bubbleCount,
+  summary,
   onClose,
 }: ChapterCommentsPanelProps) {
-  const theme = useAppTheme();
-  const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const theme = useReaderPageTheme(undefined, true);
+  const [visible, setVisible] = useState(true);
+  const [appeared, setAppeared] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [sort, setSort] = useState<ReviewSort>('default');
   const [mode, setMode] = useState<PanelMode>('loading');
+  const web = useWebReviews();
+  const list = useRef<FlatList<ChapterCommentItem>>(null);
+  const lastAutoLoadCount = useRef<number | null>(null);
   const [comments, setComments] = useState<ChapterCommentItem[]>([]);
   const [nextPageUrl, setNextPageUrl] = useState<string | null>(null);
-  const [pageUrl, setPageUrl] = useState<string | null>(null);
+  const [sourcePage, setSourcePage] = useState<ReviewPage | null>(null);
+  const [bootstrapUrl, setBootstrapUrl] = useState<string | null>(null);
+  const pageUrl = sourcePage?.uri ?? bootstrapUrl;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [moreStatus, setMoreStatus] = useState<MoreStatus>('idle');
   const [moreError, setMoreError] = useState<string | null>(null);
-  /** 加载更多后确认没有新增评论：显示终态文案，不再保留“加载更多”按钮 */
-  const [moreReachedEnd, setMoreReachedEnd] = useState(false);
-  const [listAvailable, setListAvailable] = useState(false);
   const [loadedPage, setLoadedPage] = useState(0);
-  const [summary, setSummary] = useState<ChapterCommentSummary | null>(null);
   /** 书源是否支持加载回复（规则源的 reply 规则或 JS 源的 getReviewReplies）；不支持时不渲染展开入口 */
   const [repliesSupported, setRepliesSupported] = useState(false);
   const [viewerImage, setViewerImage] = useState<ReaderImageViewerImage | null>(null);
-  const loadIdRef = useRef(0);
+  const requestRef = useRef<AbortController | null>(null);
+  const dismiss = () => {
+    requestRef.current?.abort();
+    setVisible(false);
+  };
   const fallbackUri = /^https?:\/\//i.test(uri.trim()) ? uri.trim() : null;
   const uriParagraph = parseReviewUriParagraph(uri);
   const resolvedParaIndex = uriParagraph.paraIndex ?? paraIndex ?? null;
   const resolvedParaData = uriParagraph.paraData ?? paraData ?? null;
-  const title = kind === 'chapter' ? '本章说' : '段评';
+  const reviewKind = sourcePage?.kind ?? kind;
+  const title = reviewKind === 'chapter' ? '本章说' : '段评';
 
-  useEffect(() => {
-    const loadId = loadIdRef.current + 1;
-    loadIdRef.current = loadId;
-    let active = true;
-
-    const book: ChapterCommentBookInfo | null = sourceId
-      ? { title: bookTitle, author: bookAuthor, url: bookUrl }
-      : null;
-    const chapter: ChapterCommentChapterInfo | null = sourceId
-      ? { title: chapterTitle, url: chapterUrl, index: chapterIndex }
-      : null;
-
-    // 段落统计与评论正文并发读取；规则不完整或请求失败时按无数据隐藏计数，不影响评论区
-    if (sourceId) {
-      void loadChapterCommentSummary({
+  // 图片动作已绑定点击时的章节。阅读器补全书名、章名等信息时不要重跑脚本。
+  const initialRequest = useMemo<ReviewPageLoader | ChapterCommentBootstrapInput>(
+    () =>
+      loadSourcePage ?? {
         sourceId,
-        book,
-        chapter,
+        uri,
         paraIndex: resolvedParaIndex,
         paraData: resolvedParaData,
-      })
-        .then((next) => {
-          if (active && loadIdRef.current === loadId) {
-            setSummary(next);
-          }
-        })
-        .catch(() => {
-          if (active && loadIdRef.current === loadId) {
-            setSummary(null);
-          }
-        });
-    }
+        book: sourceId ? { title: bookTitle, author: bookAuthor, url: bookUrl } : null,
+        chapter: sourceId ? { title: chapterTitle, url: chapterUrl, index: chapterIndex } : null,
+      },
+    [
+      loadSourcePage,
+      bookAuthor,
+      bookTitle,
+      bookUrl,
+      chapterIndex,
+      chapterTitle,
+      chapterUrl,
+      sourceId,
+      uri,
+      resolvedParaIndex,
+      resolvedParaData,
+    ],
+  );
+
+  useEffect(() => {
+    if (!appeared || !visible) return;
+    const controller = new AbortController();
+    requestRef.current = controller;
 
     const load = async () => {
       try {
+        if (typeof initialRequest === 'function') {
+          const page = await initialRequest(controller);
+          if (controller.signal.aborted) return;
+          if (!page) throw new Error('书源没有返回评论页面');
+          setSourcePage(page);
+          setMode('web');
+          return;
+        }
+
         const bootstrap = await loadChapterCommentBootstrap({
-          sourceId,
-          uri,
-          paraIndex: resolvedParaIndex,
-          paraData: resolvedParaData,
-          book,
-          chapter,
+          ...initialRequest,
+          signal: controller.signal,
         });
 
-        if (!active || loadIdRef.current !== loadId) {
+        if (controller.signal.aborted) {
           return;
         }
 
         if (bootstrap.mode === 'list' && bootstrap.page) {
           setComments(bootstrap.page.comments);
           setNextPageUrl(bootstrap.page.nextPageUrl);
-          setPageUrl(bootstrap.pageUrl);
-          setListAvailable(true);
+          setBootstrapUrl(bootstrap.pageUrl);
           setMode('list');
           setLoadedPage(1);
-          setMoreReachedEnd(false);
           setRepliesSupported(bootstrap.supportsReplies);
           return;
         }
@@ -543,10 +255,10 @@ export function ChapterCommentsPanel({
           return;
         }
 
-        setPageUrl(bootstrap.pageUrl);
+        setBootstrapUrl(bootstrap.pageUrl);
         setMode('web');
       } catch (error) {
-        if (!active || loadIdRef.current !== loadId) {
+        if (controller.signal.aborted) {
           return;
         }
 
@@ -560,34 +272,21 @@ export function ChapterCommentsPanel({
     void load();
 
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [
-    attempt,
-    bookAuthor,
-    bookTitle,
-    bookUrl,
-    chapterIndex,
-    chapterTitle,
-    chapterUrl,
-    sourceId,
-    uri,
-    resolvedParaIndex,
-    resolvedParaData,
-  ]);
+  }, [appeared, visible, attempt, initialRequest]);
 
   const handleRetry = () => {
+    lastAutoLoadCount.current = null;
     setMode('loading');
     setComments([]);
     setNextPageUrl(null);
-    setPageUrl(null);
+    setSourcePage(null);
+    setBootstrapUrl(null);
     setErrorMessage(null);
     setMoreStatus('idle');
     setMoreError(null);
-    setMoreReachedEnd(false);
-    setListAvailable(false);
     setLoadedPage(0);
-    setSummary(null);
     setRepliesSupported(false);
     setAttempt((value) => value + 1);
   };
@@ -597,7 +296,7 @@ export function ChapterCommentsPanel({
       return;
     }
 
-    const loadId = loadIdRef.current;
+    const signal = requestRef.current?.signal;
     setMoreStatus('loading');
     setMoreError(null);
 
@@ -609,33 +308,34 @@ export function ChapterCommentsPanel({
       paraData: resolvedParaData,
       pageUrl: nextPageUrl,
       page: loadedPage + 1,
+      signal,
     })
       .then((page) => {
-        if (loadIdRef.current !== loadId) {
+        if (signal?.aborted) {
           return;
         }
 
         // 以本次实际新增条数判定是否还有下一页：源忽略 page 或末页重复返回同一批数据时收敛为终态
         const knownIds = new Set(comments.map((item) => item.id));
-        const additions = page.comments.filter((item) => !knownIds.has(item.id));
+        const additions = page.comments.filter((item) => {
+          if (knownIds.has(item.id)) return false;
+          knownIds.add(item.id);
+          return true;
+        });
 
         if (additions.length === 0) {
           setNextPageUrl(null);
-          setMoreReachedEnd(true);
           setMoreStatus('idle');
           return;
         }
 
-        setComments((current) => {
-          const currentIds = new Set(current.map((item) => item.id));
-          return [...current, ...additions.filter((item) => !currentIds.has(item.id))];
-        });
+        setComments((current) => [...current, ...additions]);
         setNextPageUrl(page.nextPageUrl);
         setLoadedPage((value) => value + 1);
         setMoreStatus('idle');
       })
       .catch((error: unknown) => {
-        if (loadIdRef.current !== loadId) {
+        if (signal?.aborted) {
           return;
         }
 
@@ -643,24 +343,6 @@ export function ChapterCommentsPanel({
         setMoreStatus('error');
       });
   };
-
-  const openFallbackWeb = () => {
-    if (!fallbackUri) {
-      return;
-    }
-
-    setPageUrl(fallbackUri);
-    setErrorMessage(null);
-    setMode('web');
-  };
-
-  const chapterCount = summary?.counts?.[-1] ?? 0;
-  const paraIndexNumber =
-    resolvedParaIndex === null || resolvedParaIndex === '' ? Number.NaN : Number(resolvedParaIndex);
-  const paraCount = Number.isFinite(paraIndexNumber)
-    ? (summary?.counts?.[paraIndexNumber] ?? 0)
-    : 0;
-  const showSummary = chapterCount > 0 || paraCount > 0;
 
   // 只有确认书源支持回复时才提供回复请求上下文，否则每条顶层评论都会出现点击后即消失的「查看更多回复」
   const replyContext: ReplyRequestContext | null =
@@ -674,381 +356,359 @@ export function ChapterCommentsPanel({
         }
       : null;
 
-  const renderListFooter = () => (
-    <View style={[styles.listFooter, { gap: theme.spacing.md }]}>
-      {nextPageUrl ? (
-        moreStatus === 'loading' ? (
-          <View style={styles.moreLoading}>
-            <ActivityIndicator color={theme.colors.accent} />
+  const fromWeb = mode === 'web';
+  const items = web.snapshot?.comments ?? comments;
+  const available = mode === 'list' || web.snapshot !== null;
+  const showOriginal = web.original && Boolean(pageUrl);
+  const pagination = fromWeb ? web.snapshot?.pagination : nextPageUrl ? 'more' : 'end';
+  const loadingMore = moreStatus === 'loading' || web.pending === 'more';
+  const retryMore = moreStatus === 'error' || pagination === 'retry';
+  const index = reviewKind === 'chapter' ? -1 : Number(resolvedParaIndex ?? Number.NaN);
+  // 网页计数可能只包含当前页或顶层评论，不能覆盖正文气泡的总数。
+  const webTotal = web.snapshot?.total;
+  const count =
+    bubbleCount ??
+    summary?.counts[index] ??
+    (webTotal != null && webTotal >= items.length ? webTotal : null);
+  const belowCount = count != null && items.length > 0 && items.length < count;
+  // 气泡总数有时包括回复。没有明确翻页标记时允许尝试滚动，但尊重书源的结束标记。
+  const tryMore = pagination === 'unknown' && belowCount;
+  const hasMore = pagination === 'more' || retryMore || loadingMore || tryMore;
+  const canAutoLoad =
+    visible &&
+    !showOriginal &&
+    !viewerImage &&
+    hasMore &&
+    !retryMore &&
+    !loadingMore &&
+    !web.pending;
+  const loadMore = fromWeb ? web.more : handleLoadMore;
+  const handleEndReached = () => {
+    // 惯性滚动和页脚高度变化都可能重复触发，列表新增评论后再请求下一页。
+    if (lastAutoLoadCount.current === items.length) return;
+    lastAutoLoadCount.current = items.length;
+    loadMore();
+  };
+  const caption =
+    count != null
+      ? String(count)
+      : available && (items.length || !hasMore)
+        ? (pagination === 'end' ? '' : '已加载 ') + items.length
+        : '';
+  const sorted = useMemo(() => sortReviews(items, sort), [items, sort]);
+  const hasHeat = items.some(
+    (item) => item.likeCount != null || item.replyCount != null || item.replies?.length,
+  );
+  const hasTime = items.some((item) => reviewTime(item.postedAt, 0) !== null);
+  const showSort = available && items.length > 0 && !showOriginal;
+  const ExpandIcon = expanded ? ChevronDown : ChevronUp;
+  const PageIcon = showOriginal ? List : Globe;
+  const togglePage = () => {
+    if (showOriginal) web.setOriginal(false);
+    else if (pageUrl) web.setOriginal(true);
+  };
+
+  const footer = (
+    <View style={styles.listFooter}>
+      {loadingMore ? (
+        <View style={styles.loadingMore} accessibilityState={{ busy: true }}>
+          <ActivityIndicator color={theme.colors.accent} />
+          <AppText variant="footnote" color="secondaryLabel">
+            正在加载更多评论
+          </AppText>
+        </View>
+      ) : hasMore ? (
+        <>
+          {belowCount ? (
             <AppText variant="footnote" color="secondaryLabel">
-              正在加载更多评论
+              已显示 {items.length} / {count} 条
             </AppText>
-          </View>
-        ) : (
-          <>
-            {moreStatus === 'error' && moreError ? (
-              <AppText variant="footnote" color="secondaryLabel" style={styles.moreError}>
-                {moreError}
-              </AppText>
-            ) : null}
+          ) : null}
+          {moreError ? (
+            <AppText variant="footnote" color="secondaryLabel" style={styles.stateMessage}>
+              {moreError}
+            </AppText>
+          ) : null}
+          {retryMore ? (
             <AppButton
-              label={moreStatus === 'error' ? '重试加载更多' : '加载更多'}
+              label="重试加载更多"
               variant="secondary"
-              icon={moreStatus === 'error' ? RotateCw : undefined}
-              onPress={handleLoadMore}
+              icon={RotateCw}
+              disabled={Boolean(web.pending)}
+              onPress={loadMore}
             />
-          </>
-        )
-      ) : moreReachedEnd && comments.length > 0 ? (
-        <AppText variant="footnote" color="secondaryLabel">
-          没有更多评论
+          ) : null}
+        </>
+      ) : items.length > 0 ? (
+        <AppText variant="footnote" color="secondaryLabel" style={styles.stateMessage}>
+          {pagination === 'end'
+            ? '没有更多评论'
+            : pagination === 'limited'
+              ? `已达显示上限（${items.length} 条），可在右上角打开原网页`
+              : `已显示 ${items.length} 条，无法确认是否还有更多评论`}
         </AppText>
       ) : null}
+    </View>
+  );
 
-      {pageUrl ? (
-        <AppButton
-          label="打开评论网页"
-          variant="plain"
-          icon={Globe}
-          onPress={() => setMode('web')}
-        />
+  const content = (
+    <View
+      style={[styles.sheet, { maxWidth: theme.layout.maxContentWidth }]}
+      accessibilityViewIsModal
+      onAccessibilityEscape={dismiss}
+    >
+      <View style={styles.header}>
+        <Pressable
+          onPress={() => setExpanded(!expanded)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          accessibilityLabel={expanded ? '收起评论面板' : '展开评论面板'}
+          style={styles.iconButton}
+        >
+          <ExpandIcon size={20} color={theme.colors.label} />
+        </Pressable>
+        <AppText
+          variant="headline"
+          accessibilityRole="header"
+          style={styles.title}
+          numberOfLines={1}
+        >
+          {title + (caption ? ' · ' + caption : '')}
+        </AppText>
+        {pageUrl && (!showOriginal || available) ? (
+          <Pressable
+            onPress={togglePage}
+            accessibilityRole="button"
+            accessibilityLabel={showOriginal ? '返回评论列表' : '打开原网页'}
+            style={styles.pageButton}
+          >
+            <PageIcon size={14} color={theme.colors.secondaryLabel} />
+            <AppText variant="caption1" color="secondaryLabel">
+              {showOriginal ? '返回列表' : '原网页'}
+            </AppText>
+          </Pressable>
+        ) : null}
+        <Pressable
+          onPress={dismiss}
+          accessibilityRole="button"
+          accessibilityLabel="关闭评论"
+          style={styles.iconButton}
+        >
+          <X size={19} color={theme.colors.label} />
+        </Pressable>
+      </View>
+
+      {showSort ? (
+        <View style={[styles.sortBar, { borderBottomColor: theme.colors.separator }]}>
+          <AppText
+            variant="subheadline"
+            color="secondaryLabel"
+            numberOfLines={1}
+            style={styles.sortTitle}
+          >
+            {sorts.find((item) => item.key === sort)?.title}
+            {hasMore && sort !== 'default' ? ' · 已加载' : ''}
+          </AppText>
+          {sorts.map(({ key, label }) => {
+            const selected = key === sort;
+            const disabled = (key === 'hot' && !hasHeat) || (key === 'latest' && !hasTime);
+            return (
+              <Pressable
+                key={key}
+                accessibilityRole="button"
+                accessibilityState={{ selected, disabled }}
+                accessibilityLabel={label + '排序'}
+                accessibilityHint="对已加载的评论排序"
+                disabled={disabled}
+                onPress={() => {
+                  setSort(key);
+                  list.current?.scrollToOffset({ offset: 0, animated: false });
+                }}
+                style={[styles.sortButton, disabled && styles.disabled]}
+              >
+                <AppText
+                  variant="footnote"
+                  color={selected ? 'label' : disabled ? 'tertiaryLabel' : 'secondaryLabel'}
+                  style={selected && styles.selected}
+                >
+                  {label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+
+      <View style={styles.body}>
+        {pageUrl && (fromWeb || showOriginal) ? (
+          <View
+            style={[StyleSheet.absoluteFill, !showOriginal && styles.hidden]}
+            pointerEvents={showOriginal ? 'auto' : 'none'}
+            onTouchStart={showOriginal && !available ? () => web.setOriginal(true) : undefined}
+            accessibilityElementsHidden={!showOriginal}
+            importantForAccessibility={showOriginal ? 'auto' : 'no-hide-descendants'}
+          >
+            <ReviewWebView
+              uri={pageUrl}
+              html={sourcePage?.html}
+              preloadJs={sourcePage?.preloadJs}
+              webRef={web.webRef}
+              script={fromWeb ? reviewPageScript : undefined}
+              onMessage={fromWeb ? web.onMessage : undefined}
+              onReady={fromWeb ? web.onReady : undefined}
+              onFailure={fromWeb ? web.onFailure : undefined}
+              onClose={dismiss}
+            />
+          </View>
+        ) : null}
+
+        {!showOriginal && !available && mode !== 'error' ? (
+          <View style={styles.center} accessibilityState={{ busy: true }}>
+            <ActivityIndicator color={theme.colors.accent} />
+            <AppText variant="footnote" color="secondaryLabel">
+              正在加载评论
+            </AppText>
+          </View>
+        ) : null}
+        {mode === 'error' && !showOriginal ? (
+          <View style={styles.center}>
+            <CircleAlert size={30} color={theme.colors.secondaryLabel} strokeWidth={1.8} />
+            <AppText variant="subheadline" color="secondaryLabel" style={styles.stateMessage}>
+              {errorMessage ?? '加载评论失败'}
+            </AppText>
+            {fallbackUri ? (
+              <AppButton
+                label="打开评论网页"
+                variant="plain"
+                icon={Globe}
+                onPress={() => {
+                  setBootstrapUrl(fallbackUri);
+                  setMode('web');
+                }}
+              />
+            ) : null}
+            <AppButton label="重试" variant="secondary" icon={RotateCw} onPress={handleRetry} />
+          </View>
+        ) : null}
+
+        {available ? (
+          <View
+            style={[styles.body, showOriginal && styles.hidden]}
+            pointerEvents={showOriginal ? 'none' : 'auto'}
+            accessibilityElementsHidden={showOriginal}
+            importantForAccessibility={showOriginal ? 'no-hide-descendants' : 'auto'}
+          >
+            <FlatList
+              ref={list}
+              data={sorted}
+              onEndReached={canAutoLoad ? handleEndReached : undefined}
+              onEndReachedThreshold={0.4}
+              keyExtractor={(item) => item.id}
+              renderItem={({ item }) => (
+                <CommentRow
+                  comment={item}
+                  replyContext={replyContext}
+                  onWebReplies={fromWeb ? web.replies : undefined}
+                  webPending={web.pending}
+                  onOpenImage={setViewerImage}
+                />
+              )}
+              ItemSeparatorComponent={() => (
+                <View style={[styles.separator, { backgroundColor: theme.colors.separator }]} />
+              )}
+              contentContainerStyle={styles.list}
+              ListEmptyComponent={
+                hasMore ? undefined : (
+                  <View style={styles.center}>
+                    <AppText variant="subheadline" color="secondaryLabel">
+                      {reviewKind === 'chapter' ? '本章暂无评论' : '本段暂无评论'}
+                    </AppText>
+                  </View>
+                )
+              }
+              ListFooterComponent={footer}
+            />
+          </View>
+        ) : null}
+        {sourcePage?.notice ? <PageNotice text={sourcePage.notice} /> : null}
+      </View>
+      {viewerImage ? (
+        <ReaderImageViewer image={viewerImage} onClose={() => setViewerImage(null)} />
       ) : null}
     </View>
   );
 
   return (
-    <Modal transparent animationType="slide" visible onRequestClose={onClose}>
-      <View style={[styles.overlay, { backgroundColor: theme.colors.overlay }]}>
-        <Pressable
-          style={StyleSheet.absoluteFill}
-          onPress={onClose}
-          accessibilityLabel="关闭评论"
-        />
-
-        <View
-          style={[
-            styles.sheet,
-            {
-              height: Math.min(height * 0.8, 760),
-              paddingBottom: insets.bottom,
-              backgroundColor: theme.colors.surface,
-              borderTopLeftRadius: theme.radius.xl,
-              borderTopRightRadius: theme.radius.xl,
-            },
+    <Host
+      style={styles.host}
+      pointerEvents="none"
+      colorScheme={theme.scheme}
+      seedColor={theme.colors.accent}
+    >
+      <BottomSheet
+        isPresented={visible}
+        onIsPresentedChange={(open) => {
+          if (!open) dismiss();
+        }}
+        onDismiss={onClose}
+      >
+        <Group
+          modifiers={[
+            onAppear(() => setAppeared(true)),
+            preferredColorScheme(theme.scheme),
+            presentationBackground(theme.colors.surface),
+            presentationDetents([compactDetent, 'large'], {
+              selection: expanded ? 'large' : compactDetent,
+              onSelectionChange: (detent) => setExpanded(detent === 'large'),
+            }),
+            presentationDragIndicator('visible'),
           ]}
         >
-          <View
-            style={[
-              styles.header,
-              {
-                borderBottomColor: theme.colors.separator,
-                paddingHorizontal: theme.spacing.lg,
-                paddingVertical: theme.spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.headerTitleBlock}>
-              <AppText variant="headline">{title}</AppText>
-              <AppText
-                variant="caption1"
-                color="secondaryLabel"
-                numberOfLines={1}
-                style={styles.subtitle}
-              >
-                {chapterTitle ?? '本章评论'}
-              </AppText>
-            </View>
-
-            <View style={styles.headerActions}>
-              {mode === 'web' && listAvailable ? (
-                <Pressable
-                  onPress={() => setMode('list')}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel="返回评论列表"
-                  style={styles.headerAction}
-                >
-                  <AppText variant="footnote" color="accent">
-                    返回列表
-                  </AppText>
-                </Pressable>
-              ) : null}
-              <Pressable
-                onPress={onClose}
-                hitSlop={10}
-                accessibilityRole="button"
-                accessibilityLabel="关闭评论"
-                style={styles.headerAction}
-              >
-                <X size={20} strokeWidth={2.2} color={theme.colors.secondaryLabel} />
-              </Pressable>
-            </View>
-          </View>
-
-          {showSummary ? (
-            <View
-              style={[
-                styles.summaryRow,
-                {
-                  borderBottomColor: theme.colors.separator,
-                  paddingHorizontal: theme.spacing.lg,
-                },
-              ]}
-            >
-              {chapterCount > 0 ? (
-                <View style={[styles.summaryBubble, { backgroundColor: theme.colors.fill }]}>
-                  <AppText variant="caption1" color="secondaryLabel">
-                    本章 {chapterCount} 条
-                  </AppText>
-                </View>
-              ) : null}
-              {paraCount > 0 ? (
-                <View style={[styles.summaryBubble, { backgroundColor: theme.colors.fill }]}>
-                  <AppText variant="caption1" color="secondaryLabel">
-                    本段 {paraCount} 条
-                  </AppText>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-
-          <View style={styles.body}>
-            {mode === 'loading' ? (
-              <View style={styles.center}>
-                <ActivityIndicator color={theme.colors.accent} />
-                <AppText variant="footnote" color="secondaryLabel" style={styles.stateHint}>
-                  正在加载评论
-                </AppText>
-              </View>
-            ) : null}
-
-            {mode === 'error' ? (
-              <View style={[styles.center, { padding: theme.spacing.xl, gap: theme.spacing.md }]}>
-                <CircleAlert size={30} color={theme.colors.secondaryLabel} strokeWidth={1.8} />
-                <AppText variant="subheadline" color="secondaryLabel" style={styles.stateMessage}>
-                  {errorMessage ?? '加载评论失败'}
-                </AppText>
-                <View style={styles.errorActions}>
-                  {fallbackUri ? (
-                    <AppButton
-                      label="打开评论网页"
-                      variant="plain"
-                      icon={Globe}
-                      onPress={openFallbackWeb}
-                    />
-                  ) : null}
-                  <AppButton
-                    label="重试"
-                    variant="secondary"
-                    icon={RotateCw}
-                    onPress={handleRetry}
-                  />
-                </View>
-              </View>
-            ) : null}
-
-            {mode === 'web' && pageUrl ? (
-              <ReviewWebView key={pageUrl} uri={pageUrl} style={styles.web} />
-            ) : null}
-
-            {mode === 'list' ? (
-              <FlatList
-                data={comments}
-                keyExtractor={(item) => item.id}
-                renderItem={({ item }) => (
-                  <CommentRow
-                    comment={item}
-                    replyContext={replyContext}
-                    onOpenImage={setViewerImage}
-                  />
-                )}
-                ItemSeparatorComponent={() => (
-                  <View style={[styles.separator, { backgroundColor: theme.colors.separator }]} />
-                )}
-                contentContainerStyle={{
-                  paddingHorizontal: theme.spacing.lg,
-                  paddingBottom: theme.spacing.xxl,
-                  flexGrow: comments.length === 0 ? 1 : undefined,
-                }}
-                ListEmptyComponent={
-                  nextPageUrl ? undefined : (
-                    <View style={[styles.center, { paddingVertical: theme.spacing.huge }]}>
-                      <AppText variant="subheadline" color="secondaryLabel">
-                        本章暂无评论
-                      </AppText>
-                    </View>
-                  )
-                }
-                ListFooterComponent={renderListFooter}
-              />
-            ) : null}
-          </View>
-        </View>
-      </View>
-
-      {viewerImage ? (
-        <ReaderImageViewer image={viewerImage} onClose={() => setViewerImage(null)} />
-      ) : null}
-    </Modal>
+          <RNHostView>
+            <AppThemeScope value={theme}>{content}</AppThemeScope>
+          </RNHostView>
+        </Group>
+      </BottomSheet>
+    </Host>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    width: '100%',
-    overflow: 'hidden',
-  },
-  header: {
+  host: { position: 'absolute' },
+  sheet: { flex: 1, width: '100%', alignSelf: 'center', paddingTop: 16 },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
+  iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  title: { flex: 1, textAlign: 'center', paddingHorizontal: 4 },
+  pageButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  headerTitleBlock: {
-    flex: 1,
-    minWidth: 0,
-  },
-  subtitle: {
-    marginTop: 2,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
-  },
-  headerAction: {
-    minHeight: 24,
-    justifyContent: 'center',
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingVertical: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  summaryBubble: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 10,
-  },
-  body: {
-    flex: 1,
-  },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stateHint: {
-    marginTop: 10,
-  },
-  stateMessage: {
-    textAlign: 'center',
-  },
-  errorActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 12,
-    marginTop: 4,
-  },
-  web: {
-    flex: 1,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 12,
-  },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-  },
-  replyAvatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-  },
-  avatarFallback: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rowBody: {
-    flex: 1,
-    minWidth: 0,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  author: {
-    fontWeight: '600',
-  },
-  badge: {
+    gap: 4,
+    minHeight: 44,
     paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 6,
-    borderWidth: StyleSheet.hairlineWidth,
   },
-  content: {
-    marginTop: 4,
-  },
-  commentImageWrap: {
-    marginTop: 8,
-    alignSelf: 'flex-start',
-  },
-  commentImage: {
-    width: 96,
-    height: 96,
-    borderRadius: 8,
-  },
-  audioChip: {
-    marginTop: 8,
-    alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  statsText: {
-    marginTop: 6,
-  },
-  replyList: {
-    marginTop: 6,
-    paddingLeft: 12,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-  },
-  replyStatus: {
+  sortBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 8,
+    paddingLeft: 16,
+    paddingRight: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  separator: {
-    height: StyleSheet.hairlineWidth,
-  },
-  listFooter: {
+  sortTitle: { flex: 1 },
+  sortButton: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 6,
     alignItems: 'center',
-    paddingTop: 16,
+    justifyContent: 'center',
   },
-  moreLoading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  moreError: {
-    textAlign: 'center',
-  },
+  selected: { fontWeight: '700' },
+  disabled: { opacity: 0.5 },
+  body: { flex: 1 },
+  hidden: { opacity: 0 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 12 },
+  stateMessage: { textAlign: 'center' },
+  list: { paddingHorizontal: 16, paddingBottom: 24, flexGrow: 1 },
+  separator: { height: StyleSheet.hairlineWidth },
+  listFooter: { alignItems: 'center', paddingTop: 12, gap: 10 },
+  loadingMore: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 },
 });

@@ -1,205 +1,153 @@
-import { Button, HStack, Image, Text, VStack } from '@expo/ui/swift-ui';
+import { Button, HStack, RNHostView, Text, VStack } from '@expo/ui/swift-ui';
 import {
   accessibilityLabel,
-  background,
+  accessibilityValue,
   buttonStyle,
-  clipShape,
   contentShape,
+  disabled,
+  fixedSize,
   font,
   foregroundStyle,
   frame,
   lineLimit,
   listRowBackground,
-  listRowInsets,
   listRowSeparatorTint,
-  padding,
-  resizable,
   shapes,
 } from '@expo/ui/swift-ui/modifiers';
+import { useCallback } from 'react';
+import { View } from 'react-native';
 
-import type { BookWithProgress } from '@/domain';
-import type { LocalBookListItem } from '@/services/localBooks';
+import { BookCover } from '@/features/bookshelf/components/BookCover';
+import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
+import { useAsyncResource } from '@/hooks/useAsyncResource';
+import { readLocalFileStat, type LocalBookListItem } from '@/services/localBooks';
 import { useAppTheme } from '@/theme';
-import { formatFileSize } from '@/utils/format';
+import { formatFileSize, formatPercent } from '@/utils/format';
 
 interface LocalBookRowProps {
   item: LocalBookListItem;
-  onOpen: (book: BookWithProgress) => void;
-  onRemove: (item: LocalBookListItem) => void;
+  busy: boolean;
+  onOpen: () => void;
+  onRemove: () => void;
 }
 
-function formatWordCount(count: number | null): string {
-  if (!count || count <= 0) {
-    return '字数未知';
-  }
-
+function formatWordCount(count: number | null) {
+  if (!count) return '字数未知';
   return count >= 10000 ? `${(count / 10000).toFixed(1)} 万字` : `${count} 字`;
 }
 
-function formatProgress(book: BookWithProgress): string {
-  if (book.percent <= 0) {
-    return '未开始';
-  }
-
-  return `已读 ${Math.round(book.percent * 100)}%`;
-}
-
-function isLocalImageUri(uri: string | null): uri is string {
-  return Boolean(uri && /^(file|ph|assets-library):/i.test(uri));
-}
-
-function BookCover({ uri, title }: { uri: string | null; title: string }) {
-  const theme = useAppTheme();
-  const imageModifiers = [
-    resizable(),
-    frame({ width: 48, height: 68 }),
-    clipShape('roundedRectangle', theme.radius.sm),
-  ];
-
-  if (isLocalImageUri(uri)) {
-    return <Image uiImage={uri} modifiers={imageModifiers} />;
-  }
-
-  return (
-    <Image
-      systemName="book.closed.fill"
-      color={theme.colors.tertiaryLabel}
-      modifiers={[
-        font({ size: 23, weight: 'regular' }),
-        frame({ width: 48, height: 68 }),
-        background(
-          theme.colors.surfaceElevated,
-          shapes.roundedRectangle({ cornerRadius: theme.radius.sm }),
-        ),
-        clipShape('roundedRectangle', theme.radius.sm),
-        accessibilityLabel(`${title}封面占位`),
-      ]}
-    />
-  );
-}
-
-function LocalBookRowText({ item }: { item: LocalBookListItem }) {
-  const theme = useAppTheme();
-  const { book } = item;
-  const format = book.format === 'epub' ? 'EPUB' : 'TXT';
-  const metadata = `${format} · ${book.totalChapters} 章 · ${formatWordCount(book.wordCount)}`;
-  const fileLine =
-    item.fileName || item.fileSize !== null
-      ? [
-          item.fileName ?? '原始文件名未知',
-          item.fileSize !== null ? formatFileSize(item.fileSize) : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : null;
-
-  return (
-    <VStack
-      alignment="leading"
-      spacing={2}
-      modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}
-    >
-      <Text
-        modifiers={[
-          font({ size: theme.typography.body.fontSize, weight: 'regular' }),
-          foregroundStyle(theme.colors.label),
-          lineLimit(1),
-        ]}
-      >
-        {book.title}
-      </Text>
-      <Text
-        modifiers={[
-          font({ size: theme.typography.footnote.fontSize, weight: 'regular' }),
-          foregroundStyle(theme.colors.secondaryLabel),
-          lineLimit(1),
-        ]}
-      >
-        {metadata}
-      </Text>
-      {fileLine ? (
-        <Text
-          modifiers={[
-            font({ size: theme.typography.caption1.fontSize, weight: 'regular' }),
-            foregroundStyle(theme.colors.tertiaryLabel),
-            lineLimit(1),
-          ]}
-        >
-          {fileLine}
-        </Text>
-      ) : null}
-      <Text
-        modifiers={[
-          font({ size: theme.typography.caption1.fontSize, weight: 'regular' }),
-          foregroundStyle(theme.colors.secondaryLabel),
-          lineLimit(1),
-        ]}
-      >
-        {formatProgress(book)}
-      </Text>
-    </VStack>
-  );
-}
-
-/** 系统 List 的本地书籍行，点按阅读与删除分别使用独立的原生按钮。 */
-export function LocalBookRow({ item, onOpen, onRemove }: LocalBookRowProps) {
-  const theme = useAppTheme();
+export function LocalBookRow({ item, busy, onOpen, onRemove }: LocalBookRowProps) {
+  const { colors, coverTones, layout, spacing } = useAppTheme();
+  const { book, fileName } = item;
+  // 列表复用行时丢弃旧结果。回到页面重新取书后，即使路径相同也重新检查副本。
+  const loadFile = useCallback(async () => readLocalFileStat(item.book.localPath), [item]);
+  const { data: file } = useAsyncResource(loadFile);
+  const progress =
+    book.lastReadAt !== null || book.percent > 0 ? `已读 ${formatPercent(book.percent)}` : '未读';
+  const metadata = [
+    book.author?.trim(),
+    `${book.totalChapters} 章`,
+    formatWordCount(book.wordCount),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const fileInfo = [book.format.toUpperCase(), file?.size != null && formatFileSize(file.size)]
+    .filter(Boolean)
+    .join(' · ');
+  const unavailable = file && !file.available;
+  const sameName = fileName?.toLowerCase() === `${book.title}.${book.format}`.toLowerCase();
+  const fileNote = [unavailable && '文件副本不可用', !sameName && fileName]
+    .filter(Boolean)
+    .join(' · ');
+  const secondary = [font({ textStyle: 'caption' }), foregroundStyle(colors.secondaryLabel)];
 
   return (
     <HStack
-      spacing={0}
-      modifiers={[
-        listRowBackground(theme.colors.fill),
-        listRowSeparatorTint(theme.colors.separator),
-        listRowInsets({
-          top: 0,
-          bottom: 0,
-          leading: theme.layout.cardPadding,
-          trailing: theme.spacing.xs,
-        }),
-      ]}
+      spacing={spacing.sm}
+      modifiers={[listRowBackground(colors.fill), listRowSeparatorTint(colors.separator)]}
     >
       <Button
-        onPress={() => onOpen(item.book)}
-        modifiers={[buttonStyle('plain'), accessibilityLabel(`打开 ${item.book.title}`)]}
+        onPress={onOpen}
+        modifiers={[
+          buttonStyle('plain'),
+          disabled(busy),
+          accessibilityLabel(`查看《${book.title}》详情`),
+          accessibilityValue([metadata, fileInfo, progress, fileNote].filter(Boolean).join('，')),
+        ]}
       >
         <HStack
-          spacing={theme.spacing.md}
-          alignment="center"
+          spacing={spacing.md}
           modifiers={[
-            padding({ vertical: theme.spacing.md }),
-            frame({
-              minHeight: theme.layout.minTouchTarget,
-              maxWidth: Infinity,
-              alignment: 'leading',
-            }),
+            frame({ minWidth: 0, maxWidth: layout.maxContentWidth, alignment: 'leading' }),
             contentShape(shapes.rectangle()),
           ]}
         >
-          <BookCover uri={item.book.coverUrl} title={item.book.title} />
-          <LocalBookRowText item={item} />
-          <Image
-            systemName="chevron.right"
-            color={theme.colors.tertiaryLabel}
-            modifiers={[font({ size: 13, weight: 'semibold' })]}
-          />
+          <RNHostView matchContents>
+            <View collapsable={false} pointerEvents="none" accessibilityElementsHidden>
+              <BookCover
+                key={book.id}
+                title={book.title}
+                coverUrl={book.coverUrl}
+                toneIndex={coverToneIndex(book.id, coverTones.length)}
+                width={60}
+                height={85}
+                transitionRole="recycled"
+              />
+            </View>
+          </RNHostView>
+          <VStack alignment="leading" spacing={spacing.xxs}>
+            <Text
+              modifiers={[
+                font({ textStyle: 'headline' }),
+                foregroundStyle(colors.label),
+                lineLimit(2),
+              ]}
+            >
+              {book.title}
+            </Text>
+            <Text modifiers={[...secondary, lineLimit(2)]}>{metadata}</Text>
+            <HStack spacing={spacing.sm}>
+              <Text modifiers={[...secondary, frame({ maxWidth: Infinity, alignment: 'leading' })]}>
+                {fileInfo}
+              </Text>
+              <Text modifiers={[font({ textStyle: 'caption' }), foregroundStyle(colors.accent)]}>
+                {progress}
+              </Text>
+            </HStack>
+            {fileNote ? (
+              <Text
+                modifiers={[
+                  font({ textStyle: 'caption2' }),
+                  foregroundStyle(unavailable ? colors.warning : colors.secondaryLabel),
+                  lineLimit(1),
+                ]}
+              >
+                {fileNote}
+              </Text>
+            ) : null}
+          </VStack>
         </HStack>
       </Button>
-
       <Button
         role="destructive"
-        onPress={() => onRemove(item)}
-        modifiers={[buttonStyle('plain'), accessibilityLabel(`删除 ${item.book.title}`)]}
+        onPress={onRemove}
+        modifiers={[
+          buttonStyle('plain'),
+          disabled(busy),
+          accessibilityLabel(`删除《${book.title}》`),
+        ]}
       >
-        <Image
-          systemName="trash"
-          color={theme.colors.tertiaryLabel}
+        <Text
           modifiers={[
-            font({ size: 16, weight: 'medium' }),
-            frame({ width: 44, height: 44 }),
-            contentShape(shapes.circle()),
+            font({ textStyle: 'subheadline', weight: 'medium' }),
+            foregroundStyle(colors.danger),
+            fixedSize(),
+            frame({ minWidth: layout.minTouchTarget, minHeight: layout.minTouchTarget }),
+            contentShape(shapes.rectangle()),
           ]}
-        />
+        >
+          删除
+        </Text>
       </Button>
     </HStack>
   );

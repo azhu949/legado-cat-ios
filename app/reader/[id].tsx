@@ -120,6 +120,7 @@ import {
   type WebScrollInfo,
   type WebUserTurnInfo,
 } from '@/features/reader/components/WebReaderView';
+import { runReaderImageAction } from '@/features/reader/readerImageAction';
 import { useReaderBgm } from '@/features/reader/tts/useReaderBgm';
 import { useReaderTts, type ReaderTtsParagraph } from '@/features/reader/tts/useReaderTts';
 import { useSpeechMedia } from '@/features/reader/tts/useSpeechMedia';
@@ -132,6 +133,11 @@ import {
   formatChapterContent,
   type FormattedChapterText,
 } from '@/features/reader/utils/formatChapter';
+import {
+  imageReviewKind,
+  reviewBubbleCount,
+  type ReviewPageLoader,
+} from '@/features/reader/utils/chapterReviews';
 import {
   createHighlightResolver,
   getReaderParagraphText,
@@ -169,8 +175,6 @@ import {
   SOURCE_CALLBACK_EVENTS,
 } from '@/services/sourceCallback';
 import { consumeBookSourceSwitch } from '@/services/sourceSwitch';
-import { openSourceBrowserPage } from '@/services/sourceBrowser';
-import { runSourceImageAction } from '@/services/sourceImageAction';
 import { appendSourceDebugLog } from '@/services/sourceDebugLogs';
 import {
   applyCatalogChapterUpdates,
@@ -587,11 +591,15 @@ function ReaderContent({
     uri: string;
     data: string;
   } | null>(null);
+  const reviewSequence = useRef(0);
   const [reviewState, setReviewState] = useState<{
+    requestId: number;
     uri: string;
     kind: ReaderReviewKind;
     paraIndex: number | null;
     paraData: string | null;
+    loadSourcePage?: ReviewPageLoader;
+    bubbleCount?: number;
   } | null>(null);
   /** 当前章节的段评段落统计（用于正文逐段计数气泡）；带章节与书源标记，切换后旧结果自动失效 */
   const [chapterReviewSummary, setChapterReviewSummary] = useState<{
@@ -634,6 +642,7 @@ function ReaderContent({
   const abortImageAction = useCallback(() => {
     imageActionAbortRef.current?.abort();
     imageActionAbortRef.current = null;
+    setReviewState(null);
   }, []);
   /** 缺口 72：早期加载副作用通过 ref 调用阅读页统一的宿主动作分发器 */
   const dispatchReaderSourceActionRef = useRef<
@@ -1142,9 +1151,6 @@ function ReaderContent({
       return;
     }
 
-    // 切换书籍/会话重载时中止仍在运行的图片点击脚本
-    abortImageAction();
-
     let active = true;
     let hasPartialCatalog = false;
 
@@ -1269,7 +1275,6 @@ function ReaderContent({
       invalidateCatalogRefresh();
     };
   }, [
-    abortImageAction,
     bookId,
     invalidateCatalogRefresh,
     requestedChapter,
@@ -1333,6 +1338,12 @@ function ReaderContent({
   const payActionAvailable = sessionSourceId !== null && payActionSourceId === sessionSourceId;
   const customButtonAvailable =
     sessionSourceId !== null && customButtonSourceId === sessionSourceId;
+
+  // 旧会话或正文配色失效时，取消图片脚本并关闭它所属的评论抽屉。
+  useEffect(
+    () => abortImageAction,
+    [abortImageAction, bookId, requestedChapter, sessionToken, readerThemeFingerprint],
+  );
 
   // 书源配置了 payAction 时在目录菜单提供购买/解锁入口
   useEffect(() => {
@@ -4757,7 +4768,6 @@ function ReaderContent({
   useEffect(() => {
     if (switchingSource || !changingChapterTheme || !bookId || !readerThemeFingerprint) return;
     let active = true;
-    abortImageAction();
     chapterCacheRef.current.clear();
     const restorePage = modeRef.current === 'scroll' ? 0 : pageIndexRef.current;
     const restoreRatio = modeRef.current === 'scroll' ? scrollRatioRef.current : 0;
@@ -4787,7 +4797,6 @@ function ReaderContent({
       active = false;
     };
   }, [
-    abortImageAction,
     bookId,
     changingChapterTheme,
     readerThemeFingerprint,
@@ -5464,9 +5473,16 @@ function ReaderContent({
                 onBack={goBack}
                 onToggleChrome={toggleChrome}
                 onTapAction={handleTapAction}
-                onOpenReview={(url, kind, context: ReaderReviewContext) =>
-                  setReviewState({ uri: url, kind, ...context })
-                }
+                onOpenReview={(url, kind, context: ReaderReviewContext) => {
+                  setAutoReadState('off');
+                  abortImageAction();
+                  setReviewState({
+                    requestId: ++reviewSequence.current,
+                    uri: url,
+                    kind,
+                    ...context,
+                  });
+                }}
                 onOpenImage={(info) => {
                   // 点击脚本只从本地章节或正文块取，WebView 仅回传点击位置。
                   const iconSrc = info.reviewIcon
@@ -5511,103 +5527,68 @@ function ReaderContent({
                   if (block && hasImageAction && sourceId && book) {
                     const actionUri = block.imageActionSrc ?? uri;
                     const actionSrc = `${actionUri}${block.imageParams ? `,${block.imageParams}` : ''}`;
-                    const controller = new AbortController();
-
-                    imageActionAbortRef.current = controller;
+                    const action = block.imageClick || block.imageJs || '';
+                    const initialKind = imageReviewKind(
+                      action,
+                      undefined,
+                      undefined,
+                      info.reviewIcon,
+                    );
                     const startChapterId = chapter?.id ?? null;
-                    const isImageActionActive = () =>
+                    const paraIndex = isIcon
+                      ? null
+                      : (displayFormatted?.blocks[info.block]?.paraIndex ?? null);
+                    const openReview = (
+                      kind: ReaderReviewKind,
+                      loadSourcePage: ReviewPageLoader,
+                    ) => {
+                      setReviewState({
+                        requestId: ++reviewSequence.current,
+                        uri: '',
+                        kind,
+                        paraIndex: kind === 'para' ? paraIndex : null,
+                        paraData: null,
+                        bubbleCount: reviewBubbleCount(uri),
+                        loadSourcePage,
+                      });
+                    };
+                    const isActive = (controller: AbortController) =>
                       !controller.signal.aborted &&
                       imageActionAbortRef.current === controller &&
                       (sessionRef.current?.chapters[chapterIndexRef.current]?.id ?? null) ===
                         startChapterId;
-                    const handledActions = new Set<string>();
-                    const dispatchAction = (action: LegadoJsAction) => {
-                      if (!isImageActionActive()) {
-                        return;
-                      }
-
-                      const actionKey =
-                        action.type === 'searchBook'
-                          ? `searchBook:${action.key}:${action.searchScope}`
-                          : action.type;
-
-                      if (handledActions.has(actionKey)) {
-                        return;
-                      }
-
-                      handledActions.add(actionKey);
-                      dispatchReaderSourceActionRef.current(action, startChapterId);
+                    const run = (controller: AbortController) => {
+                      imageActionAbortRef.current = controller;
+                      return runReaderImageAction({
+                        sourceId,
+                        src: actionSrc,
+                        book,
+                        chapter: chapter ?? undefined,
+                        action,
+                        reviewIcon: info.reviewIcon,
+                        inReviewPanel: initialKind !== null,
+                        signal: controller.signal,
+                        isActive: () => isActive(controller),
+                        onSourceAction: (item) =>
+                          dispatchReaderSourceActionRef.current(item, startChapterId),
+                      });
                     };
 
-                    // 解释器在最终轮集中提交提示和跳转。连续弹原生 Alert 会阻挡 iOS 呈现网页。
-                    const notices: string[] = [];
-                    void runSourceImageAction({
-                      sourceId,
-                      src: actionSrc,
-                      book,
-                      chapter: chapter ?? undefined,
-                      hooks: {
-                        signal: controller.signal,
-                        onToast: (message) => {
-                          const text = message.trim();
-                          if (text && isImageActionActive()) notices.push(text);
-                        },
-                        onOpenUrl: (url, title, html, options) => {
-                          if (!isImageActionActive()) return;
-                          openSourceBrowserPage(
-                            url,
-                            title,
-                            html,
-                            {
-                              ...options,
-                              notice: notices.at(-1),
-                            },
-                            controller.signal,
-                          );
-                          notices.length = 0;
-                        },
-                        onSourceAction: dispatchAction,
-                      },
-                    })
-                      .then((result) => {
-                        if (!isImageActionActive()) {
-                          if (imageActionAbortRef.current === controller) {
-                            imageActionAbortRef.current = null;
-                          }
+                    // 已知段评先呈现原生抽屉，等抽屉出现后再运行书源脚本。
+                    if (initialKind) {
+                      openReview(initialKind, run);
+                      return;
+                    }
 
-                          return;
-                        }
-
-                        // 宿主动作可能已由 onSourceAction 即时分发，这里按去重后的清单再兜底处理一次
-                        result.actions.forEach(dispatchAction);
-
-                        // 非阻塞弹层可能仍在队列中，保留 signal 到下一次点击、切章或离页。
-                        if (result.ok && !result.cancelled && notices.length) {
-                          Alert.alert('提示', notices.join('\n'));
-                        }
-
-                        if (!result.ok) {
-                          logger.warn(
-                            '[reader] 图片点击脚本执行失败：',
-                            result.error ?? '未知错误',
-                          );
-                          Alert.alert('图片操作失败', result.error ?? '书源脚本执行失败', [
-                            { text: '查看图片', onPress: () => setViewerImage(viewerPayload) },
-                            { text: '关闭', style: 'cancel' },
-                          ]);
-                        }
+                    // 其他图片照常执行。只有回调标题能识别为评论时才打开抽屉，复用这次结果。
+                    const controller = new AbortController();
+                    void run(controller)
+                      .then((page) => {
+                        if (page && isActive(controller)) openReview(page.kind, async () => page);
                       })
                       .catch((error) => {
-                        const stillActive = isImageActionActive();
-
-                        if (imageActionAbortRef.current === controller) {
-                          imageActionAbortRef.current = null;
-                        }
-
-                        if (!stillActive) {
-                          return;
-                        }
-
+                        if (!isActive(controller)) return;
+                        imageActionAbortRef.current = null;
                         logger.warn('[reader] 图片点击脚本执行失败：', getErrorMessage(error));
                         Alert.alert('图片操作失败', getErrorMessage(error), [
                           { text: '查看图片', onPress: () => setViewerImage(viewerPayload) },
@@ -5885,11 +5866,9 @@ function ReaderContent({
 
         {reviewState ? (
           <ChapterCommentsPanel
-            key={`${reviewState.kind}:${reviewState.uri}:${reviewState.paraIndex ?? ''}:${currentChapter?.id ?? ''}`}
-            uri={reviewState.uri}
-            kind={reviewState.kind}
-            paraIndex={reviewState.paraIndex}
-            paraData={reviewState.paraData}
+            key={reviewState.requestId}
+            {...reviewState}
+            summary={activeReviewSummary}
             sourceId={session?.book.format === 'online' ? session.book.sourceId : null}
             bookTitle={session?.book.title ?? null}
             bookAuthor={session?.book.author ?? null}
@@ -5897,7 +5876,7 @@ function ReaderContent({
             chapterTitle={currentChapter?.title ?? null}
             chapterUrl={currentChapter?.url ?? null}
             chapterIndex={currentChapter?.index ?? null}
-            onClose={() => setReviewState(null)}
+            onClose={() => setReviewState((current) => (current === reviewState ? null : current))}
           />
         ) : null}
 

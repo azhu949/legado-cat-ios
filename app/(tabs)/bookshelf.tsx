@@ -1,7 +1,6 @@
-import * as DocumentPicker from 'expo-document-picker';
 import { useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -46,6 +45,7 @@ import {
   ContinueReadingCard,
 } from '@/features/bookshelf/components/ContinueReadingCard';
 import { useBookshelfData } from '@/features/bookshelf/hooks/useBookshelfData';
+import { useLocalBookImport } from '@/features/local-books/useLocalBookImport';
 import { useStartupTabReady } from '@/hooks/useStartupSplash';
 import { moveBooksToGroup } from '@/services/bookGroups';
 import { deleteBooks, setBookFavorite } from '@/services/bookshelf';
@@ -54,11 +54,8 @@ import {
   MAX_BATCH_EXPORT_TOTAL_BYTES,
   exportBooksZip,
 } from '@/services/bookExport';
-import { importEpubFile } from '@/services/epubImport';
 import { checkBookshelfUpdates } from '@/services/onlineBook';
-import { importTxtFile } from '@/services/txtImport';
 import { BOOKSHELF_GROUP_ALL, useBookshelfStore } from '@/stores/bookshelfStore';
-import { useTxtTocRulesStore } from '@/stores/txtTocRulesStore';
 import { useBookshelfUpdateStore } from '@/stores/bookshelfUpdateStore';
 import { useThemeStore } from '@/stores/themeStore';
 import { useAppTheme } from '@/theme';
@@ -97,7 +94,6 @@ export default function BookshelfScreen() {
   const setFavoriteOnly = useBookshelfStore((state) => state.setFavoriteOnly);
 
   const [searchOpen, setSearchOpen] = useState(false);
-  const [importing, setImporting] = useState(false);
   /** 批量管理：选择模式下点击书籍切换选中，不再进入阅读 */
   const [selecting, setSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -219,75 +215,10 @@ export default function BookshelfScreen() {
     setSearchOpen(true);
   };
 
-  const handleImport = useCallback(async () => {
-    if (importing) {
-      return;
-    }
-
-    try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: '*/*',
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
-
-      if (result.canceled) {
-        return;
-      }
-
-      const asset = result.assets[0];
-
-      if (!asset) {
-        return;
-      }
-
-      const lowerName = asset.name.toLowerCase();
-      const isEpub = lowerName.endsWith('.epub');
-
-      if (!isEpub && !lowerName.endsWith('.txt')) {
-        Alert.alert('暂不支持该格式', '当前支持导入 TXT 与 EPUB 文件。');
-        return;
-      }
-
-      setImporting(true);
-
-      let message: string;
-
-      if (isEpub) {
-        const imported = await importEpubFile({
-          uri: asset.uri,
-          name: asset.name,
-          size: asset.size,
-        });
-
-        message = `《${imported.title}》${imported.author ? ` · ${imported.author}` : ''}\n${imported.chapterCount} 章 · ${imported.characterCount} 字 · EPUB`;
-      } else {
-        await useTxtTocRulesStore.getState().load();
-
-        const imported = await importTxtFile(
-          {
-            uri: asset.uri,
-            name: asset.name,
-            size: asset.size,
-          },
-          { rules: useTxtTocRulesStore.getState().rules },
-        );
-
-        message = `《${imported.title}》\n${imported.chapterCount} 章 · ${imported.characterCount} 字 · ${imported.encoding}`;
-      }
-
-      setKeyword('');
-      setActiveGroup(BOOKSHELF_GROUP_ALL);
-      setFavoriteOnly(false);
-      await reload();
-
-      Alert.alert('导入成功', message);
-    } catch (importError) {
-      Alert.alert('导入失败', getErrorMessage(importError));
-    } finally {
-      setImporting(false);
-    }
-  }, [importing, reload, setActiveGroup, setFavoriteOnly, setKeyword]);
+  const { importing, handleImport } = useLocalBookImport(async () => {
+    clearFilters();
+    await reload();
+  });
 
   const contentWidth =
     Math.min(width, theme.layout.maxContentWidth) - theme.layout.screenPadding * 2;

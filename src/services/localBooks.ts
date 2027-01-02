@@ -4,7 +4,6 @@ import { createRepositories, getDatabase } from '@/database';
 import type { Book, BookWithProgress, Chapter } from '@/domain';
 import { originalFileNameFromPath } from '@/features/local-books/sourceFile';
 import { detectTextEncoding } from '@/features/local-books/txt/decoding';
-import { loadBookshelf } from '@/services/bookshelf';
 import { toAppError } from '@/utils/errors';
 
 /**
@@ -23,7 +22,7 @@ const MAX_ENCODING_CACHE_ENTRIES = 100;
 const encodingCache = new Map<string, string | null>();
 
 export function isLocalBookFormat(format: Book['format']): boolean {
-  return format === 'txt' || format === 'epub';
+  return LOCAL_BOOK_FORMATS.includes(format);
 }
 
 export interface LocalBookFileMeta {
@@ -45,7 +44,6 @@ export interface LocalBookDetails {
 export interface LocalBookListItem {
   book: BookWithProgress;
   fileName: string | null;
-  fileSize: number | null;
 }
 
 interface LocalFileStat {
@@ -53,7 +51,7 @@ interface LocalFileStat {
   size: number | null;
 }
 
-function readLocalFileStat(localPath: string | null): LocalFileStat {
+export function readLocalFileStat(localPath: string | null): LocalFileStat {
   if (!localPath) {
     return { available: false, size: null };
   }
@@ -182,21 +180,16 @@ export async function loadLocalBookDetails(book: Book): Promise<LocalBookDetails
   }
 }
 
-/** 本地书籍列表：在书架数据上附加原文件名与文件大小 */
+/** 只查正式导入的书，不受书架默认条数限制。文件状态留给可见行按需读取。 */
 export async function loadLocalBookList(): Promise<LocalBookListItem[]> {
   try {
-    const { books } = await loadBookshelf();
-
-    return books
-      .filter((book) => isLocalBookFormat(book.format))
-      .map((book) => {
-        const stat = readLocalFileStat(book.localPath);
-        return {
-          book,
-          fileName: originalFileNameFromPath(book.localPath),
-          fileSize: stat.size,
-        };
-      });
+    const db = await getDatabase();
+    const books = await createRepositories(db).books.listWithProgress({
+      formats: LOCAL_BOOK_FORMATS,
+      sortKey: 'addedAt',
+      limit: -1,
+    });
+    return books.map((book) => ({ book, fileName: originalFileNameFromPath(book.localPath) }));
   } catch (error) {
     throw toAppError(error, 'DATABASE_QUERY_FAILED', '读取本地书籍失败');
   }

@@ -1,12 +1,21 @@
 import { Stack, useFocusEffect } from 'expo-router';
-import { SymbolView } from 'expo-symbols';
-import { useCallback, useMemo, useState, type ComponentProps } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, View } from 'react-native';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
-import { AppText, type TextColorRole } from '@/components/ui/AppText';
-import { AppButton } from '@/components/ui/AppButton';
-import { Card } from '@/components/ui/Card';
+import { AppText } from '@/components/ui/AppText';
 import { Screen } from '@/components/ui/Screen';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
+import { TextButton } from '@/components/ui/TextButton';
+import { DocumentCopyNotice, useDocumentCopy } from '@/features/profile/components/DocumentCopy';
+import { RuntimeLogRow } from '@/features/profile/components/RuntimeLogRow';
+import { logLabels, parseRuntimeLogs, type LogFilter } from '@/features/profile/runtimeLogs';
 import { exportDiagnosticReport } from '@/services/diagnostics';
 import { useAppTheme } from '@/theme';
 import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
@@ -17,57 +26,10 @@ import {
   RUNTIME_LOG_MAX_LINES,
   clearRuntimeLogs,
   readRuntimeLogs,
-  type RuntimeLogLevel,
 } from '@/utils/logger';
 
-const DISPLAY_ENTRY_LIMIT = 200;
-type SymbolName = ComponentProps<typeof SymbolView>['name'];
+const filters = ['ALL', 'ERROR', 'WARN', 'INFO'] as const;
 
-interface RuntimeLogEntry {
-  timestamp: string;
-  level: RuntimeLogLevel | null;
-  message: string;
-  detail: string;
-}
-
-const LOG_LINE_PATTERN = /^\[([^\]]+)\]\s+\[(INFO|WARN|ERROR)\]\s?(.*)$/;
-
-function parseRuntimeLogEntries(lines: string[]): RuntimeLogEntry[] {
-  const entries: RuntimeLogEntry[] = [];
-
-  for (const line of lines) {
-    const match = line.match(LOG_LINE_PATTERN);
-
-    if (match) {
-      entries.push({
-        timestamp: match[1],
-        level: match[2] as RuntimeLogLevel,
-        message: match[3],
-        detail: '',
-      });
-      continue;
-    }
-
-    const current = entries[entries.length - 1];
-    if (current) {
-      current.detail = current.detail ? `${current.detail}\n${line}` : line;
-    } else {
-      // 文件按行或字节裁剪，开头可能只剩上一条日志的堆栈。
-      entries.push({ timestamp: '', level: null, message: line, detail: '' });
-    }
-  }
-
-  return entries;
-}
-
-function getLevelTextColor(level: RuntimeLogEntry['level']): TextColorRole {
-  if (level === null) return 'secondaryLabel';
-  if (level === 'ERROR') return 'danger';
-  if (level === 'WARN') return 'warning';
-  return 'accent';
-}
-
-/** 运行日志与诊断导出。 */
 export default function DiagnosticsScreen() {
   return (
     <MainPageTheme accentOnFill>
@@ -79,430 +41,258 @@ export default function DiagnosticsScreen() {
 function DiagnosticsContent() {
   const theme = useAppTheme();
   const { colors, spacing } = theme;
-  const [lines, setLines] = useState<string[]>([]);
-  const [bytes, setBytes] = useState(0);
+  const { width, fontScale } = useWindowDimensions();
+  const { copyText, status } = useDocumentCopy();
+  const [logs, setLogs] = useState(() => ({ ...parseRuntimeLogs([]), bytes: 0 }));
+  const [filter, setFilter] = useState<LogFilter>('ALL');
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [clearing, setClearing] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [operation, setOperation] = useState<'clear' | 'export' | null>(null);
+  const request = useRef(0);
 
   const load = useCallback(async () => {
+    const current = ++request.current;
     setLoading(true);
-
     try {
-      const snapshot = await readRuntimeLogs();
-      setLines(snapshot.entries);
-      setBytes(snapshot.bytes);
-      setLoadError(null);
-    } catch (error) {
-      setLoadError(getErrorMessage(error));
+      const { entries, bytes } = await readRuntimeLogs();
+      if (current !== request.current) return;
+      setLogs({ ...parseRuntimeLogs(entries), bytes });
+      setExpanded(new Set());
+      setError(null);
+    } catch (cause) {
+      if (current === request.current) setError(getErrorMessage(cause));
     } finally {
-      setLoading(false);
+      if (current === request.current) setLoading(false);
     }
   }, []);
 
   useFocusEffect(
     useCallback(() => {
       void load();
+      return () => {
+        request.current++;
+      };
     }, [load]),
   );
 
-  const handleExport = async () => {
-    if (exporting || clearing) return;
+  const busy = operation !== null || loading;
+  const canClear = !busy && !error && logs.entries.length > 0;
 
-    setExporting(true);
+  const exportReport = async () => {
+    if (busy) return;
+    setOperation('export');
     try {
-      const result = await exportDiagnosticReport();
-      if (result === 'unavailable') {
-        Alert.alert('无法导出', '当前设备不支持系统分享');
+      if ((await exportDiagnosticReport()) === 'unavailable') {
+        Alert.alert('无法导出', '当前设备不支持系统分享。');
       }
-    } catch (error) {
-      Alert.alert('导出失败', getErrorMessage(error));
+    } catch (cause) {
+      Alert.alert('导出失败', getErrorMessage(cause));
     } finally {
-      setExporting(false);
+      setOperation(null);
     }
   };
 
   const clear = async () => {
-    setClearing(true);
+    if (!canClear) return;
+    setOperation('clear');
     try {
       await clearRuntimeLogs();
-      setLines([]);
-      setBytes(0);
-    } catch (error) {
-      Alert.alert('清空失败', getErrorMessage(error));
+      setFilter('ALL');
+      await load();
+    } catch (cause) {
+      Alert.alert('清空失败', getErrorMessage(cause));
     } finally {
-      setClearing(false);
+      setOperation(null);
     }
   };
 
-  const handleClear = () => {
-    if (clearing || exporting || lines.length === 0) return;
-
-    Alert.alert('清空运行日志', '将删除全部运行日志，已导出的文件不受影响，操作无法撤销。', [
+  const confirmClear = () => {
+    if (!canClear) return;
+    Alert.alert('清空全部运行日志？', '所有级别的记录都将删除，无法撤销。已导出的文件不受影响。', [
       { text: '取消', style: 'cancel' },
-      { text: '清空', style: 'destructive', onPress: () => void clear() },
+      { text: '清空全部', style: 'destructive', onPress: () => void clear() },
     ]);
   };
 
-  const allEntries = useMemo(() => parseRuntimeLogEntries(lines), [lines]);
-  const displayedEntries = useMemo(
-    () => allEntries.slice(-DISPLAY_ENTRY_LIMIT).reverse(),
-    [allEntries],
+  const toggle = useCallback((id: number) => {
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const entries = useMemo(
+    () =>
+      filter === 'ALL' ? logs.entries : logs.entries.filter((entry) => entry.level === filter),
+    [filter, logs.entries],
   );
-  const errorCount = allEntries.filter((entry) => entry.level === 'ERROR').length;
-  const warningCount = allEntries.filter((entry) => entry.level === 'WARN').length;
-  const isClearDisabled = clearing || exporting || lines.length === 0 || !!loadError;
+  const initialLoad = loading && !logs.entries.length;
+  const showCounts =
+    (Math.min(width, theme.layout.maxContentWidth) - theme.layout.screenPadding * 2) / fontScale >=
+    300;
+  const options = filters.map((value) => ({
+    value,
+    label:
+      showCounts && !initialLoad && !error
+        ? `${logLabels[value]} ${logs.counts[value]}`
+        : logLabels[value],
+  }));
+  const emptyFilter = logs.entries.length > 0 && !entries.length;
 
   return (
     <>
-      <Stack.Screen options={{ ...mainPageStackOptions(theme), title: '运行日志' }} />
-      <Screen
-        scroll
-        topInset={false}
-        contentStyle={{ gap: theme.layout.sectionGap, paddingTop: spacing.lg }}
-      >
-        <Card style={[styles.hero, { backgroundColor: colors.accentSoft }]}>
-          <View style={styles.heroHeader}>
-            <View
-              style={[
-                styles.heroIcon,
-                { backgroundColor: colors.surface, borderRadius: theme.radius.md },
-              ]}
-            >
-              <SymbolView name="doc.text.fill" size={24} tintColor={colors.accent} />
-            </View>
-            <View style={{ flex: 1, gap: spacing.xxs }}>
-              <AppText variant="title2" accessibilityRole="header">
-                运行日志
-              </AppText>
-              <AppText variant="subheadline" color="secondaryLabel">
-                记录应用运行状态，便于定位问题
-              </AppText>
-            </View>
+      <Stack.Screen
+        options={{ ...mainPageStackOptions(theme), title: '运行日志', headerShadowVisible: false }}
+      />
+      <Stack.Toolbar placement="right">
+        <Stack.Toolbar.Menu icon="ellipsis.circle" accessibilityLabel="日志操作" disabled={busy}>
+          <Stack.Toolbar.MenuAction
+            icon="square.and.arrow.up"
+            subtitle="含全部日志、设备信息和设置摘要"
+            onPress={exportReport}
+          >
+            导出完整诊断报告
+          </Stack.Toolbar.MenuAction>
+          <Stack.Toolbar.MenuAction
+            icon="trash"
+            destructive
+            disabled={!canClear}
+            onPress={confirmClear}
+          >
+            清空全部日志
+          </Stack.Toolbar.MenuAction>
+        </Stack.Toolbar.Menu>
+      </Stack.Toolbar>
+
+      <Screen topInset={false}>
+        <SegmentedControl<LogFilter>
+          label="日志级别"
+          options={options}
+          value={filter}
+          onChange={setFilter}
+          disabled={initialLoad || !!error || operation === 'clear'}
+          style={{ marginVertical: spacing.md }}
+        />
+        {operation ? (
+          <View style={[styles.progress, { gap: spacing.sm, paddingBottom: spacing.md }]}>
+            <ActivityIndicator color={colors.accent} />
+            <AppText variant="footnote" color="secondaryLabel">
+              {operation === 'clear' ? '正在清空日志' : '正在导出诊断报告'}
+            </AppText>
           </View>
-          <AppText variant="footnote" color="secondaryLabel">
-            最多保留 {RUNTIME_LOG_MAX_LINES} 行日志，超出后会自动移除较早内容。
-          </AppText>
-        </Card>
+        ) : null}
 
-        <View style={{ gap: spacing.sm }}>
-          <SectionHeading title="诊断工具" subtitle="导出报告或清理本机记录" />
-          <Card padded={false} style={{ backgroundColor: colors.surfaceElevated }}>
-            <ActionRow
-              icon="square.and.arrow.up"
-              title={exporting ? '正在导出诊断报告' : '导出诊断报告'}
-              subtitle="包含近期日志、系统信息和存储概览"
-              busy={exporting}
-              disabled={exporting || clearing}
-              onPress={() => void handleExport()}
-            />
-            <Divider />
-            <ActionRow
-              icon="trash"
-              title={clearing ? '正在清空日志' : '清空运行日志'}
-              subtitle={
-                lines.length > 0 ? '删除全部记录，已导出的文件不受影响' : '当前没有可清除的记录'
-              }
-              destructive
-              busy={clearing}
-              disabled={isClearDisabled}
-              onPress={handleClear}
-            />
-          </Card>
-        </View>
-
-        <View style={{ gap: spacing.sm }}>
-          <SectionHeading title="运行概览" subtitle="当前日志文件的基本信息" />
-          <Card style={{ backgroundColor: colors.surfaceElevated, gap: spacing.lg }}>
-            <View style={styles.statsRow}>
-              <Stat label="记录条数" value={`${allEntries.length}`} />
-              <Stat label="占用空间" value={formatFileSize(bytes)} />
-            </View>
-            <Divider />
-            <View style={styles.statsRow}>
-              <Stat label="异常" value={`${errorCount}`} color="danger" />
-              <Stat label="警告" value={`${warningCount}`} color="warning" />
-            </View>
-            {allEntries.length > DISPLAY_ENTRY_LIMIT ? (
-              <AppText variant="footnote" color="secondaryLabel">
-                当前仅显示最近 {DISPLAY_ENTRY_LIMIT} 条，诊断报告仍包含完整日志。
-              </AppText>
-            ) : null}
-          </Card>
-        </View>
-
-        <View style={{ gap: spacing.sm }}>
-          <SectionHeading
-            title="最近记录"
-            subtitle={
-              lines.length > 0
-                ? '点击并选择文本可以复制日志内容'
-                : '应用产生运行信息后，会在这里显示'
+        {initialLoad || error ? (
+          <View style={[styles.state, { gap: spacing.md }]}>
+            {loading ? (
+              <ActivityIndicator color={colors.accent} accessibilityLabel="正在读取日志" />
+            ) : (
+              <>
+                <AppText variant="headline">日志读取失败</AppText>
+                <AppText variant="callout" color="secondaryLabel">
+                  {error}
+                </AppText>
+                <TextButton label="重试" onPress={load} fullWidth />
+              </>
+            )}
+          </View>
+        ) : (
+          <FlatList
+            key={filter}
+            data={entries}
+            extraData={expanded}
+            keyExtractor={(entry) => `${entry.id}-${entry.timestamp}`}
+            initialNumToRender={8}
+            maxToRenderPerBatch={6}
+            windowSize={7}
+            contentInsetAdjustmentBehavior="never"
+            contentContainerStyle={{ paddingBottom: spacing.huge }}
+            refreshing={loading && !operation}
+            onRefresh={() => {
+              if (!busy) void load();
+            }}
+            ListHeaderComponent={
+              <View style={{ gap: spacing.sm, paddingVertical: spacing.lg }}>
+                <View style={[styles.summary, { gap: spacing.sm }]}>
+                  <AppText variant="title3" accessibilityRole="header" style={styles.heading}>
+                    {filter === 'ALL' ? '最近记录' : `${logLabels[filter]}记录`}
+                  </AppText>
+                  <AppText variant="footnote" color="secondaryLabel">
+                    {filter === 'ALL'
+                      ? `共 ${entries.length} 条 · ${formatFileSize(logs.bytes)}`
+                      : `${entries.length} 条匹配 · 共 ${logs.counts.ALL} 条`}
+                  </AppText>
+                </View>
+                {!showCounts ? (
+                  <AppText variant="footnote" color="secondaryLabel">
+                    {`异常 ${logs.counts.ERROR} · 警告 ${logs.counts.WARN} · 信息 ${logs.counts.INFO}`}
+                  </AppText>
+                ) : null}
+                {entries.length ? (
+                  <AppText variant="footnote" color="secondaryLabel">
+                    长按正文选取文字，长文请先展开。点右侧图标可复制整条记录和详情。
+                  </AppText>
+                ) : null}
+              </View>
+            }
+            renderItem={({ item }) => (
+              <RuntimeLogRow
+                entry={item}
+                expanded={expanded.has(item.id)}
+                onToggle={toggle}
+                onCopy={copyText}
+              />
+            )}
+            ListEmptyComponent={
+              <View style={[styles.state, { gap: spacing.md }]}>
+                <AppText variant="headline">
+                  {emptyFilter ? `暂无${logLabels[filter]}记录` : '暂无运行日志'}
+                </AppText>
+                {emptyFilter ? (
+                  <TextButton label="查看全部" onPress={() => setFilter('ALL')} fullWidth />
+                ) : (
+                  <AppText variant="callout" color="secondaryLabel">
+                    有新记录后，下拉即可刷新。
+                  </AppText>
+                )}
+              </View>
+            }
+            ListFooterComponent={
+              <View
+                style={{
+                  borderTopWidth: theme.layout.hairline,
+                  borderTopColor: colors.separator,
+                  paddingTop: spacing.lg,
+                  gap: spacing.sm,
+                }}
+              >
+                <AppText variant="footnote" color="secondaryLabel">
+                  {`logs/readflow.log 最多保留 ${RUNTIME_LOG_MAX_LINES} 行或 ${formatFileSize(RUNTIME_LOG_MAX_BYTES)}，超出后移除较早的记录。`}
+                </AppText>
+                <AppText variant="footnote" color="secondaryLabel">
+                  诊断报告包含全部日志、系统信息和存储概览。分享前请检查敏感信息。
+                </AppText>
+              </View>
             }
           />
-          {loading ? (
-            <Card style={[styles.stateCard, { backgroundColor: colors.surfaceElevated }]}>
-              <ActivityIndicator color={colors.accent} />
-              <AppText variant="subheadline" color="secondaryLabel">
-                正在读取日志
-              </AppText>
-            </Card>
-          ) : loadError ? (
-            <Card style={[styles.stateCard, { backgroundColor: colors.surfaceElevated }]}>
-              <SymbolView
-                name="exclamationmark.triangle.fill"
-                size={24}
-                tintColor={colors.danger}
-              />
-              <AppText variant="subheadline" color="danger" style={{ textAlign: 'center' }}>
-                {`日志读取失败\n${loadError}`}
-              </AppText>
-              <AppButton label="重试" variant="secondary" onPress={() => void load()} />
-            </Card>
-          ) : lines.length === 0 ? (
-            <Card style={[styles.stateCard, { backgroundColor: colors.surfaceElevated }]}>
-              <SymbolView name="doc.text" size={24} tintColor={colors.tertiaryLabel} />
-              <AppText variant="headline">暂无运行日志</AppText>
-              <AppText variant="footnote" color="secondaryLabel" style={{ textAlign: 'center' }}>
-                日志会在应用发生运行事件后自动记录。
-              </AppText>
-            </Card>
-          ) : (
-            <Card padded={false} style={{ backgroundColor: colors.surfaceElevated }}>
-              {displayedEntries.map((entry, index) => (
-                <LogRow
-                  key={`${entry.timestamp}-${index}`}
-                  entry={entry}
-                  last={index === displayedEntries.length - 1}
-                />
-              ))}
-            </Card>
-          )}
-        </View>
-
-        <AppText variant="footnote" color="secondaryLabel" style={styles.footerNote}>
-          {`日志文件位于文档目录 logs/readflow.log，大小上限为 ${formatFileSize(RUNTIME_LOG_MAX_BYTES)}。`}
-        </AppText>
+        )}
+        <DocumentCopyNotice status={status} />
       </Screen>
     </>
   );
 }
 
-function SectionHeading({ title, subtitle }: { title: string; subtitle: string }) {
-  const theme = useAppTheme();
-
-  return (
-    <View style={{ gap: theme.spacing.xxs, paddingHorizontal: theme.spacing.xs }}>
-      <AppText variant="title3" accessibilityRole="header">
-        {title}
-      </AppText>
-      <AppText variant="footnote" color="secondaryLabel">
-        {subtitle}
-      </AppText>
-    </View>
-  );
-}
-
-function ActionRow({
-  icon,
-  title,
-  subtitle,
-  destructive = false,
-  busy = false,
-  disabled = false,
-  onPress,
-}: {
-  icon: SymbolName;
-  title: string;
-  subtitle: string;
-  destructive?: boolean;
-  busy?: boolean;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const theme = useAppTheme();
-  const color = destructive ? theme.colors.danger : theme.colors.accent;
-
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled, busy }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.actionRow,
-        { paddingHorizontal: theme.layout.cardPadding, paddingVertical: theme.spacing.md },
-        disabled ? styles.disabled : null,
-        pressed ? styles.pressed : null,
-      ]}
-    >
-      <View
-        style={[
-          styles.actionIcon,
-          { backgroundColor: destructive ? theme.colors.fill : theme.colors.accentSoft },
-        ]}
-      >
-        {busy ? (
-          <ActivityIndicator color={color} />
-        ) : (
-          <SymbolView name={icon} size={19} tintColor={color} />
-        )}
-      </View>
-      <View style={{ flex: 1, gap: theme.spacing.xxs }}>
-        <AppText variant="body" color={destructive ? 'danger' : 'label'}>
-          {title}
-        </AppText>
-        <AppText variant="footnote" color="secondaryLabel">
-          {subtitle}
-        </AppText>
-      </View>
-    </Pressable>
-  );
-}
-
-function Stat({
-  label,
-  value,
-  color = 'label',
-}: {
-  label: string;
-  value: string;
-  color?: TextColorRole;
-}) {
-  const theme = useAppTheme();
-
-  return (
-    <View style={{ flex: 1, gap: theme.spacing.xxs }}>
-      <AppText variant="footnote" color="secondaryLabel">
-        {label}
-      </AppText>
-      <AppText variant="title2" color={color} style={styles.statValue}>
-        {value}
-      </AppText>
-    </View>
-  );
-}
-
-function LogRow({ entry, last }: { entry: RuntimeLogEntry; last: boolean }) {
-  const theme = useAppTheme();
-  const levelColor = getLevelTextColor(entry.level);
-  const detail = entry.detail.trim();
-
-  return (
-    <View
-      style={{
-        paddingHorizontal: theme.layout.cardPadding,
-        paddingVertical: theme.spacing.md,
-        gap: theme.spacing.xs,
-        borderBottomWidth: last ? 0 : theme.layout.hairline,
-        borderBottomColor: theme.colors.separator,
-      }}
-    >
-      <View style={styles.logMeta}>
-        <View
-          style={[
-            styles.levelChip,
-            { borderColor: theme.colors[levelColor], backgroundColor: theme.colors.fill },
-          ]}
-        >
-          <AppText variant="caption2" color={levelColor} style={styles.levelLabel}>
-            {entry.level ?? '日志片段'}
-          </AppText>
-        </View>
-        <AppText variant="caption2" color="tertiaryLabel" selectable style={styles.timestamp}>
-          {entry.timestamp || '未标记时间'}
-        </AppText>
-      </View>
-      <AppText variant="callout" selectable>
-        {entry.message}
-      </AppText>
-      {detail ? (
-        <AppText variant="caption1" color="secondaryLabel" selectable style={styles.detail}>
-          {detail}
-        </AppText>
-      ) : null}
-    </View>
-  );
-}
-
-function Divider() {
-  const theme = useAppTheme();
-  return (
-    <View style={{ height: theme.layout.hairline, backgroundColor: theme.colors.separator }} />
-  );
-}
-
 const styles = StyleSheet.create({
-  hero: {
-    gap: 16,
-  },
-  heroHeader: {
+  progress: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  summary: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16,
+    alignItems: 'baseline',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
   },
-  heroIcon: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionRow: {
-    minHeight: 72,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  actionIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: 16,
-  },
-  statValue: {
-    fontVariant: ['tabular-nums'],
-  },
-  stateCard: {
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 28,
-  },
-  logMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  levelChip: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  levelLabel: {
-    fontWeight: '600',
-    letterSpacing: 0.4,
-  },
-  timestamp: {
-    fontVariant: ['tabular-nums'],
-    fontFamily: 'Menlo',
-  },
-  detail: {
-    fontFamily: 'Menlo',
-  },
-  footerNote: {
-    paddingHorizontal: 4,
-    paddingBottom: 4,
-  },
-  disabled: {
-    opacity: 0.45,
-  },
-  pressed: {
-    opacity: 0.65,
-  },
+  heading: { fontFamily: 'Songti SC', fontWeight: '700', letterSpacing: 0.6 },
+  state: { alignItems: 'center', paddingVertical: 32 },
 });

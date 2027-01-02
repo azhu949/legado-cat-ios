@@ -785,12 +785,12 @@ function createScriptMemoryRound(source?: string) {
       entries.set(key, entry);
       return entry.value;
     },
-    put(name: string, value: unknown): void {
+    put(name: string, value: unknown): boolean {
       const key = prefix + name;
       remove(key);
-      if (value === null || value === undefined) return;
+      if (value === null || value === undefined) return false;
       const text = localValueText(value);
-      if (text === null || key.length + text.length > SCRIPT_MEMORY_CACHE_MAX_CHARS) return;
+      if (text === null || key.length + text.length > SCRIPT_MEMORY_CACHE_MAX_CHARS) return false;
 
       const entries = edit();
       const size = key.length + text.length;
@@ -798,6 +798,7 @@ function createScriptMemoryRound(source?: string) {
       if (typeof value === 'object') (mutable ??= new Set()).add(key);
       chars += size;
       evict(entries);
+      return true;
     },
     delete(name: string): void {
       remove(prefix + name);
@@ -5463,17 +5464,25 @@ function createHostObjects(
         }
       }
 
+      const localKey = timedCacheKey(name);
       if (deadline > 0) {
         // 对照参考：带过期时间的项不进内存缓存
         memoryCache.delete(name);
+        writeLocal(state, options, localKey, JSON.stringify({ v: text, d: deadline }));
+        return;
       }
 
-      writeLocal(state, options, timedCacheKey(name), JSON.stringify({ v: text, d: deadline }));
-
-      if (deadline === 0) {
-        // saveTime<=0 不设 deadline，对照参考同时写内存缓存（put 后 getFromMemory 可读）
-        memoryCache.put(name, text);
+      // 大网页只保留在有容量限制的内存缓存里。清掉旧副本，避免内存淘汰后读回旧值。
+      const cached = memoryCache.put(name, text);
+      const entry =
+        cached && text.length > LOCALS_VALUE_MAX_CHARS
+          ? null
+          : JSON.stringify({ v: text, d: deadline });
+      if (entry === null || (cached && entry.length > LOCALS_VALUE_MAX_CHARS)) {
+        deleteLocal(state, localKey);
+        return;
       }
+      writeLocal(state, options, localKey, entry);
     },
     delete: (key: unknown) => {
       const name = String(key);

@@ -1,239 +1,134 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Alert, Linking, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { Alert, Linking, StyleSheet, View } from 'react-native';
 
 import { AppButton } from '@/components/ui/AppButton';
 import { AppText } from '@/components/ui/AppText';
-import { Card } from '@/components/ui/Card';
 import { Screen } from '@/components/ui/Screen';
+import { Spinner } from '@/components/ui/Spinner';
+import { TextButton } from '@/components/ui/TextButton';
+import { UpdateHeader } from '@/features/profile/components/UpdateHeader';
+import { UpdateNotes } from '@/features/profile/components/UpdateNotes';
+import { UpdateVersionSheet } from '@/features/profile/components/UpdateVersionSheet';
+import { useAsyncResource } from '@/hooks/useAsyncResource';
 import {
   APP_VERSION,
   fetchAppUpdateNotes,
   fetchAppUpdateVersions,
   getReleasePageUrl,
-  type AppUpdateNotes,
-  type AppUpdateVersion,
 } from '@/services/appUpdate';
-import { getErrorMessage } from '@/utils/errors';
 import { useAppTheme } from '@/theme';
 import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 
-interface UpdateLoadState {
-  version: string;
-  attempt: number;
-  notes: AppUpdateNotes | null;
-  error: string | null;
-}
-
-interface HistoryLoadState {
-  attempt: number;
-  versions: readonly AppUpdateVersion[];
-  error: string | null;
-}
-
 export default function AboutUpdateScreen() {
+  const { version } = useLocalSearchParams<{ version?: string | string[] }>();
+  const initialVersion = (Array.isArray(version) ? version[0] : version) || APP_VERSION;
   return (
-    <MainPageTheme>
-      <AboutUpdateContent />
+    <MainPageTheme accentOnFill>
+      <AboutUpdateContent key={initialVersion} initialVersion={initialVersion} />
     </MainPageTheme>
   );
 }
 
-function AboutUpdateContent() {
+function AboutUpdateContent({ initialVersion }: { initialVersion: string }) {
   const theme = useAppTheme();
-  const { version: versionParam } = useLocalSearchParams<{ version?: string }>();
-  const version = Array.isArray(versionParam) ? versionParam[0] : versionParam;
-  const targetVersion = version || APP_VERSION;
-  const [manuallySelectedVersion, setManuallySelectedVersion] = useState<string | null>(null);
-  const selectedVersion = manuallySelectedVersion ?? targetVersion;
-  const [loadState, setLoadState] = useState<UpdateLoadState | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const [historyAttempt, setHistoryAttempt] = useState(0);
-  const [historyLoad, setHistoryLoad] = useState<HistoryLoadState>({
-    attempt: 0,
-    versions: [],
-    error: null,
-  });
+  const [selectedVersion, setSelectedVersion] = useState(initialVersion);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const loadNotes = useCallback(() => fetchAppUpdateNotes(selectedVersion), [selectedVersion]);
+  const { data: notes, error, retry } = useAsyncResource(loadNotes);
+  const history = useAsyncResource(fetchAppUpdateVersions);
+  const versions = history.data;
+  const hasVersions = versions && versions.length > 0;
+  const directoryMessage =
+    history.error?.code === 'NOT_FOUND' || versions?.length === 0
+      ? '暂无版本记录'
+      : '版本目录加载失败';
 
-  useEffect(() => {
-    let active = true;
-
-    void fetchAppUpdateNotes(selectedVersion)
-      .then((result) => {
-        if (active) setLoadState({ version: selectedVersion, attempt, notes: result, error: null });
-      })
-      .catch((reason: unknown) => {
-        if (active) {
-          setLoadState({
-            version: selectedVersion,
-            attempt,
-            notes: null,
-            error: getErrorMessage(reason),
-          });
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [attempt, selectedVersion]);
-
-  useEffect(() => {
-    let active = true;
-
-    void fetchAppUpdateVersions()
-      .then((versions) => {
-        if (active) setHistoryLoad({ attempt: historyAttempt, versions, error: null });
-      })
-      .catch((reason: unknown) => {
-        if (active) {
-          setHistoryLoad({ attempt: historyAttempt, versions: [], error: getErrorMessage(reason) });
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [historyAttempt]);
-
-  const currentLoad =
-    loadState !== null && loadState.version === selectedVersion && loadState.attempt === attempt
-      ? loadState
-      : null;
-  const notes = currentLoad?.notes ?? null;
-  const error = currentLoad?.error ?? null;
-
+  const { layout, spacing } = theme;
   const openReleasePage = () => {
     void Linking.openURL(getReleasePageUrl(selectedVersion)).catch(() => {
       Alert.alert('无法打开发布页', '请检查网络或稍后重试。');
     });
   };
 
-  const currentHistoryLoad =
-    historyLoad.attempt === historyAttempt
-      ? historyLoad
-      : { attempt: historyAttempt, versions: [], error: null };
-
   return (
     <>
       <Stack.Screen
-        options={{
-          title: notes ? `v${notes.version} 更新日志` : '更新日志',
-          ...mainPageStackOptions(theme),
-        }}
+        options={{ ...mainPageStackOptions(theme), title: '更新日志', headerShadowVisible: false }}
       />
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Menu
-          icon="list.bullet"
-          accessibilityLabel="版本目录"
-          disabled={!currentHistoryLoad.error && currentHistoryLoad.versions.length === 0}
+        <Stack.Toolbar.Button
+          tintColor={theme.colors.accent}
+          disabled={history.loading}
+          onPress={hasVersions ? () => setDirectoryOpen(true) : history.retry}
         >
-          {currentHistoryLoad.error ? (
-            <Stack.Toolbar.MenuAction
-              icon="arrow.clockwise"
-              onPress={() => setHistoryAttempt((value) => value + 1)}
-            >
-              重试读取版本目录
-            </Stack.Toolbar.MenuAction>
-          ) : (
-            currentHistoryLoad.versions.map((entry) => (
-              <Stack.Toolbar.MenuAction
-                key={entry.version}
-                icon={entry.version === selectedVersion ? 'checkmark' : undefined}
-                onPress={() => {
-                  if (entry.version === selectedVersion) return;
-                  setManuallySelectedVersion(entry.version);
-                  setAttempt(0);
-                }}
-              >
-                {[`v${entry.version}`, entry.date].filter(Boolean).join(' · ')}
-              </Stack.Toolbar.MenuAction>
-            ))
-          )}
-        </Stack.Toolbar.Menu>
+          {history.loading ? '目录加载中' : hasVersions ? '版本目录' : '重试目录'}
+        </Stack.Toolbar.Button>
       </Stack.Toolbar>
-      <Screen scroll topInset={false} contentStyle={{ gap: theme.layout.sectionGap }}>
-        {error ? (
-          <Card style={{ gap: theme.spacing.md }}>
-            <AppText variant="title2" accessibilityRole="header">
-              无法读取更新日志
-            </AppText>
-            <AppText selectable color="secondaryLabel">
-              {error}
-            </AppText>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
-              <AppButton label="重试" onPress={() => setAttempt((value) => value + 1)} />
-              <AppButton label="前往发布页" variant="secondary" onPress={openReleasePage} />
+      {hasVersions ? (
+        <UpdateVersionSheet
+          visible={directoryOpen}
+          versions={versions}
+          selectedVersion={selectedVersion}
+          onClose={() => setDirectoryOpen(false)}
+          onSelect={(version) => {
+            setDirectoryOpen(false);
+            setSelectedVersion(version);
+          }}
+        />
+      ) : null}
+      <Screen key={selectedVersion} scroll topInset={false} contentStyle={{ paddingHorizontal: 0 }}>
+        <UpdateHeader
+          version={selectedVersion}
+          date={notes?.date ?? versions?.find((entry) => entry.version === selectedVersion)?.date}
+          latestVersion={versions?.[0]?.version}
+        />
+        <View style={{ paddingHorizontal: layout.screenPadding }}>
+          {!history.loading && !hasVersions ? (
+            <TextButton
+              fullWidth
+              symbol="arrow.clockwise"
+              label={`${directoryMessage}，轻点重试`}
+              accessibilityLabel={`${directoryMessage}，重新读取版本目录`}
+              onPress={history.retry}
+            />
+          ) : null}
+          {error ? (
+            <View style={[styles.message, { gap: spacing.md, paddingVertical: spacing.xxxl }]}>
+              <AppText variant="title3" accessibilityRole="header">
+                无法读取更新日志
+              </AppText>
+              <AppText selectable color="secondaryLabel" style={styles.reason}>
+                {error.message}
+              </AppText>
+              <View style={[styles.actions, { gap: spacing.sm, marginTop: spacing.sm }]}>
+                <AppButton label="重试" onPress={retry} />
+                <AppButton label="前往发布页" variant="secondary" onPress={openReleasePage} />
+              </View>
             </View>
-          </Card>
-        ) : notes ? (
-          <>
-            <Card
-              style={{
-                gap: theme.spacing.sm,
-                backgroundColor: theme.colors.accentSoft,
-              }}
-            >
-              <AppText variant="title2" accessibilityRole="header">
-                {`v${notes.version} 更新日志`}
+          ) : notes ? (
+            <UpdateNotes notes={notes} onOpenRelease={openReleasePage} />
+          ) : (
+            <View style={[styles.actions, { gap: spacing.sm, paddingVertical: spacing.xxxl }]}>
+              <Spinner size="small" />
+              <AppText variant="callout" color="secondaryLabel">
+                正在读取更新日志
               </AppText>
-              <AppText variant="footnote" color="secondaryLabel">
-                {[
-                  notes.date,
-                  notes.source === 'fallback' ? '通过内置回退地址获取' : 'GitHub CHANGELOG.md',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </AppText>
-            </Card>
-
-            {notes.sections.length > 0 ? (
-              notes.sections.map(({ title, items }) => (
-                <Card
-                  key={title}
-                  style={{
-                    gap: theme.spacing.md,
-                    borderLeftWidth: 3,
-                    borderLeftColor: theme.colors.accent,
-                  }}
-                >
-                  <AppText variant="headline" accessibilityRole="header">
-                    {title}
-                  </AppText>
-                  {items.length > 0 ? (
-                    items.map((item) => (
-                      <View key={item} style={{ flexDirection: 'row', gap: theme.spacing.sm }}>
-                        <AppText variant="body" color="accent" accessible={false}>
-                          {'•'}
-                        </AppText>
-                        <AppText
-                          selectable
-                          style={{ flex: 1, lineHeight: theme.typography.body.lineHeight }}
-                        >
-                          {item}
-                        </AppText>
-                      </View>
-                    ))
-                  ) : (
-                    <AppText color="secondaryLabel">无</AppText>
-                  )}
-                </Card>
-              ))
-            ) : (
-              <Card>
-                <AppText color="secondaryLabel">此版本没有提供更新日志。</AppText>
-              </Card>
-            )}
-          </>
-        ) : (
-          <Card style={{ gap: theme.spacing.md }}>
-            <AppText variant="title2" accessibilityRole="header">
-              正在读取更新日志
-            </AppText>
-            <AppText color="secondaryLabel">正在从 GitHub CHANGELOG.md 获取内容。</AppText>
-          </Card>
-        )}
+            </View>
+          )}
+        </View>
       </Screen>
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  message: { alignItems: 'center' },
+  reason: { textAlign: 'center' },
+  actions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});
