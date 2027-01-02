@@ -40,7 +40,6 @@ interface ReaderToolbarsProps {
   reduceMotion: boolean;
   maxHeight: number;
   settings: Omit<ComponentProps<typeof ReaderSettingsPanel>, 'reduceMotion' | 'active'>;
-  audio: ReactNode;
   progress: ReactNode;
   toolbar: ReactNode;
   onProgressHeightChange: (height: number) => void;
@@ -68,7 +67,6 @@ export function ReaderToolbars({
   reduceMotion,
   maxHeight,
   settings,
-  audio,
   progress,
   toolbar,
   onProgressHeightChange,
@@ -155,10 +153,9 @@ export function ReaderToolbars({
             <View
               collapsable={false}
               onLayout={(event) => setHeaderHeight(event.nativeEvent.layout.height)}
-              style={sideInsets}
+              style={[sideInsets, styles.header]}
             >
               <ReaderToolbarDivider color={settings.palette.separator} />
-              <View style={styles.header}>{audio}</View>
             </View>
           </RNHostView>
           <ZStack modifiers={[opacity(settingsVisible ? 1 : 0)]}>
@@ -232,7 +229,7 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   header: {
-    paddingTop: 6,
+    paddingBottom: 6,
   },
   progress: {
     paddingHorizontal: 18,

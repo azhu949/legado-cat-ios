@@ -1,4 +1,4 @@
-import { BookOpen, BookPlus, List } from 'lucide-react-native';
+import { BookOpen, BookPlus, Headphones, List } from 'lucide-react-native';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -6,6 +6,7 @@ import { AppText } from '@/components/ui/AppText';
 import { useAppTheme } from '@/theme';
 
 interface Props {
+  audio?: boolean;
   label: string;
   onRead: () => void;
   disabled?: boolean;
@@ -20,10 +21,11 @@ interface Props {
 }
 
 /** 未入架时保留独立加架操作，入架后同一位置打开目录。 */
-export function BookDetailActionBar({ label, onRead, disabled, busy, secondary }: Props) {
+export function BookDetailActionBar({ audio, label, onRead, disabled, busy, secondary }: Props) {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const Icon = secondary?.kind === 'shelf' ? BookPlus : List;
+  const ActionIcon = audio ? Headphones : BookOpen;
   const inactive = !!(disabled || busy);
   const secondaryInactive = !!(secondary?.disabled || secondary?.busy);
 
@@ -73,7 +75,7 @@ export function BookDetailActionBar({ label, onRead, disabled, busy, secondary }
         {busy ? (
           <ActivityIndicator color={colors.onAccent} />
         ) : (
-          <BookOpen size={20} color={colors.onAccent} />
+          <ActionIcon size={20} color={colors.onAccent} />
         )}
         <AppText
           variant="button"

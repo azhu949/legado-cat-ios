@@ -97,16 +97,22 @@ export function splitBookKind(value: string | null | undefined): string[] {
   return labels;
 }
 
-/** 分类规则可能同时返回状态和日期，仅隐藏已在别处展示的相同值。 */
+/** 过滤重复的状态和日期。听书隐藏通用类型标签，保留「科幻小说」等具体题材。 */
 export function displayBookKind(
   kind?: string | null,
   status?: string | null,
   time?: string | null,
+  audio = false,
 ) {
-  if (!kind || (!status && !time)) return kind;
+  if (!kind || (!status && !time && !audio)) return kind;
   const otherFields = new Set([status, time, time?.split(/[ T]/)[0]]);
+  if (audio) {
+    otherFields.add('小说');
+    otherFields.add('听书');
+    otherFields.add('有声书');
+  }
   return joinBookKind(
-    splitBookKind(kind).map((label) =>
+    splitBookKind(audio ? kind.replace(/，/g, ',') : kind).map((label) =>
       label
         .split('·')
         .filter((part) => !otherFields.has(part.trim()))

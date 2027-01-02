@@ -7,11 +7,9 @@ import {
 } from '@/database';
 import { hostOfUrl, jarCookieFor } from '@/engine/legado-js/interpreter';
 import { captureChapterTheme, isCurrentChapterTheme } from '@/engine/legado-js/readBookConfig';
-import {
-  fallbackBookType,
-  sourceUsesChapterTheme,
-  validateLegadoBookType,
-} from '@/engine/source/legadoConfig';
+import { resolveShelfBook } from './onlineBookType';
+import { sourceUsesChapterTheme } from '@/engine/source/legadoConfig';
+import { isCatalogAudioUrl } from '@/engine/source/legadoMediaSource';
 import type { LegadoChapterUpdate, LegadoJsAction } from '@/engine/legado-js/types';
 import {
   resolveSourceHeaders,
@@ -20,6 +18,7 @@ import {
 } from '@/engine/source/legadoHeader';
 import {
   normalizeScrollRatio,
+  readingProgressPercent,
   type Book,
   type Bookmark,
   type Chapter,
@@ -91,10 +90,7 @@ export async function loadBookDetail(bookId: string): Promise<BookDetailData> {
       ]);
 
       return {
-        book:
-          book.format === 'online' && !validateLegadoBookType(book.sourceType)
-            ? { ...book, sourceType: fallbackBookType(source?.rawConfig) }
-            : book,
+        book: await resolveShelfBook(repositories, book, chapters[0]?.url ?? null),
         chapterThemeFingerprint,
         chapters,
         progress,
@@ -202,6 +198,10 @@ export async function loadChapterContent(input: LoadChapterInput): Promise<strin
 
     // 手动编辑过的章节即使强制刷新也保留手改内容，需要先恢复原文
     if (record?.editedByUser) return cached;
+    // 目录里的签名地址可能已刷新，不能再从旧正文缓存取回过期地址。
+    if (input.book.format === 'online' && isCatalogAudioUrl(input.chapter.url)) {
+      return input.chapter.resourceUrl?.trim() || null;
+    }
     if (record && !input.forceRefresh) {
       if (input.book.format !== 'online' || !input.book.sourceId || !input.chapter.url) {
         return cached;
@@ -501,6 +501,8 @@ export interface SaveProgressInput {
   paragraphIndex?: number;
   /** 滚动模式下的滚动比例 0-1，分页模式传 0 */
   scrollRatio?: number;
+  /** 听书按章内实际播放比例保存，复用进度表的 scrollRatio。 */
+  audioRatio?: number;
   /** 当前章节标题，写入阅读历史 */
   chapterTitle?: string | null;
   /** 本次新增的前台阅读秒数，累加到阅读历史时长 */
@@ -561,9 +563,8 @@ export function saveReadingProgress(input: SaveProgressInput): Promise<void> {
 
 async function saveReadingProgressInternal(input: SaveProgressInput): Promise<void> {
   const now = Date.now();
-  const percent =
-    input.totalChapters > 0 ? Math.min(1, (input.chapterIndex + 1) / input.totalChapters) : 0;
-  const scrollRatio = normalizeScrollRatio(input.scrollRatio);
+  const scrollRatio = normalizeScrollRatio(input.audioRatio ?? input.scrollRatio);
+  const percent = readingProgressPercent(input.chapterIndex, input.totalChapters, input.audioRatio);
 
   try {
     const db = await getDatabase();

@@ -185,7 +185,12 @@ export interface BackupShelfBook {
   groupName: string | null;
 }
 
-export interface LegacyBookItem {
+/** 仅用于备份包内的关联，恢复时不直接作为数据库主键。旧备份没有该字段。 */
+export interface BackupBookRef {
+  readflowBookId?: string;
+}
+
+export interface LegacyBookItem extends BackupBookRef {
   bookUrl: string;
   sourceType: number | null;
   tocUrl: string | null;
@@ -222,6 +227,7 @@ export function buildBookshelfJson(
       const isLocal = book.format === 'txt' || book.format === 'epub';
 
       return {
+        readflowBookId: book.id,
         bookUrl: legadoBookUrl(book),
         tocUrl: book.tocUrl ?? '',
         origin: isLocal
@@ -286,6 +292,7 @@ export function parseBookshelfJson(raw: string): LegacyBookItem[] {
 
     return [
       {
+        readflowBookId: readOptionalString(record.readflowBookId) ?? undefined,
         bookUrl,
         sourceType: validateLegadoBookType(readNumber(record.type, 0)),
         kind: readOptionalString(record.kind),
@@ -375,7 +382,7 @@ export interface BackupBookmark {
   chapterTitle: string | null;
 }
 
-export interface LegacyBookmarkItem {
+export interface LegacyBookmarkItem extends BackupBookRef {
   bookName: string;
   bookAuthor: string;
   bookUrl: string;
@@ -390,6 +397,7 @@ export interface LegacyBookmarkItem {
 
 export function buildBookmarksJson(items: readonly BackupBookmark[]): string {
   const payload = items.map(({ bookmark, bookTitle, bookAuthor, bookUrl, chapterTitle }) => ({
+    readflowBookId: bookmark.bookId,
     time: bookmark.createdAt,
     bookName: bookTitle,
     bookAuthor: bookAuthor ?? '',
@@ -422,6 +430,7 @@ export function parseBookmarksJson(raw: string): LegacyBookmarkItem[] {
 
     return [
       {
+        readflowBookId: readOptionalString(record.readflowBookId) ?? undefined,
         bookName,
         bookAuthor: readString(record.bookAuthor),
         bookUrl,
@@ -441,14 +450,14 @@ export function parseBookmarksJson(raw: string): LegacyBookmarkItem[] {
 /* 阅读记录                                                                    */
 /* -------------------------------------------------------------------------- */
 
-export interface BackupReadRecord {
+export interface BackupReadRecord extends BackupBookRef {
   bookTitle: string;
   bookAuthor: string | null;
   readMillis: number;
   lastRead: number;
 }
 
-export interface LegacyReadRecordItem {
+export interface LegacyReadRecordItem extends BackupBookRef {
   bookName: string;
   bookAuthor: string;
   readTime: number;
@@ -459,6 +468,7 @@ export function buildReadRecordsJson(items: readonly BackupReadRecord[]): string
   return JSON.stringify(
     items.map((item) => ({
       deviceId: 'readflow',
+      readflowBookId: item.readflowBookId,
       bookName: item.bookTitle,
       bookAuthor: item.bookAuthor ?? '',
       readTime: Math.max(0, Math.round(item.readMillis)),
@@ -485,6 +495,7 @@ export function parseReadRecordsJson(raw: string): LegacyReadRecordItem[] {
 
     return [
       {
+        readflowBookId: readOptionalString(record.readflowBookId) ?? undefined,
         bookName,
         bookAuthor: readString(record.bookAuthor),
         readTime: Math.max(0, Math.round(readNumber(record.readTime, 0))),
@@ -707,7 +718,7 @@ export function parseRssStarsJson(raw: string): RssFavoriteArticle[] {
 /* readflow.json                                                               */
 /* -------------------------------------------------------------------------- */
 
-export interface ReadflowBackupHighlight {
+export interface ReadflowBackupHighlight extends BackupBookRef {
   bookUrl: string;
   chapterIndex: number;
   blockIndex: number;
@@ -721,7 +732,7 @@ export interface ReadflowBackupHighlight {
   updatedAt: number;
 }
 
-export interface ReadflowBackupEditedChapter {
+export interface ReadflowBackupEditedChapter extends BackupBookRef {
   bookUrl: string;
   chapterIndex: number;
   chapterTitle: string;
@@ -729,7 +740,7 @@ export interface ReadflowBackupEditedChapter {
   cachedAt: number;
 }
 
-export interface ReadflowBackupBook {
+export interface ReadflowBackupBook extends BackupBookRef {
   bookUrl: string;
   /** 区分真实文本书与旧版 bookshelf.json 固定写入的 type=8。 */
   sourceType?: number | null;
@@ -741,7 +752,7 @@ export interface ReadflowBackupBook {
   favorite: boolean | null;
   /** 分页模式下当前章节的页码；滚动阅读或旧备份没有该字段时为 null */
   paragraphIndex: number | null;
-  /** 滚动模式下当前章节的滚动比例；分页阅读或旧备份没有该字段时为 null */
+  /** 滚动阅读或听书的章内进度，旧备份没有该字段时为 null */
   scrollRatio: number | null;
   /** 添加时间；旧备份没有该字段时为 null */
   createdAt: number | null;
@@ -778,6 +789,7 @@ export function buildReadflowJson(
     hasHighlights: true,
     settings,
     books: books.map((book) => ({
+      readflowBookId: book.readflowBookId,
       bookUrl: book.bookUrl,
       format: book.format,
       sourceType: book.sourceType,
@@ -788,6 +800,7 @@ export function buildReadflowJson(
       createdAt: book.createdAt,
     })),
     highlights: highlights.map(({ highlight, bookUrl }) => ({
+      readflowBookId: highlight.bookId,
       bookUrl,
       chapterIndex: highlight.chapterIndex,
       blockIndex: highlight.blockIndex,
@@ -801,6 +814,7 @@ export function buildReadflowJson(
       updatedAt: highlight.updatedAt,
     })),
     editedChapters: editedChapters.map((chapter) => ({
+      readflowBookId: chapter.readflowBookId,
       bookUrl: chapter.bookUrl,
       chapterIndex: chapter.chapterIndex,
       chapterTitle: chapter.chapterTitle,
@@ -855,6 +869,7 @@ export function parseReadflowJson(raw: string): ReadflowBackupPayload | null {
 
         return [
           {
+            readflowBookId: readOptionalString(highlight.readflowBookId) ?? undefined,
             bookUrl,
             chapterIndex: Math.max(0, Math.round(readNumber(highlight.chapterIndex, 0))),
             blockIndex: Math.max(0, Math.round(readNumber(highlight.blockIndex, 0))),
@@ -888,6 +903,7 @@ export function parseReadflowJson(raw: string): ReadflowBackupPayload | null {
 
         return [
           {
+            readflowBookId: readOptionalString(chapter.readflowBookId) ?? undefined,
             bookUrl,
             chapterIndex: Math.max(0, Math.round(readNumber(chapter.chapterIndex, 0))),
             chapterTitle: readString(chapter.chapterTitle),
@@ -912,6 +928,7 @@ export function parseReadflowJson(raw: string): ReadflowBackupPayload | null {
         return bookUrl && format
           ? [
               {
+                readflowBookId: readOptionalString(book.readflowBookId) ?? undefined,
                 bookUrl,
                 format,
                 sourceType: validateLegadoBookType(book.sourceType),

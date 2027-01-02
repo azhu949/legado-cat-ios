@@ -14,11 +14,12 @@ import {
   splitUrlOptions,
   withoutProxyHeader,
 } from '@/engine/legado-js/urlOptions';
-import { parseHtml } from '@/engine/rule/html';
 import {
   isMediaManifestText,
   isMediaPlaceholder,
+  mediaSrcAttributes,
   resolveMediaAddress,
+  resolveStructuredMedia,
   splitMediaUrlLine,
 } from '@/engine/source/legadoMediaSource';
 
@@ -79,28 +80,55 @@ export function rssBrowserUrl(value: string): string | null {
 
 /** 只读取实际媒体元素的 src，忽略 data-src、注释、脚本、图片和无效候选。 */
 export function mediaUrlFromHtml(value: string | null | undefined): string | null {
-  if (!value || !/<(?:video|source|audio)\b/i.test(value)) return null;
-  const root = parseHtml(value);
-  root.querySelectorAll('script,style,template,picture,iframe').forEach((node) => node.remove());
-  for (const node of root.querySelectorAll('video[src],source[src],audio[src]')) {
-    const line = rssMediaLine(node.getAttribute('src') ?? '');
+  if (!value) return null;
+  for (const src of mediaSrcAttributes(value)) {
+    const line = rssMediaLine(src);
     if (line) return line;
   }
   return null;
 }
 
 /** 目录中的 resourceUrl 可为相对路径，按章节页解析并保留每行的请求选项。 */
-export function chapterPlaybackFallback(chapter: {
-  url?: string | null;
-  resourceUrl?: string | null;
-}): string | null {
+export function chapterPlaybackFallback(
+  chapter: { url?: string | null; resourceUrl?: string | null },
+  allowChapterUrl = true,
+): string | null {
   const page = playbackUrlLine(chapter.url);
+  const fallback = allowChapterUrl ? page : null;
   // 仅取基准地址，选中播放行之后再由 parsePlayUrlSource 统一校验请求头。
   const baseUrl = page ? splitMediaUrlLine(page).head.trim() : '';
-  const resources = chapter.resourceUrl
-    ?.split(/[\r\n]+/)
-    .map((line) => resolveMediaAddress(line.trim(), baseUrl));
-  return playbackUrlLine(resources?.join('\n'), page);
+  const resource = chapter.resourceUrl?.trim();
+  if (!resource) return fallback;
+  const resources =
+    resolveStructuredMedia(resource, baseUrl) ??
+    resource
+      .split(/[\r\n]+/)
+      .map((line) => resolveMediaAddress(line.trim(), baseUrl))
+      .join('\n');
+  return playbackUrlLine(resources, fallback);
+}
+
+/** 正文直链优先，空规则回传章节地址时优先用目录中的资源。不能把报错页当音频。 */
+export function chapterAudioSource(
+  chapter: { url?: string | null; resourceUrl?: string | null },
+  content?: string | null,
+): string | null {
+  const text = content?.trim();
+  const direct = !!text && text === chapter.url?.trim();
+  if (text && !direct) {
+    // 旧缓存可能仍是原始 JSON 或媒体标签，按章节地址解析后再交给播放器。
+    const source = resolveStructuredMedia(text, chapter.url ?? '') ?? text;
+    const url = playbackUrlLine(source);
+    if (url) return url;
+  }
+  // 书源已移除或没有正文缓存时，只回退到明确的音频文件，保留原行的请求头选项。
+  const line = !text && chapter.url ? rssMediaLine(chapter.url) : null;
+  const audioFile =
+    line &&
+    /\.(?:mp3|m4a|m4b|aac|flac|ogg|opus|wav|aiff?|caf|m3u8)$/i.test(
+      splitMediaUrlLine(line).head.trim().split(/[?#]/, 1)[0],
+    );
+  return chapterPlaybackFallback(chapter, direct || !!audioFile);
 }
 
 /**

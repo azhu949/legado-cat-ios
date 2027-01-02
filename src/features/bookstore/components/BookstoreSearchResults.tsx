@@ -33,10 +33,14 @@ import { useCallback, useRef } from 'react';
 import { View } from 'react-native';
 
 import { hasRuleBookUrl, type SourceSearchBook } from '@/engine/source/legadoSearch';
+import { BOOK_KIND_LABELS, sourceBookKind } from '@/features/book/bookKind';
 import { BookCover } from '@/features/bookshelf/components/BookCover';
+import { BookKindBadge } from '@/features/bookshelf/components/BookKindBadge';
 import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { useAppTheme } from '@/theme';
 import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
+
+const COVER_WIDTH = 60;
 
 export interface BookstoreSearchItem {
   key: string;
@@ -202,7 +206,9 @@ function ResultRow({
   const theme = useAppTheme();
   const { colors, layout, spacing } = theme;
   const { book, sourceName } = item;
-  const author = `作者：${book.author?.trim() || '未知作者'}`;
+  const kind = sourceBookKind(book.type);
+  const author = book.author?.trim() || '未知作者';
+  const showBadge = kind === 'text' || kind === 'audio';
   const source = `来源：${sourceName.trim() || '未知来源'}`;
   const latest = `最新：${book.latestChapter?.trim() || '暂无章节信息'}`;
   const detailStyle = [
@@ -229,7 +235,7 @@ function ResultRow({
           trailing: layout.screenPadding,
         }),
         accessibilityLabel(book.name),
-        accessibilityValue(`${author}，${source}，${latest}`),
+        accessibilityValue(`${BOOK_KIND_LABELS[kind]}，${author}，${source}，${latest}`),
       ]}
     >
       <HStack
@@ -247,10 +253,11 @@ function ResultRow({
               author={book.author ?? undefined}
               coverUrl={book.coverUrl}
               toneIndex={coverToneIndex(book.bookUrl ?? book.name, theme.coverTones.length)}
-              width={60}
+              width={COVER_WIDTH}
               height={84}
               borderRadius={theme.radius.xs}
             />
+            {showBadge ? <BookKindBadge kind={kind} coverWidth={COVER_WIDTH} /> : null}
           </View>
         </RNHostView>
         <VStack alignment="leading" spacing={spacing.xs}>
@@ -263,7 +270,9 @@ function ResultRow({
           >
             {book.name}
           </Text>
-          <Text modifiers={detailStyle}>{author}</Text>
+          <Text modifiers={detailStyle}>
+            {showBadge ? author : `${BOOK_KIND_LABELS[kind]} · ${author}`}
+          </Text>
           <Text modifiers={detailStyle}>{source}</Text>
           <Text modifiers={detailStyle}>{latest}</Text>
         </VStack>

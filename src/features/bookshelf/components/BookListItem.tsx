@@ -3,14 +3,14 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import type { BookWithProgress } from '@/domain';
+import { BOOK_KIND_LABELS, shelfBookKind } from '@/features/book/bookKind';
 import { useAppTheme } from '@/theme';
 import { formatPercent, formatRelativeTime } from '@/utils/format';
-import { BookshelfCover, BoundBookshelfCover } from './BookshelfCover';
+import { BoundBookshelfCover } from './BookshelfCover';
 import { BOOK_SELECTION_MARK_SIZE, BookSelectionMark } from './BookSelectionMark';
 import { LIST_LEDGE_HEIGHT, ShelfLedge } from './BookshelfRows';
 
 const COVER_HEIGHT = 142;
-const CLASSIC_COVER_WIDTH = 60;
 const LINE_PROPS = { numberOfLines: 1, ellipsizeMode: 'tail', maxFontSizeMultiplier: 1.2 } as const;
 const FORMAT_NAMES = { txt: '本地 TXT', epub: '本地 EPUB', rss: 'RSS 订阅' };
 
@@ -57,8 +57,15 @@ export function BookListItem({
   const updates = book.format === 'online' || book.format === 'rss' ? book.newChapterCount : 0;
   // 打开过就算开始阅读，哪怕进度四舍五入后还是 0%。
   const started = book.lastReadAt !== null || book.percent > 0;
-  const progress = started ? `已读 ${formatPercent(book.percent)}` : '未读';
+  const kind = shelfBookKind(book);
+  const audio = kind === 'audio';
+  const progress = started
+    ? `${audio ? '已听' : '已读'} ${formatPercent(book.percent)}`
+    : audio
+      ? '未听'
+      : '未读';
   const label = [
+    BOOK_KIND_LABELS[kind],
     book.title,
     author,
     chapterLabel,
@@ -100,6 +107,7 @@ export function BookListItem({
   );
 
   if (classic) {
+    const classicCoverWidth = narrow ? 72 : 80;
     const markInset = selectionMode ? BOOK_SELECTION_MARK_SIZE + spacing.md : 0;
     const online = book.format === 'online';
     return (
@@ -116,10 +124,12 @@ export function BookListItem({
         ]}
       >
         {selectionMode ? <BookSelectionMark selected={selected} /> : null}
-        <BookshelfCover
+        <BoundBookshelfCover
+          flat
           book={book}
-          width={CLASSIC_COVER_WIDTH}
-          height={82}
+          kind={selectionMode ? undefined : kind}
+          width={classicCoverWidth}
+          height={Math.round(classicCoverWidth * 1.42)}
           zoomOnOpen={zoomOnOpen}
         />
         <View style={styles.flex}>
@@ -152,7 +162,7 @@ export function BookListItem({
             style={[
               styles.divider,
               {
-                left: layout.cardPadding + markInset + CLASSIC_COVER_WIDTH + spacing.md,
+                left: layout.cardPadding + markInset + classicCoverWidth + spacing.md,
                 height: layout.hairline,
                 backgroundColor: colors.separator,
               },
@@ -180,6 +190,7 @@ export function BookListItem({
       <ShelfLedge index={index} compact />
       <BoundBookshelfCover
         book={book}
+        kind={kind}
         width={coverWidth}
         height={COVER_HEIGHT}
         zoomOnOpen={zoomOnOpen}

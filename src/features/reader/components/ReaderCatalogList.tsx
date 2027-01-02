@@ -28,6 +28,8 @@ interface ReaderCatalogListProps {
   colors: ReaderPanelColors;
   chapters: Parameters<typeof buildCatalogItems>[0];
   showOnlineVolumes?: boolean;
+  /** 听书缓存的是播放地址，不能表示音频已离线。 */
+  showCached?: boolean;
   loading?: boolean;
   chapterIndex: number;
   keyword: string;
@@ -41,6 +43,7 @@ export function ReaderCatalogList({
   colors,
   chapters,
   showOnlineVolumes = true,
+  showCached = true,
   loading = false,
   chapterIndex,
   keyword,
@@ -151,6 +154,7 @@ export function ReaderCatalogList({
     }
 
     const active = target === chapterIndex;
+    const cached = showCached && item.cached;
     return (
       <View style={[styles.row, { height }, active && { backgroundColor: colors.highlight }]}>
         {active ? <View style={[styles.marker, { backgroundColor: colors.accent }]} /> : null}
@@ -158,7 +162,7 @@ export function ReaderCatalogList({
           accessibilityRole="button"
           accessibilityState={{ selected: active, disabled: !onSelect }}
           disabled={!onSelect}
-          accessibilityLabel={`${item.title}${active ? '，当前章节' : ''}${item.cached ? '，已缓存' : ''}`}
+          accessibilityLabel={`${item.title}${active ? '，当前章节' : ''}${cached ? '，已缓存' : ''}`}
           onPress={() => onSelect?.(target)}
           style={({ pressed }) => [
             styles.chapter,
@@ -180,7 +184,7 @@ export function ReaderCatalogList({
               </AppText>
             ) : null}
           </View>
-          {item.cached ? <CircleCheck size={15} color={colors.secondary} /> : null}
+          {cached ? <CircleCheck size={15} color={colors.secondary} /> : null}
         </Pressable>
         {disclosure}
       </View>

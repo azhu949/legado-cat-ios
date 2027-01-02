@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import type { BookWithProgress } from '@/domain';
+import { BOOK_KIND_LABELS, shelfBookKind } from '@/features/book/bookKind';
 import {
   BookContextMenu,
   type BookMenuContent,
@@ -67,6 +68,8 @@ import { getErrorMessage } from '@/utils/errors';
 const BOOKSHELF_GROUP_UNGROUPED = '__ungrouped__';
 /** 标签行里「收藏」的键，与分组 id 区分开 */
 const FAVORITE_TAB_KEY = '__favorite__';
+const NOVEL_TAB_KEY = '__novel__';
+const AUDIO_TAB_KEY = '__audio__';
 
 export default function BookshelfScreen() {
   const theme = useAppTheme();
@@ -104,14 +107,24 @@ export default function BookshelfScreen() {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateProgress, setUpdateProgress] = useState({ done: 0, total: 0 });
 
+  const kindFilter =
+    activeGroupId === AUDIO_TAB_KEY ? 'audio' : activeGroupId === NOVEL_TAB_KEY ? 'text' : null;
   const groupFilter =
-    activeGroupId === BOOKSHELF_GROUP_ALL
+    activeGroupId === BOOKSHELF_GROUP_ALL || kindFilter
       ? undefined
       : activeGroupId === BOOKSHELF_GROUP_UNGROUPED
         ? null
         : activeGroupId;
 
-  const { status, books, groups, continueBook, hasFilters, error, reload } = useBookshelfData({
+  const {
+    status,
+    books: results,
+    groups,
+    continueBook,
+    hasFilters: filtered,
+    error,
+    reload,
+  } = useBookshelfData({
     keyword,
     groupId: groupFilter,
     sortKey,
@@ -119,7 +132,13 @@ export default function BookshelfScreen() {
     refreshKey: updateRefreshTick,
   });
 
-  /** 标签行：全部、收藏，后接各自定义分组；收藏与分组互斥 */
+  const books = useMemo(
+    () => (kindFilter ? results.filter((book) => shelfBookKind(book) === kindFilter) : results),
+    [kindFilter, results],
+  );
+  const hasFilters = filtered || !!kindFilter;
+
+  /** 类型与收藏、分组互斥，仍可在所选类型内搜索。 */
   const filterTabs = useMemo<BookshelfFilterTab[]>(
     () => [
       {
@@ -127,6 +146,8 @@ export default function BookshelfScreen() {
         label: '全部',
         selected: !favoriteOnly && activeGroupId === BOOKSHELF_GROUP_ALL,
       },
+      { key: NOVEL_TAB_KEY, label: BOOK_KIND_LABELS.text, selected: kindFilter === 'text' },
+      { key: AUDIO_TAB_KEY, label: BOOK_KIND_LABELS.audio, selected: kindFilter === 'audio' },
       { key: FAVORITE_TAB_KEY, label: '收藏', selected: favoriteOnly },
       ...groups.map((group) => ({
         key: group.id,
@@ -134,7 +155,7 @@ export default function BookshelfScreen() {
         selected: !favoriteOnly && activeGroupId === group.id,
       })),
     ],
-    [activeGroupId, favoriteOnly, groups],
+    [activeGroupId, favoriteOnly, groups, kindFilter],
   );
 
   const isInitialLoading = status === 'idle' || (status === 'loading' && books.length === 0);
@@ -157,7 +178,9 @@ export default function BookshelfScreen() {
       ? '搜索结果'
       : favoriteOnly
         ? '收藏'
-        : (activeGroupName ?? '全部书籍');
+        : kindFilter
+          ? BOOK_KIND_LABELS[kindFilter]
+          : (activeGroupName ?? '全部书籍');
 
   const clearFilters = () => {
     setKeyword('');
@@ -770,8 +793,14 @@ export default function BookshelfScreen() {
             hasFilters ? (
               <BookshelfEmptyState
                 symbol="magnifyingglass"
-                title="没有符合条件的书籍"
-                description="换个关键词、分组，或关闭收藏筛选再试试"
+                title={
+                  kindFilter ? `没有匹配的${BOOK_KIND_LABELS[kindFilter]}` : '没有符合条件的书籍'
+                }
+                description={
+                  kindFilter
+                    ? '可以切换书籍类型或清除筛选'
+                    : '换个关键词、分组，或关闭收藏筛选再试试'
+                }
                 actionLabel="清除筛选"
                 onAction={clearFilters}
               />

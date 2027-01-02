@@ -17,12 +17,19 @@ import {
   normalizeHighlightColor,
   normalizeHighlightStyle,
   normalizeScrollRatio,
+  readingProgressPercent,
   type Book,
   type Bookmark,
   type ChapterHighlight,
   type ReadingProgress,
 } from '@/domain';
-import { fallbackBookType, validateLegadoBookType } from '@/engine/source/legadoConfig';
+import { bookKindForType } from '@/engine/source/legadoConfig';
+import {
+  createBackupBookMatcher,
+  planShelfRestore,
+  type BackupBookMatcher,
+} from '@/features/backup/bookIdentity';
+import { resolveShelfBooks } from '@/services/onlineBookType';
 import {
   LEGADO_FILE_NAMES,
   LEGACY_HIGHLIGHT_TAG_RULE_FILE_NAME,
@@ -364,7 +371,7 @@ export async function buildBackupArchive(): Promise<{
   const db = await getDatabase();
   const repositories = createRepositories(db);
 
-  const [books, groups, sources, progressRows, bookmarkRows, highlightRows, historyRows] =
+  const [storedBooks, groups, sources, progressRows, bookmarkRows, highlightRows, historyRows] =
     await Promise.all([
       repositories.books.list({ limit: BOOK_LIMIT }),
       repositories.groups.list(),
@@ -468,6 +475,10 @@ export async function buildBackupArchive(): Promise<{
     }
   });
 
+  const books = await resolveShelfBooks(repositories, storedBooks, {
+    readOnly: true,
+    sourceConfigs: new Map(sources.map((source) => [source.id, source.rawConfig])),
+  });
   const bookById = new Map(books.map((book) => [book.id, book]));
   const editedChapters: ReadflowBackupEditedChapter[] = [];
   const warnings: string[] = [];
@@ -493,6 +504,7 @@ export async function buildBackupArchive(): Promise<{
 
     editedChapterBytes += contentBytes;
     editedChapters.push({
+      readflowBookId: book.id,
       bookUrl: legadoBookUrl(book),
       chapterIndex: row.chapter_index,
       chapterTitle: row.title,
@@ -525,10 +537,7 @@ export async function buildBackupArchive(): Promise<{
     const group = book.groupId ? (groupById.get(book.groupId) ?? null) : null;
 
     return {
-      book:
-        book.format === 'online' && !validateLegadoBookType(book.sourceType)
-          ? { ...book, sourceType: fallbackBookType(source?.rawConfig) }
-          : book,
+      book,
       progress,
       chapterTitle:
         progress === null ? null : (chapterTitles.get(book.id)?.get(progress.chapterIndex) ?? null),
@@ -590,12 +599,13 @@ export async function buildBackupArchive(): Promise<{
   const readRecordItems = Array.from(readRecords.entries()).flatMap(([bookId, record]) => {
     const info = readRecordMap.get(bookId);
 
-    return info ? [{ bookTitle: info.bookTitle, bookAuthor: info.bookAuthor, ...record }] : [];
+    return info ? [{ readflowBookId: bookId, ...info, ...record }] : [];
   });
 
   const sourceExport = await buildLegadoExport();
   const createdAt = Date.now();
   const readflowBooks: ReadflowBackupBook[] = shelfItems.map(({ book }) => ({
+    readflowBookId: book.id,
     bookUrl: legadoBookUrl(book),
     format: book.format,
     sourceType: book.sourceType,
@@ -787,28 +797,6 @@ export async function readBackupFile(uri: string): Promise<Uint8Array> {
 /* -------------------------------------------------------------------------- */
 /* 恢复                                                                        */
 /* -------------------------------------------------------------------------- */
-
-function matchBook(
-  item: { bookName: string; bookAuthor: string; bookUrl: string },
-  byUrl: Map<string, Book>,
-  books: readonly Book[],
-  options: { allowLocalBooks?: boolean } = {},
-): Book | null {
-  const byIdentity = byUrl.get(item.bookUrl);
-
-  if (byIdentity) {
-    return byIdentity;
-  }
-
-  const byName = books.find(
-    (book) =>
-      book.title === item.bookName &&
-      (book.author ?? '') === (item.bookAuthor || '') &&
-      (options.allowLocalBooks || (book.format !== 'txt' && book.format !== 'epub')),
-  );
-
-  return byName ?? null;
-}
 
 /** 读取备份中的书源地址集合；解析失败时直接抛错，调用方不得先删除现有书源 */
 function readBackupSourceUrls(raw: string): Set<string> {
@@ -1025,10 +1013,10 @@ async function restoreShelf(
   raw: string,
   groupNamesById: Map<number, string>,
   groupIdByName: Map<string, string>,
-  bookMetaByUrl: Map<string, ReadflowBackupBook>,
+  metadata: readonly ReadflowBackupBook[],
   replaceHighlights: boolean,
   result: RestoreResult,
-): Promise<Book[]> {
+): Promise<Map<string, Book>> {
   const rawItems = parseBookshelfJson(raw);
 
   // 文件损坏时不能先删除现有书架，否则在线书会被清空
@@ -1036,150 +1024,41 @@ async function restoreShelf(
     throw new AppError('VALIDATION_FAILED', '书架文件里没有可恢复的书籍，已跳过');
   }
 
-  const items: typeof rawItems = [];
-  const seenKeys = new Set<string>();
-  let duplicateCount = 0;
-
-  for (const item of rawItems) {
-    const declaredFormat = item.isLocal ? null : (bookMetaByUrl.get(item.bookUrl)?.format ?? null);
-    const key = item.isLocal
-      ? `local|${item.bookUrl}`
-      : declaredFormat === 'rss'
-        ? `rss|${item.bookUrl}`
-        : `online|${item.origin}|${item.bookUrl}`;
-
-    if (seenKeys.has(key)) {
-      duplicateCount += 1;
-      continue;
-    }
-
-    seenKeys.add(key);
-    items.push(item);
-  }
-
+  const existingSources = await repositories.sources.list({ limit: BOOK_LIMIT });
+  const configBySource = new Map(existingSources.map((source) => [source.id, source.rawConfig]));
+  const existingBooks = await resolveShelfBooks(
+    repositories,
+    await repositories.books.list({ limit: BOOK_LIMIT }),
+    { readOnly: true, sourceConfigs: configBySource },
+  );
+  const matches = planShelfRestore(
+    rawItems,
+    metadata,
+    existingBooks,
+    new Map(existingSources.map((source) => [source.url, source.id])),
+    configBySource,
+  );
+  const duplicateCount = rawItems.length - matches.length;
   if (duplicateCount > 0) {
     result.warnings.push(`书架备份里有 ${duplicateCount} 条重复书籍，已忽略重复项`);
   }
 
-  const existingBooks = await repositories.books.list({ limit: BOOK_LIMIT });
-  const existingSources = await repositories.sources.list({ limit: BOOK_LIMIT });
-  const sourceIdByUrl = new Map(existingSources.map((source) => [source.url, source.id]));
-  const configBySource = new Map(existingSources.map((source) => [source.id, source.rawConfig]));
-  const existingIdBySourceAndUrl = new Map<string, string>();
-  const existingIdByRssOrigin = new Map<string, string>();
-  const existingOnlineIdsByUrl = new Map<string, string[]>();
-  const existingById = new Map<string, Book>();
-
-  existingBooks.forEach((book) => {
-    if (book.format === 'txt' || book.format === 'epub') {
-      return;
-    }
-
-    existingById.set(book.id, book);
-
-    if (book.format === 'rss') {
-      if (book.originUrl) {
-        existingIdByRssOrigin.set(book.originUrl, book.id);
-      }
-
-      return;
-    }
-
-    if (!book.originUrl) {
-      return;
-    }
-
-    if (book.sourceId) {
-      existingIdBySourceAndUrl.set(`${book.sourceId}|${book.originUrl}`, book.id);
-    }
-
-    const ids = existingOnlineIdsByUrl.get(book.originUrl) ?? [];
-    ids.push(book.id);
-    existingOnlineIdsByUrl.set(book.originUrl, ids);
-  });
-
-  interface ShelfItemMatch {
-    existingId: string | null;
-    sourceId: string | null;
-    format: Book['format'];
-  }
-
-  const usedExistingIds = new Set<string>();
-  const itemMatches: ShelfItemMatch[] = items.map((item) => {
-    if (item.isLocal) {
-      return { existingId: null, sourceId: null, format: 'txt' };
-    }
-
-    const meta = bookMetaByUrl.get(item.bookUrl) ?? null;
-    const declaredFormat = meta?.format ?? null;
-    const format: Book['format'] =
-      declaredFormat === 'rss' || declaredFormat === 'online' ? declaredFormat : 'online';
-    const sourceId = item.origin ? (sourceIdByUrl.get(item.origin) ?? null) : null;
-    let existingId: string | null = null;
-
-    if (format === 'rss') {
-      existingId = existingIdByRssOrigin.get(item.bookUrl) ?? null;
-    } else {
-      if (sourceId) {
-        existingId = existingIdBySourceAndUrl.get(`${sourceId}|${item.bookUrl}`) ?? null;
-      }
-
-      if (!existingId) {
-        const candidates = existingOnlineIdsByUrl.get(item.bookUrl) ?? [];
-
-        if (candidates.length === 1) {
-          existingId = candidates[0];
-        }
-      }
-    }
-
-    if (existingId && usedExistingIds.has(existingId)) {
-      existingId = null;
-    }
-
-    if (existingId) {
-      usedExistingIds.add(existingId);
-    }
-
-    return { existingId, sourceId, format };
-  });
-
-  // 备份不包含 RSS 章节正文与目录；匹配到的已有 RSS 书沿用原 id 重建，
-  // 章节先暂存、重建书籍后回插，避免恢复后 RSS 书变成 0 章。
-  const matchedRssBookIds = new Set<string>();
-
-  items.forEach((item, index) => {
-    const match = itemMatches[index];
-
-    if (!item.isLocal && match.format === 'rss' && match.existingId) {
-      matchedRssBookIds.add(match.existingId);
-    }
-  });
-
-  const preservedRssBookIds = existingBooks
-    .filter((book) => book.format === 'rss' && matchedRssBookIds.has(book.id))
-    .map((book) => book.id);
-  // 匹配到的在线书沿用原 id 重建，先暂存其手改正文，避免恢复备份时把手改内容直接删除
-  const matchedOnlineBookIds = new Set<string>();
-
-  items.forEach((item, index) => {
-    const match = itemMatches[index];
-
-    if (!item.isLocal && match.format === 'online' && match.existingId) {
-      matchedOnlineBookIds.add(match.existingId);
-    }
-  });
-
-  const preservedOnlineBookIds = existingBooks
-    .filter((book) => book.format === 'online' && matchedOnlineBookIds.has(book.id))
-    .map((book) => book.id);
-
-  // 备份里没有可恢复的非本地书时不能执行删除，否则会把现有在线书与 RSS 书清空
-  if (!items.some((item) => !item.isLocal)) {
-    result.localBooksSkipped += items.length;
+  const byBackupId = new Map<string, Book>();
+  // 本地书保留原文件和条目。只有本地书时，不得清空现有在线书与 RSS 书。
+  if (!matches.some(({ item }) => !item.isLocal)) {
+    result.localBooksSkipped += matches.length;
     result.warnings.push('书架备份里只有本地书籍，已跳过在线书与 RSS 书的覆盖');
-    return existingBooks;
+    return byBackupId;
   }
+
+  // 重建前暂存匹配到的 RSS 目录、正文及同版本在线书的手改正文。
+  const preservedRssBookIds: string[] = [];
+  const preservedOnlineBookIds: string[] = [];
+  for (const { existingBook } of matches) {
+    if (existingBook?.format === 'rss') preservedRssBookIds.push(existingBook.id);
+    if (existingBook?.format === 'online') preservedOnlineBookIds.push(existingBook.id);
+  }
+  const matchedOnlineBookIds = new Set(preservedOnlineBookIds);
 
   const restoredBooks: Book[] = [];
   const now = Date.now();
@@ -1275,16 +1154,13 @@ async function restoreShelf(
 
     await db.runAsync("DELETE FROM books WHERE format NOT IN ('txt', 'epub')");
 
-    for (const [index, item] of items.entries()) {
+    for (const { item, meta, sourceId, sourceType, format, existingBook } of matches) {
       if (item.isLocal) {
         localSkipped += 1;
         continue;
       }
 
-      const match = itemMatches[index];
-      const sourceId = match.sourceId;
-      const existingId = match.existingId;
-      const existingBook = existingId ? (existingById.get(existingId) ?? null) : null;
+      const existingId = existingBook?.id;
       const groupName = hasGroupMapping
         ? resolveLegacyGroupName(item.groupId, groupNamesById)
         : null;
@@ -1302,31 +1178,13 @@ async function restoreShelf(
         }
       }
 
-      const meta = bookMetaByUrl.get(item.bookUrl) ?? null;
-      const declaredFormat = meta?.format ?? null;
-      const format: Book['format'] =
-        declaredFormat === 'rss' || declaredFormat === 'online' ? declaredFormat : 'online';
-      // 旧版 ReadFlow 把所有在线书写成 8 / null / 空串；纯 Legado 的显式 8 仍是有效类型。
-      const legacyDefault =
-        meta?.format === 'online' &&
-        !meta.sourceType &&
-        item.sourceType === 8 &&
-        !item.kind &&
-        !item.tocUrl;
-      const sourceType =
-        format === 'online'
-          ? ((legacyDefault ? null : item.sourceType) ??
-            meta?.sourceType ??
-            validateLegadoBookType(existingBook?.sourceType) ??
-            fallbackBookType(sourceId ? configBySource.get(sourceId) : null))
-          : null;
       const book: Book = {
         id: existingId ?? createId('book'),
         title: item.name,
         author: item.author || null,
         coverUrl: item.coverUrl,
         intro: item.intro,
-        sourceId: format === 'rss' ? null : sourceId,
+        sourceId,
         sourceType,
         kind: item.kind ?? existingBook?.kind ?? null,
         tocUrl: item.tocUrl ?? existingBook?.tocUrl ?? null,
@@ -1349,6 +1207,7 @@ async function restoreShelf(
 
       await repositories.books.save(book);
       restoredBooks.push(book);
+      if (item.readflowBookId) byBackupId.set(item.readflowBookId, book);
 
       if (existingId) {
         updated += 1;
@@ -1375,7 +1234,11 @@ async function restoreShelf(
           chapterIndex,
           paragraphIndex,
           characterOffset: item.durChapterPos,
-          percent: Math.min(1, (chapterIndex + 1) / item.totalChapterNum),
+          percent: readingProgressPercent(
+            chapterIndex,
+            item.totalChapterNum,
+            bookKindForType(sourceType, 0) === 'audio' ? scrollRatio : undefined,
+          ),
           scrollRatio,
           updatedAt: item.durChapterTime || now,
         });
@@ -1526,14 +1389,14 @@ async function restoreShelf(
     }
   }
 
-  return restoredBooks;
+  return byBackupId;
 }
 
 async function restoreBookmarks(
   db: SqlDatabase,
   repositories: Repositories,
   raw: string,
-  books: readonly Book[],
+  matchBook: BackupBookMatcher,
   result: RestoreResult,
 ): Promise<void> {
   const parsed = readJsonArrayStrict(raw);
@@ -1559,16 +1422,10 @@ async function restoreBookmarks(
     return;
   }
 
-  const byUrl = new Map<string, Book>();
-
-  books.forEach((book) => {
-    byUrl.set(legadoBookUrl(book), book);
-  });
-
   const grouped = new Map<string, { target: Book; items: LegacyBookmarkItem[] }>();
 
   for (const item of items) {
-    const target = matchBook(item, byUrl, books);
+    const target = matchBook(item);
 
     if (!target) {
       result.skipped += 1;
@@ -1613,7 +1470,7 @@ async function restoreBookmarks(
 async function restoreReadRecords(
   db: SqlDatabase,
   raw: string,
-  books: readonly Book[],
+  matchBook: BackupBookMatcher,
   result: RestoreResult,
 ): Promise<void> {
   const parsed = readJsonArrayStrict(raw);
@@ -1639,21 +1496,10 @@ async function restoreReadRecords(
     return;
   }
 
-  const byUrl = new Map<string, Book>();
-
-  books.forEach((book) => {
-    byUrl.set(legadoBookUrl(book), book);
-  });
-
   const grouped = new Map<string, LegacyReadRecordItem[]>();
 
   for (const item of items) {
-    const target = matchBook(
-      { bookName: item.bookName, bookAuthor: item.bookAuthor, bookUrl: '' },
-      byUrl,
-      books,
-      { allowLocalBooks: true },
-    );
+    const target = matchBook(item, true);
 
     if (!target) {
       result.skipped += 1;
@@ -1748,17 +1594,11 @@ function mergeFavoriteBodies(
 
 async function restoreHighlights(
   db: SqlDatabase,
-  books: readonly Book[],
+  matchBook: BackupBookMatcher,
   payload: NonNullable<ReturnType<typeof parseReadflowJson>>,
   replaceHighlights: boolean,
   result: RestoreResult,
 ): Promise<void> {
-  const bookIdByUrl = new Map<string, string>();
-
-  books.forEach((book) => {
-    bookIdByUrl.set(legadoBookUrl(book), book.id);
-  });
-
   let restored = 0;
   let skipped = 0;
 
@@ -1768,7 +1608,7 @@ async function restoreHighlights(
     }
 
     for (const item of payload.highlights) {
-      const bookId = bookIdByUrl.get(item.bookUrl);
+      const bookId = matchBook(item)?.id;
 
       if (!bookId) {
         skipped += 1;
@@ -1817,7 +1657,7 @@ async function restoreHighlights(
 /** 恢复备份中保存的在线书手改正文：章节标题一致时才写回，避免错绑 */
 async function restoreEditedChapters(
   db: SqlDatabase,
-  books: readonly Book[],
+  matchBook: BackupBookMatcher,
   payload: NonNullable<ReturnType<typeof parseReadflowJson>>,
   result: RestoreResult,
 ): Promise<void> {
@@ -1825,17 +1665,11 @@ async function restoreEditedChapters(
     return;
   }
 
-  const bookByUrl = new Map<string, Book>();
-
-  books.forEach((book) => {
-    bookByUrl.set(legadoBookUrl(book), book);
-  });
-
   let skipped = 0;
 
   await db.withTransactionAsync(async () => {
     for (const item of payload.editedChapters) {
-      const book = bookByUrl.get(item.bookUrl);
+      const book = matchBook(item);
 
       if (!book) {
         skipped += 1;
@@ -1977,12 +1811,6 @@ export async function restoreBackupBytes(bytes: Uint8Array): Promise<RestoreResu
   const readflowRaw = pickFile(files, [LEGADO_FILE_NAMES.readflow]);
   const readflow = readflowRaw ? parseReadflowJson(readflowRaw) : null;
   const replaceHighlights = readflow?.hasHighlights === true;
-  const bookMetaByUrl = new Map<string, ReadflowBackupBook>();
-
-  readflow?.books.forEach((item) => {
-    bookMetaByUrl.set(item.bookUrl, item);
-  });
-
   const sourceRaw = pickFile(files, [LEGADO_FILE_NAMES.bookSources]);
 
   if (sourceRaw) {
@@ -2011,17 +1839,17 @@ export async function restoreBackupBytes(bytes: Uint8Array): Promise<RestoreResu
   }
 
   const shelfRaw = pickFile(files, [LEGADO_FILE_NAMES.bookshelf]);
-  let restoredBooks = await repositories.books.list({ limit: BOOK_LIMIT });
+  let byBackupId = new Map<string, Book>();
 
   if (shelfRaw) {
     try {
-      restoredBooks = await restoreShelf(
+      byBackupId = await restoreShelf(
         db,
         repositories,
         shelfRaw,
         groupNamesById,
         groupIdByName,
-        bookMetaByUrl,
+        readflow?.books ?? [],
         replaceHighlights,
         result,
       );
@@ -2031,13 +1859,16 @@ export async function restoreBackupBytes(bytes: Uint8Array): Promise<RestoreResu
   }
 
   // 书签、阅读记录与划线也可能属于本地书，后续匹配使用完整书架
-  restoredBooks = await repositories.books.list({ limit: BOOK_LIMIT });
+  const matchBook = createBackupBookMatcher(
+    await repositories.books.list({ limit: BOOK_LIMIT }),
+    byBackupId,
+  );
 
   const bookmarkRaw = pickFile(files, [LEGADO_FILE_NAMES.bookmarks]);
 
   if (bookmarkRaw) {
     try {
-      await restoreBookmarks(db, repositories, bookmarkRaw, restoredBooks, result);
+      await restoreBookmarks(db, repositories, bookmarkRaw, matchBook, result);
     } catch (error) {
       result.warnings.push(`书签恢复失败：${getErrorMessage(error)}`);
     }
@@ -2047,7 +1878,7 @@ export async function restoreBackupBytes(bytes: Uint8Array): Promise<RestoreResu
 
   if (readRecordRaw) {
     try {
-      await restoreReadRecords(db, readRecordRaw, restoredBooks, result);
+      await restoreReadRecords(db, readRecordRaw, matchBook, result);
     } catch (error) {
       result.warnings.push(`阅读记录恢复失败：${getErrorMessage(error)}`);
     }
@@ -2292,13 +2123,13 @@ export async function restoreBackupBytes(bytes: Uint8Array): Promise<RestoreResu
     }
 
     try {
-      await restoreHighlights(db, restoredBooks, readflow, replaceHighlights, result);
+      await restoreHighlights(db, matchBook, readflow, replaceHighlights, result);
     } catch (error) {
       result.warnings.push(`划线恢复失败：${getErrorMessage(error)}`);
     }
 
     try {
-      await restoreEditedChapters(db, restoredBooks, readflow, result);
+      await restoreEditedChapters(db, matchBook, readflow, result);
     } catch (error) {
       result.warnings.push(`手动编辑正文恢复失败：${getErrorMessage(error)}`);
     }

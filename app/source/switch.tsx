@@ -6,6 +6,8 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { Screen } from '@/components/ui/Screen';
+import type { LegadoBookKind } from '@/engine/source/legadoConfig';
+import { BOOK_KIND_LABELS } from '@/features/book/bookKind';
 import { BookCover } from '@/features/bookshelf/components/BookCover';
 import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
@@ -46,11 +48,13 @@ export default function SourceSwitchScreen() {
     bookUrl?: string;
     title?: string;
     author?: string;
+    bookKind?: LegadoBookKind;
   }>();
   const sourceId = typeof params.sourceId === 'string' ? params.sourceId : '';
   const bookUrl = typeof params.bookUrl === 'string' ? params.bookUrl : '';
   const title = typeof params.title === 'string' ? params.title : '';
   const author = typeof params.author === 'string' ? params.author : '';
+  const bookKind = params.bookKind;
   const missingParams = sourceId.length === 0 || bookUrl.length === 0 || title.length === 0;
   const bootstrapStatus = useAppStore((state) => state.bootstrapStatus);
 
@@ -71,7 +75,7 @@ export default function SourceSwitchScreen() {
     const { signal } = controller;
 
     loadPreviewSwitchCandidates(
-      { sourceId, bookUrl, title, author: author || null },
+      { sourceId, bookUrl, title, author: author || null, bookKind },
       (done, total) => {
         if (!signal.aborted) setProgress({ done, total });
       },
@@ -89,7 +93,7 @@ export default function SourceSwitchScreen() {
       });
 
     return () => controller.abort();
-  }, [author, bookUrl, bootstrapStatus, missingParams, reloadToken, sourceId, title]);
+  }, [author, bookKind, bookUrl, bootstrapStatus, missingParams, reloadToken, sourceId, title]);
 
   const goBack = () => {
     if (router.canGoBack()) {
@@ -172,11 +176,13 @@ export default function SourceSwitchScreen() {
                 </AppText>
 
                 <AppText variant="caption1" color="secondaryLabel">
+                  {bookKind ? BOOK_KIND_LABELS[bookKind] + ' · ' : ''}
                   {author || '未知作者'}
                 </AppText>
 
                 <AppText variant="caption2" color="tertiaryLabel">
-                  仅显示书名、作者一致的候选；选中后跳到对应书源的详情预览，不会修改书架数据。
+                  {bookKind ? '仅显示书名和作者匹配的同类型书籍。' : null}
+                  选中后跳到对应书源的详情预览，不会修改书架数据。
                 </AppText>
               </Card>
 
@@ -184,7 +190,7 @@ export default function SourceSwitchScreen() {
                 <SourceEmptyState
                   symbol="arrow.clockwise"
                   title="没有找到其它书源"
-                  description="已搜索的全部书源都没有书名、作者一致的结果，可以稍后重试"
+                  description="没有找到匹配的书籍，可以稍后重试"
                   actionLabel="重新搜索"
                   onAction={retry}
                 />

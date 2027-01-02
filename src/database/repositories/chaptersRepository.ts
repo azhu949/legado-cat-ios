@@ -1,4 +1,5 @@
 import type { Chapter } from '@/domain';
+import { AppError } from '@/utils/errors';
 import type { SqlDatabase } from '../sqlite';
 import type {
   ChapterCatalogMeta,
@@ -294,6 +295,21 @@ export function createChapterRepository(db: SqlDatabase): ChapterRepository {
       return rows.map(mapChapterRow);
     },
 
+    async firstDataUrls(bookIds) {
+      const result = new Map<string, string>();
+      for (let start = 0; start < bookIds.length; start += 200) {
+        const ids = bookIds.slice(start, start + 200);
+        const rows = await db.getAllAsync<{ book_id: string; url: string }>(
+          `SELECT book_id, url FROM chapters
+            WHERE book_id IN (${ids.map(() => '?').join(',')})
+              AND chapter_index = 0 AND url LIKE 'data:%'`,
+          ids,
+        );
+        for (const row of rows) result.set(row.book_id, row.url);
+      }
+      return result;
+    },
+
     async countByBook(bookId: string): Promise<number> {
       const row = await db.getFirstAsync<{ count: number }>(
         'SELECT COUNT(*) AS count FROM chapters WHERE book_id = ?',
@@ -418,7 +434,7 @@ export function createChapterRepository(db: SqlDatabase): ChapterRepository {
       const now = Date.now();
       let updated = 0;
 
-      await db.withTransactionAsync(async () => {
+      await db.withExclusiveTransactionAsync(async (tx) => {
         for (const meta of metas) {
           const assignments = [
             'volume = ?',
@@ -447,14 +463,24 @@ export function createChapterRepository(db: SqlDatabase): ChapterRepository {
             values.push(meta.end);
           }
 
+          const previous = meta.previous;
+          if (previous) {
+            assignments.push('url = ?');
+            values.push(meta.url);
+          }
           assignments.push('updated_at = ?');
-          values.push(now, bookId, meta.url);
+          values.push(now, bookId, previous ? previous.url : meta.url);
+          if (previous) values.push(previous.id, previous.title);
 
-          const result = await db.runAsync(
-            `UPDATE chapters SET ${assignments.join(', ')} WHERE book_id = ? AND url = ?`,
+          const result = await tx.runAsync(
+            `UPDATE chapters SET ${assignments.join(', ')} WHERE book_id = ? AND url = ?
+             ${previous ? 'AND id = ? AND title = ?' : ''}`,
             values,
           );
 
+          if (previous && result.changes !== 1) {
+            throw new AppError('CANCELLED', '音频目录已变化，请重新刷新。');
+          }
           updated += result.changes;
         }
       });

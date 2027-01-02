@@ -1,70 +1,41 @@
-import { Button, ContentUnavailableView, Host, List, Section, Text } from '@expo/ui/swift-ui';
+import { Button, ContentUnavailableView, Host, Image, Menu } from '@expo/ui/swift-ui';
 import {
+  accessibilityLabel,
+  contentShape,
+  disabled,
+  font,
   foregroundStyle,
-  listStyle,
-  scrollContentBackground,
+  frame,
+  shapes,
   tint,
 } from '@expo/ui/swift-ui/modifiers';
-import { Stack, useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { Stack, useRouter } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { SearchBarCommands } from 'react-native-screens';
 
+import { AppText } from '@/components/ui/AppText';
 import { Screen } from '@/components/ui/Screen';
 import { Spinner } from '@/components/ui/Spinner';
-import { ReadingHistoryRow } from '@/features/profile/components/ReadingHistoryRow';
+import { TextButton } from '@/components/ui/TextButton';
+import { ReadingHistoryList } from '@/features/profile/components/ReadingHistoryList';
+import type { HistorySort } from '@/features/profile/readingHistory';
+import { useReadingHistory } from '@/features/profile/useReadingHistory';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
-import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import {
   clearReadingHistory,
-  loadReadingHistory,
-  removeBookReadingHistory,
+  removeReadingHistory,
   type ReadingHistoryEntry,
 } from '@/services/readingHistory';
 import { useAppTheme } from '@/theme';
 import { MainPageTheme, mainPageStackOptions } from '@/theme/ReaderPageTheme';
 import { getErrorMessage } from '@/utils/errors';
-import { formatRelativeTime } from '@/utils/format';
 import { IOS_MAJOR_VERSION } from '@/utils/iosVersion';
-
-/**
- * 阅读历史。
- *
- * 每本书保留一条最近阅读记录：展示封面、书名、作者、上次读到章节、
- * 最近阅读时间与累计前台阅读时长，点按继续阅读。
- */
-
-const READING_HISTORY_LIMIT = 200;
-
-function historyKey(entry: ReadingHistoryEntry) {
-  return entry.id;
-}
-
-function formatDuration(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds));
-
-  if (total <= 0) {
-    return '未记录时长';
-  }
-
-  if (total < 60) {
-    return '不足 1 分钟';
-  }
-
-  const minutes = Math.floor(total / 60);
-
-  if (minutes < 60) {
-    return `${minutes} 分钟`;
-  }
-
-  const hours = Math.floor(minutes / 60);
-  const restMinutes = minutes % 60;
-
-  return restMinutes > 0 ? `${hours} 小时 ${restMinutes} 分钟` : `${hours} 小时`;
-}
 
 export default function ReadingHistoryScreen() {
   return (
-    <MainPageTheme>
+    <MainPageTheme accentOnFill>
       <ReadingHistoryContent />
     </MainPageTheme>
   );
@@ -72,104 +43,134 @@ export default function ReadingHistoryScreen() {
 
 function ReadingHistoryContent() {
   const theme = useAppTheme();
-  const { colors, scheme } = theme;
+  const { colors, scheme, layout } = theme;
+  const insets = useSafeAreaInsets();
   const router = useRouter();
-  const [entries, setEntries] = useState<ReadingHistoryEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const searchBar = useRef<SearchBarCommands>(null);
+  const [keyword, setKeyword] = useState('');
+  const [sort, setSort] = useState<HistorySort>('recent');
+  const [selection, setSelection] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const history = useReadingHistory(keyword, sort);
+  const { page, error, reload } = history;
+  const entries = page?.entries ?? [];
+  const allLoadedSelected = selection?.length === entries.length;
 
-  const loadHistory = useCallback(async () => {
-    try {
-      const data = await loadReadingHistory(READING_HISTORY_LIMIT);
-      setEntries(data);
-      setError(null);
-    } catch (loadError) {
-      setEntries([]);
-      setError(getErrorMessage(loadError));
+  const changeSearch = (text: string) => {
+    const term = text.trim();
+    if (term !== keyword) {
+      setSelection(null);
+      setKeyword(term);
     }
-  }, []);
+  };
 
-  useFocusEffect(
-    useCallback(() => {
-      void loadHistory();
-    }, [loadHistory]),
+  const openBook = useCallback(
+    (entry: ReadingHistoryEntry) => {
+      searchBar.current?.blur();
+      router.push({ pathname: '/reader/[id]', params: { id: entry.bookId } });
+    },
+    [router],
   );
 
-  const handleRemove = useCallback(
-    (entry: ReadingHistoryEntry) => {
-      if (busy) {
-        return;
-      }
-
+  const confirmRemoval = useCallback(
+    (target: 'all' | string[], bookTitle?: string) => {
+      const clear = target === 'all';
+      if (busy || (!clear && !target.length)) return;
+      const scope = clear
+        ? '全部阅读历史'
+        : bookTitle
+          ? `《${bookTitle}》的阅读记录`
+          : `选中的 ${target.length} 本书的阅读记录`;
       Alert.alert(
-        '删除阅读记录',
-        `将删除《${entry.bookTitle}》的阅读历史，不会删除书籍与阅读进度。`,
+        clear ? '清空阅读历史' : '删除阅读记录',
+        `将删除${scope}及对应的累计时长。书籍和阅读进度会保留。`,
         [
           { text: '取消', style: 'cancel' },
           {
-            text: '删除',
+            text: clear ? '清空' : '删除',
             style: 'destructive',
-            onPress: () => {
+            onPress: async () => {
               setBusy(true);
-              void removeBookReadingHistory(entry.bookId)
-                .then(() => loadHistory())
-                .catch((deleteError: unknown) => {
-                  Alert.alert('删除失败', getErrorMessage(deleteError));
-                })
-                .finally(() => setBusy(false));
+              try {
+                if (clear) await clearReadingHistory();
+                else await removeReadingHistory(target);
+                setSelection(null);
+                reload();
+              } catch (deleteError) {
+                Alert.alert(clear ? '清空失败' : '删除失败', getErrorMessage(deleteError));
+              } finally {
+                setBusy(false);
+              }
             },
           },
         ],
       );
     },
-    [busy, loadHistory],
+    [busy, reload],
+  );
+  const removeOne = useCallback(
+    (entry: ReadingHistoryEntry) => confirmRemoval([entry.bookId], entry.bookTitle),
+    [confirmRemoval],
   );
 
-  const handleClear = () => {
-    if (busy || !entries || entries.length === 0) {
-      return;
+  const headerRight = () => {
+    if (selection) {
+      return <TextButton label="完成" disabled={busy} onPress={() => setSelection(null)} />;
     }
-
-    Alert.alert('清空阅读历史', '将清空全部阅读历史，不会删除书籍与阅读进度。', [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '清空',
-        style: 'destructive',
-        onPress: () => {
-          setBusy(true);
-          void clearReadingHistory()
-            .then(() => loadHistory())
-            .catch((clearError: unknown) => {
-              Alert.alert('清空失败', getErrorMessage(clearError));
-            })
-            .finally(() => setBusy(false));
-        },
-      },
-    ]);
+    const startSelection = () => {
+      if (page?.query.sort !== sort) return;
+      searchBar.current?.blur();
+      setSelection([]);
+    };
+    // 搜索结果只允许删除明确选中的记录，不提供清空全部历史的入口。
+    if (keyword) {
+      return <TextButton label="选择" disabled={busy} onPress={startSelection} />;
+    }
+    return (
+      <Host matchContents colorScheme={scheme} seedColor={colors.accent}>
+        <Menu
+          label={
+            <Image
+              systemName="ellipsis.circle"
+              color={colors.accent}
+              modifiers={[
+                font({ size: 21 }),
+                frame({ width: layout.minTouchTarget, height: layout.minTouchTarget }),
+                contentShape(shapes.rectangle()),
+              ]}
+            />
+          }
+          modifiers={[accessibilityLabel('管理阅读历史'), disabled(busy)]}
+        >
+          <Button label="选择记录" systemImage="checkmark.circle" onPress={startSelection} />
+          <Button
+            label="清空阅读历史"
+            systemImage="trash"
+            role="destructive"
+            onPress={() => confirmRemoval('all')}
+          />
+        </Menu>
+      </Host>
+    );
   };
 
-  const renderEntry = useCallback(
-    ({ item }: { item: ReadingHistoryEntry }) => (
-      <ReadingHistoryRow
-        entry={item}
-        meta={`${formatRelativeTime(item.readAt)} · 累计 ${formatDuration(item.durationSeconds)}`}
-        busy={busy}
-        onOpen={() => router.push({ pathname: '/reader/[id]', params: { id: item.bookId } })}
-        onRemove={() => handleRemove(item)}
-      />
-    ),
-    [busy, handleRemove, router],
-  );
-
-  const totalDuration = entries?.reduce((sum, entry) => sum + entry.durationSeconds, 0) ?? 0;
-  const hasEntries = entries !== null && entries.length > 0;
-  const emptyTitle = error ? '阅读历史加载失败' : '还没有阅读记录';
+  const noMatch = !!keyword && history.hasHistory;
+  const emptyTitle = error ? '阅读历史加载失败' : noMatch ? '没有匹配的记录' : '还没有阅读记录';
+  const emptySymbol = error
+    ? 'exclamationmark.triangle'
+    : noMatch
+      ? 'magnifyingglass'
+      : 'clock.arrow.circlepath';
   const emptyDescription =
-    error ?? '开始阅读后，这里会按最近阅读时间列出每本书的阅读进度与累计时长。';
-  const emptySymbol = error ? 'exclamationmark.triangle' : 'clock.arrow.circlepath';
-  const retry = () => {
-    setEntries(null);
-    void loadHistory();
+    error ??
+    (noMatch ? '换个书名、作者或章节试试。' : '开始阅读后，这里会显示最近读过的书和累计时长。');
+  const emptyAction = error ? '重试' : noMatch ? '清除搜索' : undefined;
+  const handleEmptyAction = () => {
+    if (error) reload();
+    else {
+      searchBar.current?.clearText();
+      changeSearch('');
+    }
   };
 
   return (
@@ -177,52 +178,46 @@ function ReadingHistoryContent() {
       <Stack.Screen
         options={{
           ...mainPageStackOptions(theme),
-          headerRight: hasEntries
-            ? () => (
-                <SourceNavButton
-                  symbol="trash"
-                  label="清空阅读历史"
-                  tintColor={colors.accent}
-                  disabled={busy}
-                  onPress={handleClear}
-                />
-              )
-            : undefined,
+          headerRight: entries.length ? headerRight : undefined,
+          headerSearchBarOptions:
+            history.hasHistory || keyword
+              ? {
+                  ref: searchBar,
+                  placeholder: '搜索书名、作者或章节',
+                  placement: 'stacked',
+                  autoCapitalize: 'none',
+                  barTintColor: colors.fill,
+                  textColor: colors.label,
+                  tintColor: colors.accent,
+                  hideWhenScrolling: false,
+                  hideNavigationBar: false,
+                  obscureBackground: false,
+                  onChangeText: (event) => changeSearch(event.nativeEvent.text),
+                  onSearchButtonPress: () => searchBar.current?.blur(),
+                  onCancelButtonPress: () => changeSearch(''),
+                }
+              : undefined,
         }}
       />
 
       <Screen topInset={false} contentStyle={styles.content}>
-        {entries === null ? (
+        {!page && !error ? (
           <View style={styles.centered}>
             <Spinner />
           </View>
-        ) : hasEntries ? (
-          <Host style={styles.host} colorScheme={scheme} seedColor={colors.accent}>
-            <List
-              modifiers={[
-                listStyle('insetGrouped'),
-                scrollContentBackground('hidden'),
-                tint(colors.accent),
-              ]}
-            >
-              <Section
-                header={
-                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
-                    {`共 ${entries.length} 本 · 累计阅读 ${formatDuration(totalDuration)}`}
-                  </Text>
-                }
-                footer={
-                  <Text modifiers={[foregroundStyle(colors.secondaryLabel)]}>
-                    每本书保留一条最近阅读记录，阅读时长只统计停留在阅读页前台的时间。删除书籍时会一并清理对应记录。
-                  </Text>
-                }
-              >
-                <List.ForEach data={entries} keyExtractor={historyKey}>
-                  {renderEntry}
-                </List.ForEach>
-              </Section>
-            </List>
-          </Host>
+        ) : page && entries.length ? (
+          <ReadingHistoryList
+            page={page}
+            selectedSort={sort}
+            selection={selection}
+            busy={busy}
+            moreState={history.moreState}
+            onLoadMore={history.loadMore}
+            onSort={setSort}
+            onSelect={setSelection}
+            onOpen={openBook}
+            onRemove={removeOne}
+          />
         ) : IOS_MAJOR_VERSION >= 17 ? (
           <Host style={styles.host} colorScheme={scheme} seedColor={colors.accent}>
             <ContentUnavailableView
@@ -230,7 +225,9 @@ function ReadingHistoryContent() {
               title={emptyTitle}
               description={emptyDescription}
               modifiers={[foregroundStyle(colors.label), tint(colors.accent)]}
-              actions={error ? <Button label="重试" onPress={retry} /> : undefined}
+              actions={
+                emptyAction ? <Button label={emptyAction} onPress={handleEmptyAction} /> : undefined
+              }
             />
           </Host>
         ) : (
@@ -238,10 +235,42 @@ function ReadingHistoryContent() {
             symbol={emptySymbol}
             title={emptyTitle}
             description={emptyDescription}
-            actionLabel={error ? '重试' : undefined}
-            onAction={error ? retry : undefined}
+            actionLabel={emptyAction}
+            onAction={emptyAction ? handleEmptyAction : undefined}
           />
         )}
+        {selection && entries.length > 0 ? (
+          <View
+            style={[
+              styles.toolbar,
+              {
+                paddingHorizontal: layout.screenPadding,
+                paddingBottom: insets.bottom,
+                borderTopColor: colors.separator,
+                borderTopWidth: layout.hairline,
+              },
+            ]}
+          >
+            <TextButton
+              label={allLoadedSelected ? '取消全选' : history.hasMore ? '全选已加载' : '全选'}
+              disabled={busy}
+              onPress={() =>
+                setSelection(allLoadedSelected ? [] : entries.map((item) => item.bookId))
+              }
+            />
+            <AppText variant="subheadline" numberOfLines={1}>
+              已选 {selection.length} 本
+            </AppText>
+            <TextButton
+              label="删除"
+              symbol="trash"
+              color="danger"
+              busy={busy}
+              disabled={!selection.length}
+              onPress={() => confirmRemoval(selection)}
+            />
+          </View>
+        ) : null}
       </Screen>
     </>
   );
@@ -249,7 +278,6 @@ function ReadingHistoryContent() {
 
 const styles = StyleSheet.create({
   content: {
-    // insetGrouped 自带左右边距。
     paddingHorizontal: 0,
   },
   host: {
@@ -259,5 +287,10 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  toolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
 });

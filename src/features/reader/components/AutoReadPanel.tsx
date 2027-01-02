@@ -9,6 +9,7 @@ import { SymbolView } from 'expo-symbols';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
+import { sleepTimerSegments } from '@/features/reader/components/ListeningTimer';
 import {
   ReaderSegmentedControl,
   SettingsGroup,
@@ -26,7 +27,6 @@ import {
   AUTO_READ_MODE_LABELS,
   AUTO_READ_MODE_ORDER,
   AUTO_READ_SECONDS_RANGE,
-  SLEEP_TIMER_OPTIONS,
   type AutoReadMode,
 } from '@/stores/readerSettingsStore';
 import type { ReaderPalette } from '@/theme/readerTheme';
@@ -55,11 +55,6 @@ const MODE_SEGMENTS = AUTO_READ_MODE_ORDER.map((value) => ({
   value,
   label: value === 'follow' ? '跟随手动' : AUTO_READ_MODE_LABELS[value],
 }));
-
-const TIMER_SEGMENTS = [
-  { value: 0, label: '关闭' },
-  ...SLEEP_TIMER_OPTIONS.map((value) => ({ value, label: `${value} 分` })),
-];
 
 /** 只在面板可见且定时器开启时刷新，避免关闭面板后产生无意义的渲染。 */
 function AutoReadSleepTimer({
@@ -90,7 +85,7 @@ function AutoReadSleepTimer({
       stacked
       colors={colors}
       label={sleepUntil === null ? '定时停止' : `定时停止 · 剩余 ${remainingMinutes} 分`}
-      options={TIMER_SEGMENTS}
+      options={sleepTimerSegments(sleepMinutes)}
       value={sleepMinutes}
       onChange={onSleepChange}
       accessibilityLabel="定时停止自动阅读和朗读"

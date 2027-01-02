@@ -263,14 +263,13 @@ export async function runJsSourceBookInfo(
     info = parseJsBookInfo(value);
   }
 
-  const bookKind = bookKindForType(validateLegadoBookType(info?.type) ?? type, bookSourceType);
   // 脚本仍收到完整上下文，仅在补取时去掉合并阶段的本地回退值。
   const base = options.sourceFieldsOnly ? { bookUrl: baseBook.bookUrl, type } : initialBook;
   const detail = mergeJsBookInfo(base, info, {
     canReName: options.canReName,
-    bookKind,
     bookSourceType,
   });
+  const bookKind = bookKindForType(detail.type, bookSourceType);
 
   if (bookKind === 'file' && detail.downloadUrls.length === 0) {
     throw new AppError('VALIDATION_FAILED', '下载链接为空');

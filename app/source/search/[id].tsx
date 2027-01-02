@@ -5,8 +5,10 @@ import { ActivityIndicator, FlatList, StyleSheet, View } from 'react-native';
 import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { Screen } from '@/components/ui/Screen';
+import { SegmentedControl } from '@/components/ui/SegmentedControl';
 import type { BookSource } from '@/domain';
 import { hasRuleBookUrl, type SourceSearchBook } from '@/engine/source/legadoSearch';
+import { BOOK_KIND_OPTIONS, sourceBookKind, type BookKindFilter } from '@/features/book/bookKind';
 import { BookstoreSearchField } from '@/features/bookstore/components/BookstoreSearchField';
 import { SearchResultRow } from '@/features/bookstore/components/SearchResultRow';
 import { SourceActionButton } from '@/features/source/components/SourceActionButton';
@@ -41,6 +43,7 @@ export default function SourceSearchScreen() {
   const [searchedKeyword, setSearchedKeyword] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchedBooks, setSearchedBooks] = useState<SourceSearchBook[] | null>(null);
+  const [kindFilter, setKindFilter] = useState<BookKindFilter>('all');
   const [elapsedMs, setElapsedMs] = useState(0);
   const [searchError, setSearchError] = useState<string | null>(null);
   const autoSearchRef = useRef(false);
@@ -116,6 +119,7 @@ export default function SourceSearchScreen() {
           sources: [source],
           maxSources: 1,
           ignoreEnabledSearch: true,
+          includeBookVariants: true,
         });
         const group = result.groups[0];
 
@@ -128,7 +132,7 @@ export default function SourceSearchScreen() {
 
         if (group.error) {
           setSearchError(group.error);
-          return;
+          if (!group.books.length) return;
         }
 
         setSearchedBooks(group.books);
@@ -151,13 +155,24 @@ export default function SourceSearchScreen() {
     void runSearch(initialKeyword);
   }, [initialKeyword, runSearch, source]);
 
-  const visibleBooks = useMemo(() => {
+  const rankedBooks = useMemo(() => {
     if (!searchedBooks) {
       return [];
     }
 
     return rankSearchBooks(searchedBooks, searchedKeyword).map(({ book }) => book);
   }, [searchedBooks, searchedKeyword]);
+  const mixed = useMemo(
+    () => new Set(rankedBooks.map((book) => sourceBookKind(book.type))).size > 1,
+    [rankedBooks],
+  );
+  const visibleBooks = useMemo(
+    () =>
+      mixed && kindFilter !== 'all'
+        ? rankedBooks.filter((book) => sourceBookKind(book.type) === kindFilter)
+        : rankedBooks,
+    [kindFilter, mixed, rankedBooks],
+  );
 
   const openPreview = (book: SourceSearchBook) => {
     if (!hasRuleBookUrl(book)) {
@@ -248,7 +263,7 @@ export default function SourceSearchScreen() {
           {searchError ? (
             <Card style={{ marginTop: theme.spacing.md }}>
               <AppText variant="subheadline" color="danger">
-                搜索失败
+                {searchedBooks?.length ? '部分分类搜索失败' : '搜索失败'}
               </AppText>
 
               <AppText
@@ -283,14 +298,31 @@ export default function SourceSearchScreen() {
                   <View style={[styles.sectionTitle, { gap: theme.spacing.sm }]}>
                     <AppText variant="title3">搜索结果</AppText>
                     <AppText variant="footnote" color="secondaryLabel">
-                      找到 {searchedBooks.length} 条{elapsedMs > 0 ? ` · ${elapsedMs} ms` : ''}
+                      找到 {visibleBooks.length} 条{elapsedMs > 0 ? ` · ${elapsedMs} ms` : ''}
                     </AppText>
                   </View>
                 </View>
 
+                {mixed ? (
+                  <SegmentedControl
+                    label="书籍类型"
+                    options={BOOK_KIND_OPTIONS}
+                    value={kindFilter}
+                    onChange={setKindFilter}
+                    style={{ marginBottom: theme.spacing.md }}
+                  />
+                ) : null}
                 <Card padded={false} style={{ flex: 1 }}>
                   <FlatList
                     data={visibleBooks}
+                    ListEmptyComponent={
+                      <SourceEmptyState
+                        symbol="magnifyingglass"
+                        title="没有匹配的书籍"
+                        actionLabel="查看全部类型"
+                        onAction={() => setKindFilter('all')}
+                      />
+                    }
                     keyExtractor={(item, index) => `${item.bookUrl ?? item.name}-${index}`}
                     showsVerticalScrollIndicator={false}
                     keyboardShouldPersistTaps="handled"

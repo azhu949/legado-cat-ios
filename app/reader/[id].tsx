@@ -46,9 +46,10 @@ import type { Bookmark, Chapter, ChapterHighlight } from '@/domain';
 import type { LegadoChapterUpdate, LegadoJsAction } from '@/engine/legado-js/types';
 import { parseLegadoImageParams } from '@/engine/source/legadoImageParams';
 import { chapterThemeFingerprint, isCurrentChapterTheme } from '@/engine/legado-js/readBookConfig';
-import { isMediaManifestText } from '@/engine/source/legadoMediaSource';
+import { isCatalogAudioUrl, isMediaManifestText } from '@/engine/source/legadoMediaSource';
 import { BookmarkEditPanel } from '@/features/bookmarks/BookmarkEditPanel';
 import { getBookmarkStyleColor } from '@/features/bookmarks/bookmarkStyles';
+import { shelfBookKind } from '@/features/book/bookKind';
 import { BookOpening } from '@/features/bookshelf/components/BookOpening';
 import {
   HighlightEditPanel,
@@ -68,7 +69,8 @@ import { ReaderCatalogList } from '@/features/reader/components/ReaderCatalogLis
 import { ReaderCatalogSheet } from '@/features/reader/components/ReaderCatalogSheet';
 import { ReaderSearchSheet } from '@/features/reader/components/ReaderSearchSheet';
 import { useReaderPanelColors } from '@/features/reader/components/ReaderSettingsControls';
-import { ChapterAudioBar, useChapterAudio } from '@/features/reader/components/ChapterAudioBar';
+import { AudioBookPlayer } from '@/features/reader/components/AudioBookPlayer';
+import { useChapterAudio } from '@/features/reader/components/ChapterAudioBar';
 import {
   ChapterVideoPlayer,
   VideoPlayerOverlay,
@@ -82,6 +84,7 @@ import {
 } from '@/features/reader/components/ChapterExtrasSheet';
 import { ChapterProgressBar } from '@/features/reader/components/ChapterProgressBar';
 import { useDanmakuSettings } from '@/features/reader/useDanmakuSettings';
+import { usePlaybackHeaders } from '@/features/reader/usePlaybackHeaders';
 import { useReaderBrightness } from '@/features/reader/useReaderBrightness';
 import {
   READER_TOP_BAR_HEIGHT,
@@ -136,11 +139,10 @@ import {
 } from '@/features/reader/utils/highlightAnchor';
 import { matchTagRule, toMarkColor } from '@/features/reader/utils/tagMarks';
 import {
+  chapterAudioSource,
   chapterPlaybackFallback,
   isHttpVideoUrl,
-  parsePlayUrlSource,
   playbackUrlLine,
-  PLAYBACK_HEADER_ERROR,
 } from '@/features/reader/utils/videoSource';
 import { addChapterBookmark, loadBookmarks, removeBookmark } from '@/services/bookmarks';
 import { discardTemporaryBooks, promoteTemporaryBook, setBookFavorite } from '@/services/bookshelf';
@@ -175,7 +177,6 @@ import {
   applySourceChapterUpdate,
   loadChapterContent,
   loadReaderSession,
-  loadVideoPlaybackHeaders,
   saveReadingProgress,
   type ReaderSession,
 } from '@/services/reader';
@@ -227,7 +228,7 @@ import {
 import { READER_CLICK_ZONE_COUNT, type ReaderClickAction } from '@/theme/readerClickActions';
 import { READER_BACK_GESTURE_WIDTH } from '@/theme/readerGestureThresholds';
 import type { AsyncStatus } from '@/types';
-import { getErrorMessage, InvalidRequestHeaderError } from '@/utils/errors';
+import { getErrorMessage } from '@/utils/errors';
 import { formatPercent, formatRelativeTime } from '@/utils/format';
 import { logger } from '@/utils/logger';
 
@@ -244,62 +245,6 @@ const PAGE_FOOTER_INSET = 12;
 const PAGE_SPEECH_TURN_PAUSE_MS = 320;
 /** 自动阅读期间每个正文单击区都只切换工具栏，不改写用户的九宫格配置。 */
 const AUTO_READ_CLICK_ACTIONS = Array<ReaderClickAction>(READER_CLICK_ZONE_COUNT).fill(0);
-/** 视频播放请求头的空表常量：不随渲染新建对象，避免播放器重复解析请求头 */
-const EMPTY_VIDEO_HEADERS: Record<string, string> = {};
-
-/** 音频、视频和小窗共用。只接受当前书源和纯地址的结果，切章时丢弃旧回调。 */
-function usePlaybackHeaders(sourceId: string | null, rawUrl: string | null, chapterId?: string) {
-  const parsed = useMemo(() => parsePlayUrlSource(rawUrl), [rawUrl]);
-  const url = parsed?.uri ?? null;
-  const parseError = parsed?.uri === null ? parsed.error : null;
-  const [state, setState] = useState<{
-    sourceId: string;
-    chapterId?: string;
-    url: string | null;
-    headers: Record<string, string>;
-    error: string | null;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!sourceId || parseError) {
-      return;
-    }
-
-    let active = true;
-    loadVideoPlaybackHeaders(sourceId, url)
-      .then((headers) => {
-        if (active) {
-          setState({ sourceId, chapterId, url, headers, error: null });
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          setState({
-            sourceId,
-            chapterId,
-            url,
-            headers: EMPTY_VIDEO_HEADERS,
-            error: error instanceof InvalidRequestHeaderError ? PLAYBACK_HEADER_ERROR : null,
-          });
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [chapterId, parseError, sourceId, url]);
-
-  const matched =
-    state && state.sourceId === sourceId && state.chapterId === chapterId && state.url === url
-      ? state
-      : null;
-  return {
-    url,
-    headers: matched?.headers ?? EMPTY_VIDEO_HEADERS,
-    pending: Boolean(sourceId) && !parseError && !matched,
-    error: parseError ?? matched?.error ?? null,
-  };
-}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -461,6 +406,12 @@ export default function ReaderScreen() {
   );
 }
 
+/** 听书允许系统正常息屏。 */
+function KeepReaderAwake() {
+  useKeepAwake('reader');
+  return null;
+}
+
 function ReaderContent({
   bookId,
   requestedChapter,
@@ -476,8 +427,6 @@ function ReaderContent({
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const systemScheme = useColorScheme();
-  // 阅读期间保持屏幕常亮，离开页面自动释放
-  useKeepAwake('reader');
 
   const manualMode = useReaderSettingsStore((state) => state.mode);
   const fontSize = useReaderSettingsStore((state) => state.fontSize);
@@ -660,6 +609,17 @@ function ReaderContent({
   const [extrasOpen, setExtrasOpen] = useState(false);
   /** 音频切章自动播放标记（上下章 / 曲目列表 / 播完续章时置真，播放器启动后复位） */
   const [audioAutoPlay, setAudioAutoPlay] = useState(false);
+  const audioPosition = useRef(0);
+  const audioProgress = useMemo(
+    () => ({
+      read: () => audioPosition.current,
+      write: (ratio: number) => {
+        audioPosition.current = ratio;
+      },
+    }),
+    [],
+  );
+  const audioRefreshChapter = useRef<string | null>(null);
   /** 视频切章自动播放标记（播完续章时置真，播放器消费后复位） */
   const [videoAutoPlay, setVideoAutoPlay] = useState(false);
   /** 音频播完后的续章动作：在 goToChapter 与章节边界就绪后经 effect 绑定 */
@@ -758,15 +718,20 @@ function ReaderContent({
   const [chromeMode, setChromeMode] = useState<
     'hidden' | 'autoRead' | 'autoReadSetup' | ReaderBottomBarMode
   >('hidden');
+  const session = sessionState?.bookId === bookId ? sessionState.data : null;
+  const bookKind = session && shelfBookKind(session.book);
+  const isAudioBook = bookKind === 'audio';
+  const isVideoBook = bookKind === 'video';
   const chromeVisible = chromeMode !== 'hidden';
   const autoReadPageOpen = chromeMode === 'autoRead' || chromeMode === 'autoReadSetup';
   const settingsOpen = chromeMode === 'settings' || autoReadPageOpen;
   /** 视频章节全屏：由 ChapterVideoPlayer 的 onFullscreenChange 驱动，页面据此铺满正文区并隐藏其它覆盖层 */
   const [videoFullscreen, setVideoFullscreen] = useState(false);
   /** 仅在沉浸阅读（工具栏隐藏）且对应开关开启时隐藏系统栏；视频全屏时始终隐藏 */
-  const statusBarHidden = isFocused && ((hideStatusBar && !chromeVisible) || videoFullscreen);
+  const statusBarHidden =
+    isFocused && !isAudioBook && ((hideStatusBar && !chromeVisible) || videoFullscreen);
   const homeIndicatorHidden =
-    isFocused && ((hideNavigationBar && !chromeVisible) || videoFullscreen);
+    isFocused && !isAudioBook && ((hideNavigationBar && !chromeVisible) || videoFullscreen);
   const [refreshing, setRefreshing] = useState(false);
   /** 正文编辑面板：打开时锁定当前章节与打开时的正文 */
   const [editorTarget, setEditorTarget] = useState<{
@@ -990,6 +955,10 @@ function ReaderContent({
 
   /** 自动阅读可能使用临时布局，离开时也要能在手动布局里续读。 */
   const getReadingPosition = useCallback(() => {
+    const book = sessionRef.current?.book;
+    if (book && shelfBookKind(book) === 'audio') {
+      return { audioRatio: audioPosition.current };
+    }
     if (modeRef.current === 'scroll') {
       return { paragraphIndex: 0, scrollRatio: scrollRatioRef.current };
     }
@@ -1238,6 +1207,7 @@ function ReaderContent({
       // 上次可能在自动滚动中直接退出，分页布局也能按比例恢复。
       const resume = !data.pendingCatalog && initialChapterIndex === data.initialChapterIndex;
       const resumeScrollRatio = resume ? data.initialScrollRatio : 0;
+      audioPosition.current = resumeScrollRatio;
 
       sessionRef.current = data;
       chapterIndexRef.current = initialChapterIndex;
@@ -1354,7 +1324,6 @@ function ReaderContent({
     pageIndexRef.current = pageIndex;
   }, [pageIndex]);
 
-  const session = sessionState?.bookId === bookId ? sessionState.data : null;
   const sessionTheme = session?.chapterThemeFingerprint;
   const readerThemeFingerprint = sessionTheme ? chapterThemeFingerprint(palette) : undefined;
   const changingChapterTheme = sessionTheme !== readerThemeFingerprint;
@@ -1484,10 +1453,6 @@ function ReaderContent({
       : null;
 
   const currentChapter = session?.chapters[chapterIndex] ?? null;
-  /** 书籍类型位掩码（Legado BookType：video 4 / text 8 / audio 32 / image 64 / webFile 128，缺口 76 已落库） */
-  const bookSourceType = session?.book.sourceType ?? 0;
-  const isAudioBook = (bookSourceType & 32) !== 0;
-  const isVideoBook = (bookSourceType & 4) !== 0;
   /** 音视频播放共用的在线书源 id：播放请求头按书源 + 目标地址匹配 */
   const videoBookSourceId =
     session?.book.format === 'online' ? (session.book.sourceId ?? null) : null;
@@ -1499,25 +1464,30 @@ function ReaderContent({
   const contentError = activeContent?.error ?? null;
   // 等本章正文（含批量回存缓存）加载结束，再决定是否回退到目录地址。
   const mediaFallback =
-    currentChapter && (isAudioBook || isVideoBook) ? chapterPlaybackFallback(currentChapter) : null;
+    currentChapter && isVideoBook ? chapterPlaybackFallback(currentChapter) : null;
   // 空正文规则会把章节页本身作为正文写入旧缓存，此时仍优先取 resourceUrl。
   const mediaUrl =
-    activeContent && (isAudioBook || isVideoBook)
+    activeContent && isVideoBook
       ? playbackUrlLine(
           contentText?.trim() === currentChapter?.url?.trim() ? null : contentText,
           mediaFallback,
         )
       : null;
-  const chapterAudioSrc = isAudioBook ? mediaUrl : null;
+  const chapterAudioSrc =
+    isAudioBook && currentChapter && activeContent
+      ? chapterAudioSource(currentChapter, contentText)
+      : null;
+  const audioChapterKey =
+    currentChapter && isAudioBook ? `${currentChapter.id}:${contentToken}` : undefined;
   const audioPlayback = usePlaybackHeaders(
     chapterAudioSrc ? videoBookSourceId : null,
     chapterAudioSrc,
-    currentChapter?.id,
+    audioChapterKey,
   );
   const audioPlaybackUrl = audioPlayback.url;
   const playableAudioSrc = audioPlayback.error || !audioPlaybackUrl ? null : chapterAudioSrc;
 
-  const reviewSummaryChapterId = currentChapter?.id ?? null;
+  const reviewSummaryChapterId = isAudioBook ? null : (currentChapter?.id ?? null);
   const reviewSummaryChapterTitle = currentChapter?.title ?? null;
   const reviewSummaryChapterUrl = currentChapter?.url ?? null;
   const reviewSummaryChapterIndex = currentChapter?.index ?? null;
@@ -1594,13 +1564,30 @@ function ReaderContent({
   }, []);
   // 播放器与播放状态提升到阅读页层持有，底栏隐藏或打开设置时不会卸载中断
   const chapterAudio = useChapterAudio(playableAudioSrc, {
+    chapterId: audioChapterKey,
+    rate: speechRate,
+    position: isAudioBook ? audioProgress : undefined,
     title: currentChapter?.title,
     autoPlay: audioAutoPlay,
     headers: audioHeaders,
-    ready: !audioHeadersPending && (!isAudioBook || Boolean(activeContent)),
+    ready: isAudioBook && isFocused && !switchingSource && !audioHeadersPending && !!activeContent,
     onAutoPlayConsumed: handleAudioAutoPlayConsumed,
     onEnded: handleAudioEnded,
   });
+
+  // 后台播放期间也定期保存位置，暂停或播放结束时立即结算。
+  const wasPlayingAudio = useRef(false);
+  useEffect(() => {
+    const wasPlaying = wasPlayingAudio.current;
+    wasPlayingAudio.current = chapterAudio.playing;
+    if (!isAudioBook || !isFocused) return;
+    if (!chapterAudio.playing) {
+      if (wasPlaying) void persistReadingProgress(false);
+      return;
+    }
+    const timer = setInterval(() => void persistReadingProgress(false), 30000);
+    return () => clearInterval(timer);
+  }, [chapterAudio.playing, isAudioBook, isFocused, persistReadingProgress]);
 
   // 视频类型书籍由正文区内的 ChapterVideoPlayer 直接播放（缺口 83），不再弹一次性提示
   // 进入或切换章节时读取该章的划线
@@ -1725,6 +1712,7 @@ function ReaderContent({
       book,
       chapter,
       pendingCatalog,
+      forceRefresh: audioRefreshChapter.current === chapter.id,
       isCurrent,
       onChapterUpdate: (patch) => applyChapterUpdateToSession(chapter.id, patch),
       onSourceAction: (action) => dispatchReaderSourceActionRef.current(action, chapter.id),
@@ -1734,6 +1722,7 @@ function ReaderContent({
           return;
         }
 
+        audioRefreshChapter.current = null;
         setChapterContent({
           chapterId: chapter.id,
           text,
@@ -1745,6 +1734,7 @@ function ReaderContent({
           return;
         }
 
+        audioRefreshChapter.current = null;
         setChapterContent({
           chapterId: chapter.id,
           text: null,
@@ -1903,8 +1893,8 @@ function ReaderContent({
     [chapterIndex, changingChapterTheme, formatForReader, session, sessionTheme],
   );
 
-  // 有声书仅有目录播放地址时仍保留标题页和翻页手势，空正文不写入缓存。
-  const readerText = contentText ?? (chapterAudioSrc ? '' : null);
+  // 音频地址和请求选项只交给播放器，不送入正文排版、替换规则或朗读队列。
+  const readerText = isAudioBook ? null : contentText;
   const replaced = useMemo(
     () =>
       currentChapter && readerText !== null ? formatForReader(currentChapter, readerText) : null,
@@ -2330,15 +2320,6 @@ function ReaderContent({
   const chapterAudioPlaying = chapterAudio.playing;
   const chapterAudioToggle = chapterAudio.toggle;
 
-  /** 开始章节音频前先停止朗读：避免章节音频与朗读同时出声 */
-  const handleChapterAudioToggle = useCallback(() => {
-    if (!chapterAudioPlaying) {
-      stopSpeech();
-    }
-
-    chapterAudioToggle();
-  }, [chapterAudioPlaying, chapterAudioToggle, stopSpeech]);
-
   /** 视频开始播放（手动播放或自动播放）时停止朗读并暂停章节音频：避免朗读、音频、视频同时出声 */
   const handleVideoPlayStart = useCallback(() => {
     if (tts.active) {
@@ -2425,6 +2406,7 @@ function ReaderContent({
 
   // 音量键翻页：仅在阅读页聚焦、应用前台、设置开启且未朗读时监听；只含原生模块的 iOS 安装包可用
   const volumeKeyBlocked =
+    isAudioBook ||
     settingsOpen ||
     catalogOpen ||
     catalogClosingForEdit ||
@@ -2511,6 +2493,20 @@ function ReaderContent({
 
       // 确认要切换章节后，中止旧章节仍在运行的图片点击脚本
       abortImageAction();
+      if (isAudioBook) {
+        // 立即卸载旧播放器，新章沿用首次加载流程。等待地址时仍可继续切章。
+        audioPosition.current = 0;
+        audioRefreshChapter.current = null;
+        chapterIndexRef.current = next;
+        setChapterIndex(next);
+        setChapterContent(null);
+        setExtrasOpen(false);
+        setAudioAutoPlay(true);
+        // 已在这里保存新章起点，旧播放器卸载时无需再按暂停写入一次。
+        wasPlayingAudio.current = false;
+        void persistReadingProgress(false);
+        return true;
+      }
       const request = Symbol();
       chapterLoadingRef.current = request;
       // 保留播放页和暂停意图，正文载入后再用新章队列替换。
@@ -2576,7 +2572,7 @@ function ReaderContent({
         return false;
       }
       const playbackFallback =
-        text === null && (isAudioBook || isVideoBook) ? chapterPlaybackFallback(chapter) : null;
+        text === null && isVideoBook ? chapterPlaybackFallback(chapter) : null;
       if (text === null && speechEpochRef.current === speechEpoch) setManualTtsSwitching(false);
       if (fromBoundary && text === null && !playbackFallback) {
         Alert.alert('无法切换章节', error ?? '请稍后重试');
@@ -2637,6 +2633,7 @@ function ReaderContent({
       applyChapterUpdateToSession,
       isAudioBook,
       isVideoBook,
+      persistReadingProgress,
       stopSpeechRaw,
       clearSpeechLayout,
       setCatalogOpen,
@@ -3331,7 +3328,7 @@ function ReaderContent({
 
   /** 两种刷新都抓取详情和目录，等目录成功落库后再处理本轮脚本动作。 */
   const handleRefreshCatalog = useCallback(
-    async (mode: 'catalog' | 'info' = 'catalog', chapterId?: string | null) => {
+    async (mode: 'catalog' | 'info' | 'audio' = 'catalog', chapterId?: string | null) => {
       const current = sessionRef.current;
       const sourceId = current?.book.sourceId;
       if (
@@ -3401,7 +3398,13 @@ function ReaderContent({
           setChapterIndex(nextIndex);
         }
 
-        if ('updatedCount' in result && isAppActiveRef.current) {
+        if (mode === 'audio' && startChapterId && isSameChapter()) {
+          // 请求期间可能已暂停或重新播放，以目录返回时的状态为准。
+          setAudioAutoPlay(wasPlayingAudio.current);
+          chapterCacheRef.current.delete(startChapterId);
+          reloadContent();
+        }
+        if (mode !== 'audio' && 'updatedCount' in result && isAppActiveRef.current) {
           const relocationNotice = formatRelocationNotice(result.relocation);
           Alert.alert(
             relocationNotice ? '目录未更新' : '目录已更新',
@@ -3443,7 +3446,15 @@ function ReaderContent({
         }
       }
     },
-    [abortImageAction, bookId, cacheBusy, catalogBusy, invalidateCatalogRefresh, refreshChapter],
+    [
+      abortImageAction,
+      bookId,
+      cacheBusy,
+      catalogBusy,
+      invalidateCatalogRefresh,
+      refreshChapter,
+      reloadContent,
+    ],
   );
 
   /** 缺口 72：阅读页统一的宿主动作分发器（正文/目录脚本与图片点击脚本共用） */
@@ -3511,7 +3522,11 @@ function ReaderContent({
           return;
         }
 
-        void refreshChapter();
+        if (isCatalogAudioUrl(current?.chapters[chapterIndexRef.current]?.url)) {
+          void handleRefreshCatalog('audio', currentChapterId);
+        } else {
+          void refreshChapter();
+        }
         return;
       }
 
@@ -3574,11 +3589,21 @@ function ReaderContent({
   }, [dispatchReaderSourceAction]);
 
   /** 缺口 71：购买/解锁动作（payAction 返回 true 时刷新本章正文） */
-  const runPayAction = useCallback(async () => {
+  const runPayAction = useCallback(async (confirmed: Chapter, sourceId: string | null) => {
     const current = sessionRef.current;
     const chapter = current?.chapters[chapterIndexRef.current];
 
     if (!current || !chapter || current.book.format !== 'online' || !current.book.sourceId) {
+      return;
+    }
+
+    // 确认框打开期间可能自动续章，不能按新章执行上一个确认。
+    if (
+      chapter.id !== confirmed.id ||
+      chapter.url !== confirmed.url ||
+      current.book.sourceId !== sourceId
+    ) {
+      Alert.alert('章节已变化', '请重新确认要解锁的章节。');
       return;
     }
 
@@ -3614,15 +3639,15 @@ function ReaderContent({
         result.success &&
         sessionRef.current?.chapters[chapterIndexRef.current]?.id === chapter.id
       ) {
-        Alert.alert('购买成功', '已解锁本章，将重新加载正文。');
+        Alert.alert('购买成功', '已解锁本章，将重新加载。');
         if (!refreshRequested) {
-          await refreshChapter();
+          dispatchReaderSourceActionRef.current({ type: 'refreshContent' }, chapter.id);
         }
       }
     } catch (error) {
       Alert.alert('购买操作失败', getErrorMessage(error));
     }
-  }, [refreshChapter]);
+  }, []);
 
   const handlePayAction = useCallback(() => {
     const current = sessionRef.current;
@@ -3637,7 +3662,7 @@ function ReaderContent({
       {
         text: '继续',
         onPress: () => {
-          void runPayAction();
+          void runPayAction(chapter, current.book.sourceId);
         },
       },
     ]);
@@ -3670,7 +3695,7 @@ function ReaderContent({
     const current = sessionRef.current;
     const chapter = current?.chapters[chapterIndexRef.current];
 
-    if (!current || !chapter || current.book.format !== 'online' || !current.book.sourceId) {
+    if (!current || !chapter || current.book.format !== 'online') {
       return;
     }
 
@@ -3684,19 +3709,21 @@ function ReaderContent({
       return;
     }
 
-    const callback = await dispatchSourceCallback({
-      sourceId: current.book.sourceId,
-      event: SOURCE_CALLBACK_EVENTS.clickCopyPlayUrl,
-      book: current.book,
-      chapter,
-      result: url,
-      hooks: {
-        onSourceAction: (action) => dispatchReaderSourceActionRef.current(action, chapter.id),
-      },
-    });
+    const callback =
+      current.book.sourceId &&
+      (await dispatchSourceCallback({
+        sourceId: current.book.sourceId,
+        event: SOURCE_CALLBACK_EVENTS.clickCopyPlayUrl,
+        book: current.book,
+        chapter,
+        result: url,
+        hooks: {
+          onSourceAction: (action) => dispatchReaderSourceActionRef.current(action, chapter.id),
+        },
+      }));
 
     if (
-      !callback.proceed ||
+      (callback && !callback.proceed) ||
       sessionRef.current?.chapters[chapterIndexRef.current]?.id !== chapter.id
     ) {
       return;
@@ -4679,7 +4706,8 @@ function ReaderContent({
     };
   }, [autoReadMode, autoReadReady, autoReadSeconds, goToChapter]);
 
-  /** 睡眠定时：到点停止自动阅读与朗读 */
+  /** 定时跨章节生效。到点时取消待播放的请求，已暂停的听书保持暂停。 */
+  const pauseChapterAudio = chapterAudio.pause;
   const handleSleepChange = useCallback(
     (minutes: number) => {
       if (sleepTimerRef.current) {
@@ -4701,12 +4729,17 @@ function ReaderContent({
         sleepTimerRef.current = null;
         setSleepMinutes(0);
         setSleepUntil(null);
+        if (isAudioBook) {
+          setAudioAutoPlay(false);
+          pauseChapterAudio();
+          return;
+        }
         setAutoReadState('off');
         stopSpeech();
         Alert.alert('睡眠定时', '已到设定时间，自动阅读与朗读已停止。');
       }, minutes * 60_000);
     },
-    [stopSpeech],
+    [isAudioBook, pauseChapterAudio, stopSpeech],
   );
 
   useEffect(
@@ -4890,7 +4923,6 @@ function ReaderContent({
         return;
       }
 
-      setAudioAutoPlay(true);
       void goToChapter(chapterIndex + 1);
     };
   }, [chapterIndex, goToChapter, isLastChapter]);
@@ -5079,6 +5111,98 @@ function ReaderContent({
     );
   }
 
+  const sourceVideoOverlay = videoOverlay ? (
+    overlayPlayback.pending ? (
+      <Modal visible transparent animationType="fade" onRequestClose={() => setVideoOverlay(null)}>
+        <View style={[styles.centered, { backgroundColor: 'rgba(0, 0, 0, 0.4)' }]}>
+          <ActivityIndicator color={palette.mutedText} />
+        </View>
+      </Modal>
+    ) : (
+      <VideoPlayerOverlay
+        key={`${videoOverlay.url}:${videoOverlay.isFloat ? 'float' : 'full'}`}
+        url={videoOverlay.url}
+        title={videoOverlay.title}
+        isFloat={videoOverlay.isFloat}
+        headers={overlayPlayback.headers}
+        headerError={overlayPlayback.error}
+        palette={palette}
+        accent={theme.colors.accent}
+        onClose={() => setVideoOverlay(null)}
+        onOpenExternal={openVideoInBrowser}
+        onError={handleVideoPlayerError}
+        onPlayStart={handleVideoPlayStart}
+      />
+    )
+  ) : null;
+
+  if (isAudioBook && currentChapter) {
+    const error =
+      audioPlayback.error ??
+      chapterAudio.error ??
+      (!chapterAudioSrc && contentError ? '获取音频地址失败' : null);
+    const pending =
+      !activeContent ||
+      audioHeadersPending ||
+      (!!playableAudioSrc && !chapterAudio.player && !error);
+    return (
+      <>
+        <Stack.Screen options={screenOptions} />
+        {isExpoGo ? null : <StatusBar hidden={false} style={toolbarDark ? 'light' : 'dark'} />}
+        <AudioBookPlayer
+          palette={ttsPalette}
+          onRateChange={setSpeechRate}
+          sleepMinutes={sleepMinutes}
+          sleepUntil={sleepUntil}
+          onSleepChange={handleSleepChange}
+          book={session.book}
+          chapters={session.chapters}
+          index={chapterIndex}
+          audio={chapterAudio}
+          src={playableAudioSrc}
+          pending={pending}
+          error={error}
+          onBack={goBack}
+          onSelect={(index) => {
+            if (index !== chapterIndex) void goToChapter(index);
+          }}
+          onRefresh={() => {
+            if (session.book.sourceId && isCatalogAudioUrl(currentChapter.url)) {
+              void handleRefreshCatalog('audio', currentChapter.id);
+              return;
+            }
+            audioRefreshChapter.current = currentChapter.id;
+            chapterCacheRef.current.delete(currentChapter.id);
+            setAudioAutoPlay(chapterAudio.playing);
+            reloadContent();
+          }}
+          onSwitchSource={openSwitchSource}
+          onCopyUrl={audioPlaybackUrl ? handleCopyPlayUrl : undefined}
+          onPay={payActionAvailable ? handlePayAction : undefined}
+          onSourceButton={customButtonAvailable ? handleSourceCustomButton : undefined}
+          onExtras={
+            hasChapterExtras(currentChapter.lyric, currentChapter.danmaku)
+              ? () => setExtrasOpen(true)
+              : undefined
+          }
+        />
+        {sourceVideoOverlay}
+        {extrasOpen ? (
+          <ChapterExtrasSheet
+            chapterTitle={currentChapter.title}
+            lyric={currentChapter.lyric}
+            danmaku={currentChapter.danmaku}
+            audioPlayer={chapterAudio.player}
+            onSeek={chapterAudio.seek}
+            onClose={() => setExtrasOpen(false)}
+            danmakuSettings={danmakuPrefs.settings}
+            onDanmakuSettingsChange={danmakuPrefs.update}
+          />
+        ) : null}
+      </>
+    );
+  }
+
   const catalogColors = { ...panelColors, secondary: withReaderColorAlpha(palette.text, 0.8) };
   const catalogMenu =
     canEditBookContent && !session.pendingCatalog
@@ -5091,7 +5215,7 @@ function ReaderContent({
                 onRefresh: () => handleRefreshCatalog(),
                 onPay: payActionAvailable ? handlePayAction : undefined,
                 onSourceButton: customButtonAvailable ? handleSourceCustomButton : undefined,
-                onCopyPlayUrl: isAudioBook || isVideoBook ? handleCopyPlayUrl : undefined,
+                onCopyPlayUrl: isVideoBook ? handleCopyPlayUrl : undefined,
                 onClearCache: handleClearContentCache,
               }
             : undefined,
@@ -5206,6 +5330,7 @@ function ReaderContent({
 
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <KeepReaderAwake />
       <Stack.Screen options={screenOptions} />
       {isExpoGo ? null : (
         <StatusBar
@@ -5782,9 +5907,7 @@ function ReaderContent({
             lyric={currentChapter.lyric}
             danmaku={currentChapter.danmaku}
             onClose={() => setExtrasOpen(false)}
-            audioPlayer={isAudioBook ? chapterAudio.player : null}
             getCurrentTime={isVideoBook ? readExtrasVideoTime : undefined}
-            onSeek={isAudioBook ? chapterAudio.seek : undefined}
             danmakuSettings={danmakuPrefs.settings}
             onDanmakuSettingsChange={danmakuPrefs.update}
             palette={palette}
@@ -5792,35 +5915,7 @@ function ReaderContent({
           />
         ) : null}
 
-        {videoOverlay ? (
-          overlayPlayback.pending ? (
-            <Modal
-              visible
-              transparent
-              animationType="fade"
-              onRequestClose={() => setVideoOverlay(null)}
-            >
-              <View style={[styles.centered, { backgroundColor: 'rgba(0, 0, 0, 0.4)' }]}>
-                <ActivityIndicator color={palette.mutedText} />
-              </View>
-            </Modal>
-          ) : (
-            <VideoPlayerOverlay
-              key={`${videoOverlay.url}:${videoOverlay.isFloat ? 'float' : 'full'}`}
-              url={videoOverlay.url}
-              title={videoOverlay.title}
-              isFloat={videoOverlay.isFloat}
-              headers={overlayPlayback.headers}
-              headerError={overlayPlayback.error}
-              palette={palette}
-              accent={theme.colors.accent}
-              onClose={() => setVideoOverlay(null)}
-              onOpenExternal={openVideoInBrowser}
-              onError={handleVideoPlayerError}
-              onPlayStart={handleVideoPlayStart}
-            />
-          )
-        ) : null}
+        {sourceVideoOverlay}
 
         {viewerImage ? (
           <ReaderImageViewer image={viewerImage} onClose={() => setViewerImage(null)} />
@@ -5886,50 +5981,6 @@ function ReaderContent({
               onToggleAutoRead: toggleAutoRead,
               onOpenAutoReadSettings: openAutoReadPanel,
             }}
-            audio={
-              isAudioBook && currentChapter ? (
-                <View style={styles.audioBar}>
-                  <ChapterAudioBar
-                    key={`${currentChapter.id}:${chapterAudioSrc ?? ''}`}
-                    chapterTitle={currentChapter.title}
-                    src={playableAudioSrc}
-                    palette={palette}
-                    accent={theme.colors.accent}
-                    playing={chapterAudio.playing}
-                    error={audioPlayback.error ?? chapterAudio.error}
-                    onToggle={handleChapterAudioToggle}
-                    player={chapterAudio.player}
-                    rate={chapterAudio.rate}
-                    onSeek={chapterAudio.seek}
-                    onCycleRate={chapterAudio.cycleRate}
-                    chapters={session?.chapters ?? []}
-                    chapterIndex={chapterIndex}
-                    onSelectChapter={(index) => {
-                      if (index === chapterIndex) {
-                        return;
-                      }
-
-                      setAudioAutoPlay(true);
-                      void goToChapter(index);
-                    }}
-                    canPrev={!isFirstChapter}
-                    canNext={!isLastChapter}
-                    onPrev={() => {
-                      if (!isFirstChapter) {
-                        setAudioAutoPlay(true);
-                        void goToChapter(chapterIndex - 1);
-                      }
-                    }}
-                    onNext={() => {
-                      if (!isLastChapter) {
-                        setAudioAutoPlay(true);
-                        void goToChapter(chapterIndex + 1);
-                      }
-                    }}
-                  />
-                </View>
-              ) : null
-            }
             progress={
               <ChapterProgressBar
                 ratio={chapterProgressRatio}
@@ -6317,6 +6368,7 @@ function ReaderContent({
           paragraphs={ttsParagraphs}
           timeline={tts.timeline}
           rate={speechRate}
+          onRateChange={setSpeechRate}
           paused={tts.paused}
           switching={ttsSwitching}
           voice={
@@ -6324,7 +6376,9 @@ function ReaderContent({
               ? { name: '未配置', detail: speechEngine === 'mimo' ? '小米 MiMo' : 'HTTP 接口' }
               : voiceInfo(speechEngine, selectedVoice.id, selectedVoice.name)
           }
+          sleepMinutes={sleepMinutes}
           sleepUntil={sleepUntil}
+          onSleepChange={handleSleepChange}
           musicEnabled={bgmEnabled && !!activeBgmTrack}
           onSettings={openTtsPanel}
           onToggle={toggleSpeechPause}
@@ -6434,11 +6488,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  audioBar: {
-    paddingHorizontal: 12,
-    paddingTop: 4,
-    paddingBottom: 6,
   },
   autoReadCardDock: {
     position: 'absolute',

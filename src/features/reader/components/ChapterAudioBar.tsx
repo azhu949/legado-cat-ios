@@ -3,25 +3,22 @@
  *
  * - 播放状态由 useChapterAudio 在阅读页层持有（底栏隐藏 / 打开面板不会中断播放，切章才重建播放器）；
  * - 进度：订阅 expo-audio 的 playbackStatusUpdate（500ms）取 currentTime / duration，自绘可点击、可拖动进度条 seek；
- * - 倍速：1x / 1.25x / 1.5x / 2x 循环；
- * - 上下章与曲目列表：阅读页传入章节列表、当前章下标与切章回调，列表用 FlatList 定位到当前章；
+ * - 全屏听书沿用朗读倍速，详情试听单独循环切换档位；
+ * - 全屏页和详情试听共用播放器，章节选择与定时等功能仅在全屏页显示；
  * - 后台播放：起播时申请后台播放会话模式（audioSession），暂停 / 结束 / 离开时释放并恢复默认模式，并在播放中注册锁屏媒体信息
  *   （需在 app.json 的 UIBackgroundModes 中启用 audio）。
  */
 
 import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
-import { ListMusic, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pause, Play } from 'lucide-react-native';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  FlatList,
-  Modal,
   Pressable,
   StyleSheet,
   View,
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/ui/AppText';
 import {
@@ -74,9 +71,6 @@ function parseHeaderJson(json: string): Record<string, string> {
   return {};
 }
 
-/** 章节音频在全局音频会话里的持有者标识 */
-const AUDIO_SESSION_OWNER = 'chapter-audio';
-
 /** 播放中登记锁屏媒体信息 */
 function activateAudioLockScreen(player: AudioPlayer, title?: string): void {
   try {
@@ -95,6 +89,12 @@ function clearAudioLockScreen(player: AudioPlayer): void {
 }
 
 export interface ChapterAudioOptions {
+  /** 正式听书与朗读共用阅读设置，详情试听用独立的临时倍速。 */
+  rate?: number;
+  /** 即使两章返回同一个播放地址，也要重新建立播放会话。 */
+  chapterId?: string;
+  /** 正式播放才传入。复用进度表的章内比例，预览不读写进度。 */
+  position?: { read: () => number; write: (ratio: number) => void };
   /** 章节标题：写入锁屏媒体信息 */
   title?: string;
   /** 书源请求头（含登录 Cookie）：与地址选项里的 header 合并，选项优先 */
@@ -117,6 +117,8 @@ export interface ChapterAudioState {
   /** 当前倍速（切章后保留） */
   rate: number;
   toggle: () => void;
+  /** 主动暂停也会取消仍在等待后台音频会话的起播请求。 */
+  pause: () => void;
   seek: (seconds: number) => void;
   cycleRate: () => void;
 }
@@ -137,6 +139,10 @@ export function useChapterAudio(
   src: string | null,
   options?: ChapterAudioOptions,
 ): ChapterAudioState {
+  // 预览和阅读器可能同时挂载，各自只释放自己持有的后台播放模式。
+  const owner = useId();
+  const chapterId = options?.chapterId;
+  const position = options?.position;
   const title = options?.title;
   const autoPlay = options?.autoPlay === true;
   const onAutoPlayConsumed = options?.onAutoPlayConsumed;
@@ -146,16 +152,20 @@ export function useChapterAudio(
   const headersJson = JSON.stringify(options?.headers ?? {});
   const audioSrc = (src ?? '').trim();
   // 每次章节地址或请求头变化生成新的会话标识，旧会话的快照自动失效，避免复用过期状态
-  const session = useMemo(() => ({ src: audioSrc, headers: headersJson }), [audioSrc, headersJson]);
+  const session = useMemo(
+    () => ({ chapterId, src: audioSrc, headers: headersJson, ready }),
+    [audioSrc, chapterId, headersJson, ready],
+  );
   const [snapshot, setSnapshot] = useState<AudioSnapshot>({
     session: null,
     playing: false,
     error: null,
   });
   const [player, setPlayer] = useState<AudioPlayer | null>(null);
-  const [rate, setRate] = useState(1);
+  const [previewRate, setPreviewRate] = useState(1);
+  const rate = options?.rate ?? previewRate;
   const playerRef = useRef<AudioPlayer | null>(null);
-  const rateRef = useRef(1);
+  const rateRef = useRef(rate);
   const optionsRef = useRef<ChapterAudioOptions>({});
   /** 本次播放结束是否已通知过 onEnded，避免 500ms 状态推送重复触发 */
   const endedNotifiedRef = useRef(false);
@@ -166,12 +176,22 @@ export function useChapterAudio(
     optionsRef.current = { title, autoPlay, onAutoPlayConsumed, onEnded };
   }, [autoPlay, onAutoPlayConsumed, onEnded, title]);
 
-  // 仅在组件真正卸载时释放后台会话持有；切章由新章节会话续接，避免清理阶段先把模式降回默认
+  // 调速不重建播放器。切章或重试时，新播放器也从这里读取最新倍速。
+  useEffect(() => {
+    rateRef.current = rate;
+    try {
+      playerRef.current?.setPlaybackRate(rate, 'high');
+    } catch {
+      // 播放器已释放
+    }
+  }, [rate]);
+
+  // 页面卸载时释放后台会话，临时失焦或等待新章节也不应占用音频模式。
   useEffect(
     () => () => {
-      releaseBackgroundAudioMode(AUDIO_SESSION_OWNER);
+      releaseBackgroundAudioMode(owner);
     },
-    [],
+    [owner],
   );
 
   useEffect(() => {
@@ -181,9 +201,8 @@ export function useChapterAudio(
     // 请求头就绪前不建播放器：autoPlay 的消费与建播放器一起推迟到就绪之后，
     // 否则会先用空请求头发起一次注定失败的请求
     if (!ready) {
-      return () => {
-        active = false;
-      };
+      releaseBackgroundAudioMode(owner);
+      return;
     }
 
     // autoPlay 的消费与能否创建播放器解耦：本章无地址或创建失败时也复位调用方标记
@@ -200,7 +219,7 @@ export function useChapterAudio(
     const parsedSource = parsePlayUrlSource(audioSrc);
     if (!parsedSource || parsedSource.uri === null) {
       const error = parsedSource?.error ?? null;
-      releaseBackgroundAudioMode(AUDIO_SESSION_OWNER);
+      releaseBackgroundAudioMode(owner);
       playerRef.current = null;
       void Promise.resolve().then(() => {
         if (!active) {
@@ -245,7 +264,9 @@ export function useChapterAudio(
     }
 
     playerRef.current = created;
-    endedNotifiedRef.current = false;
+    // 播完后重新打开会收到原生播放器的初始零点。用户重播或拖动前保留完成进度。
+    let resume = position?.read() ?? 0;
+    endedNotifiedRef.current = resume === 1;
 
     if (created) {
       // 切章后沿用之前选择的倍速
@@ -256,7 +277,33 @@ export function useChapterAudio(
       }
     }
 
+    // 时长就绪后只恢复一次。等待 seek 完成时忽略原生层上报的旧位置。
+    let restoring = false;
+    const updatePosition = (status: AudioPlayer['currentStatus']) => {
+      if (!position || !created || restoring || status.error || status.isLive) return;
+      const { duration, currentTime } = status;
+      if (status.didJustFinish || endedNotifiedRef.current) {
+        position.write(1);
+        return;
+      }
+      if (!status.isLoaded || !Number.isFinite(duration) || duration <= 0) return;
+      if (resume > 0 && resume < 1) {
+        const seconds = resume * duration;
+        resume = 0;
+        restoring = true;
+        void created
+          .seekTo(seconds)
+          .catch(() => undefined)
+          .finally(() => {
+            restoring = false;
+          });
+      } else if (Number.isFinite(currentTime)) {
+        position.write(Math.max(0, Math.min(1, currentTime / duration)));
+      }
+    };
     const subscription = created?.addListener('playbackStatusUpdate', (status) => {
+      if (!active) return;
+      updatePosition(status);
       const nextError = status.error ? '音频播放失败，请检查章节地址是否可用。' : null;
       const finished = !nextError && Boolean(status.didJustFinish);
       const nextPlaying = nextError || finished ? false : Boolean(status.playing);
@@ -264,7 +311,9 @@ export function useChapterAudio(
       if (finished) {
         if (!endedNotifiedRef.current) {
           endedNotifiedRef.current = true;
-          void Promise.resolve().then(() => optionsRef.current.onEnded?.());
+          void Promise.resolve().then(() => {
+            if (active) optionsRef.current.onEnded?.();
+          });
         }
       } else if (status.playing) {
         endedNotifiedRef.current = false;
@@ -276,7 +325,7 @@ export function useChapterAudio(
           clearAudioLockScreen(created);
         }
 
-        releaseBackgroundAudioMode(AUDIO_SESSION_OWNER);
+        releaseBackgroundAudioMode(owner);
       }
 
       setSnapshot((previous) => {
@@ -302,10 +351,12 @@ export function useChapterAudio(
       });
     });
 
+    if (created && position) updatePosition(created.currentStatus);
+
     // 新会话未自动续播或创建失败时释放旧章节的后台会话持有；
     // 自动续播保持持有直到新章节起播，避免切章时先降级回默认模式
     if (!created || optionsRef.current.autoPlay !== true) {
-      releaseBackgroundAudioMode(AUDIO_SESSION_OWNER);
+      releaseBackgroundAudioMode(owner);
     }
 
     if (created && optionsRef.current.autoPlay === true) {
@@ -313,7 +364,7 @@ export function useChapterAudio(
       const request = (playRequestRef.current += 1);
 
       void (async () => {
-        await holdBackgroundAudioMode(AUDIO_SESSION_OWNER).catch(() => undefined);
+        await holdBackgroundAudioMode(owner).catch(() => undefined);
 
         if (!active || playerRef.current !== currentPlayer || playRequestRef.current !== request) {
           return;
@@ -328,7 +379,7 @@ export function useChapterAudio(
             }
           });
         } catch {
-          releaseBackgroundAudioMode(AUDIO_SESSION_OWNER);
+          releaseBackgroundAudioMode(owner);
           void Promise.resolve().then(() => {
             if (active) {
               setSnapshot({ session, playing: false, error: '音频播放失败，请稍后重试。' });
@@ -358,16 +409,35 @@ export function useChapterAudio(
 
         try {
           created.pause();
+        } catch {
+          // 暂停失败仍要释放播放器
+        }
+        try {
           created.remove();
         } catch {
           // 播放器可能已被释放
         }
       }
     };
-  }, [audioSrc, headersJson, ready, session]);
+  }, [audioSrc, headersJson, owner, position, ready, session]);
 
   const playing = snapshot.session === session ? snapshot.playing : false;
   const error = snapshot.session === session ? snapshot.error : null;
+
+  const pause = useCallback(() => {
+    playRequestRef.current += 1;
+    const current = playerRef.current;
+    if (!current) return;
+    try {
+      current.pause();
+      clearAudioLockScreen(current);
+      setSnapshot((last) => (last.playing ? { ...last, playing: false } : last));
+    } catch {
+      setSnapshot((last) => ({ ...last, playing: false, error: '暂停失败，请重试。' }));
+    } finally {
+      releaseBackgroundAudioMode(owner);
+    }
+  }, [owner]);
 
   const toggle = useCallback(() => {
     const current = playerRef.current;
@@ -378,11 +448,7 @@ export function useChapterAudio(
 
     try {
       if (playing) {
-        playRequestRef.current += 1;
-        current.pause();
-        clearAudioLockScreen(current);
-        releaseBackgroundAudioMode(AUDIO_SESSION_OWNER);
-        setSnapshot({ session, playing: false, error: null });
+        pause();
         return;
       }
 
@@ -390,7 +456,7 @@ export function useChapterAudio(
       const shouldRestart = endedNotifiedRef.current;
 
       void (async () => {
-        await holdBackgroundAudioMode(AUDIO_SESSION_OWNER).catch(() => undefined);
+        await holdBackgroundAudioMode(owner).catch(() => undefined);
 
         if (playerRef.current !== current || playRequestRef.current !== request) {
           return;
@@ -410,13 +476,13 @@ export function useChapterAudio(
             }
           }
 
+          endedNotifiedRef.current = false;
           current.setPlaybackRate(rateRef.current, 'high');
           current.play();
           activateAudioLockScreen(current, optionsRef.current.title);
-          endedNotifiedRef.current = false;
           setSnapshot({ session, playing: true, error: null });
         } catch {
-          releaseBackgroundAudioMode(AUDIO_SESSION_OWNER);
+          releaseBackgroundAudioMode(owner);
           setSnapshot({
             session,
             playing: false,
@@ -425,57 +491,50 @@ export function useChapterAudio(
         }
       })();
     } catch {
-      releaseBackgroundAudioMode(AUDIO_SESSION_OWNER);
+      releaseBackgroundAudioMode(owner);
       setSnapshot({
         session,
         playing: false,
         error: '音频播放失败，请稍后重试。',
       });
     }
-  }, [audioSrc, playing, session]);
+  }, [audioSrc, owner, pause, playing, session]);
 
-  const seek = useCallback((seconds: number) => {
-    const current = playerRef.current;
+  const seek = useCallback(
+    (seconds: number) => {
+      const current = playerRef.current;
 
-    if (!current || !Number.isFinite(seconds)) {
-      return;
-    }
+      if (!current || !Number.isFinite(seconds)) {
+        return;
+      }
 
-    endedNotifiedRef.current = false;
+      endedNotifiedRef.current = false;
 
-    try {
-      void current.seekTo(Math.max(0, seconds)).catch(() => undefined);
-    } catch {
-      // 播放器已释放
-    }
-  }, []);
+      try {
+        const duration = current.duration;
+        const target = Math.max(0, duration > 0 ? Math.min(duration, seconds) : seconds);
+        void current.seekTo(target).catch(() => undefined);
+        if (position && duration > 0) position.write(target / duration);
+      } catch {
+        // 播放器已释放
+      }
+    },
+    [position],
+  );
 
   const cycleRate = useCallback(() => {
-    const next = nextAudioPlaybackRate(rateRef.current);
-
-    rateRef.current = next;
-    setRate(next);
-
-    try {
-      playerRef.current?.setPlaybackRate(next, 'high');
-    } catch {
-      // 播放器已释放
-    }
+    setPreviewRate(nextAudioPlaybackRate);
   }, []);
 
-  return { player, playing, error, rate, toggle, seek, cycleRate };
-}
-
-export interface AudioTrackItem {
-  id: string;
-  title: string;
+  return { player, playing, error, rate, toggle, pause, seek, cycleRate };
 }
 
 export interface ChapterAudioBarProps {
+  pending?: boolean;
   chapterTitle: string;
   /** 音频章节播放地址（章节 resourceUrl，缺省回落章节内容地址） */
   src: string | null;
-  palette: ReaderPalette;
+  palette: Pick<ReaderPalette, 'toolbar' | 'separator' | 'text' | 'mutedText'>;
   /** 阅读配色里没有语义强调色，由调用方传入主题强调色 */
   accent: string;
   playing: boolean;
@@ -487,26 +546,11 @@ export interface ChapterAudioBarProps {
   rate?: number;
   onSeek?: (seconds: number) => void;
   onCycleRate?: () => void;
-  /** 本书章节列表：提供后显示曲目列表入口 */
-  chapters?: readonly AudioTrackItem[];
-  chapterIndex?: number;
-  onSelectChapter?: (index: number) => void;
-  canPrev?: boolean;
-  canNext?: boolean;
-  onPrev?: () => void;
-  onNext?: () => void;
 }
 
-const TRACK_ROW_HEIGHT = 46;
-const TRACK_ROW_INITIAL = 24;
-
-/**
- * 音频书源章节播放条。
- *
- * 展示播放 / 暂停、上下章、进度条与时间、倍速、曲目列表入口；
- * 播放器由 useChapterAudio 在阅读页层持有，底栏隐藏或打开设置时不会中断播放。
- */
+/** 详情页单章试听。完整书籍的播放与选章由 AudioBookPlayer 提供。 */
 export function ChapterAudioBar({
+  pending = false,
   chapterTitle,
   src,
   palette,
@@ -518,27 +562,16 @@ export function ChapterAudioBar({
   rate = 1,
   onSeek,
   onCycleRate,
-  chapters,
-  chapterIndex,
-  onSelectChapter,
-  canPrev = false,
-  canNext = false,
-  onPrev,
-  onNext,
 }: ChapterAudioBarProps) {
   const audioSrc = (src ?? '').trim();
   const progress = useAudioProgress(player);
   const duration = progress.duration;
   const currentTime = progress.currentTime;
   const theme = useAppTheme();
-  const insets = useSafeAreaInsets();
-  const [listOpen, setListOpen] = useState(false);
   const [trackWidth, setTrackWidth] = useState(0);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
   const trackWidthRef = useRef(0);
   const dragRatioRef = useRef<number | null>(null);
-  const tracks = chapters ?? [];
-  const activeTrackIndex = Math.max(0, Math.min(tracks.length - 1, chapterIndex ?? 0));
 
   const handleTrackLayout = useCallback((event: LayoutChangeEvent) => {
     const width = event.nativeEvent.layout.width;
@@ -603,103 +636,22 @@ export function ChapterAudioBar({
   const progressRatio =
     dragRatio ?? (duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0);
   const fillWidth = trackWidth * progressRatio;
-  const seekable = Boolean(audioSrc) && duration > 0 && Boolean(onSeek);
+  const canPlay = !!audioSrc && !!player && !error;
+  const seekable = canPlay && duration > 0 && !!onSeek;
+  const loading = pending || (canPlay && progress.loading);
+  const jump = (seconds: number) => {
+    if (seekable) onSeek(Math.max(0, Math.min(duration, currentTime + seconds)));
+  };
 
   return (
-    <View style={{ gap: 6 }}>
-      <View style={styles.row}>
-        <Pressable
-          onPress={() => onPrev?.()}
-          disabled={!canPrev || !onPrev}
-          accessibilityRole="button"
-          accessibilityLabel="上一章"
-          hitSlop={6}
-          style={[styles.skipButton, { opacity: canPrev && onPrev ? 1 : 0.35 }]}
-        >
-          <SkipBack size={16} strokeWidth={2.2} color={palette.text} />
-        </Pressable>
-
-        <Pressable
-          onPress={onToggle}
-          disabled={!audioSrc}
-          accessibilityRole="button"
-          accessibilityLabel={playing ? '暂停章节音频' : '播放章节音频'}
-          hitSlop={8}
-          style={[
-            styles.playButton,
-            {
-              backgroundColor: palette.toolbar,
-              borderColor: palette.separator,
-              opacity: audioSrc ? 1 : 0.4,
-            },
-          ]}
-        >
-          {playing ? (
-            <Pause size={18} strokeWidth={2.2} color={accent} />
-          ) : (
-            <Play size={18} strokeWidth={2.2} color={accent} />
-          )}
-        </Pressable>
-
-        <Pressable
-          onPress={() => onNext?.()}
-          disabled={!canNext || !onNext}
-          accessibilityRole="button"
-          accessibilityLabel="下一章"
-          hitSlop={6}
-          style={[styles.skipButton, { opacity: canNext && onNext ? 1 : 0.35 }]}
-        >
-          <SkipForward size={16} strokeWidth={2.2} color={palette.text} />
-        </Pressable>
-
-        <View style={styles.textBlock}>
-          <AppText variant="footnote" numberOfLines={1} style={{ color: palette.text }}>
-            {chapterTitle || '章节音频'}
-          </AppText>
-          {audioSrc || !error ? (
-            <AppText variant="caption1" numberOfLines={1} style={{ color: palette.mutedText }}>
-              {audioSrc
-                ? `${formatAudioTime(currentTime)} / ${formatAudioTime(duration)}`
-                : '本章没有可播放的音频地址'}
-            </AppText>
-          ) : null}
-        </View>
-
-        {onCycleRate ? (
-          <Pressable
-            onPress={onCycleRate}
-            disabled={!audioSrc}
-            accessibilityRole="button"
-            accessibilityLabel="切换播放倍速"
-            hitSlop={6}
-            style={[
-              styles.rateChip,
-              {
-                backgroundColor: palette.toolbar,
-                borderColor: palette.separator,
-                opacity: audioSrc ? 1 : 0.4,
-              },
-            ]}
-          >
-            <AppText variant="caption1" style={{ color: accent }}>
-              {formatAudioPlaybackRate(rate)}
-            </AppText>
-          </Pressable>
-        ) : null}
-
-        {tracks.length > 0 ? (
-          <Pressable
-            onPress={() => setListOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel="打开曲目列表"
-            hitSlop={6}
-            style={styles.iconButton}
-          >
-            <ListMusic size={18} strokeWidth={2} color={palette.text} />
-          </Pressable>
-        ) : null}
-      </View>
-
+    <View style={{ gap: 8 }}>
+      <AppText
+        variant="headline"
+        numberOfLines={2}
+        style={{ color: palette.text, textAlign: 'center' }}
+      >
+        {chapterTitle || '章节音频'}
+      </AppText>
       <View
         style={styles.trackHost}
         onLayout={handleTrackLayout}
@@ -710,125 +662,92 @@ export function ChapterAudioBar({
         onResponderMove={handleSeekMove}
         onResponderRelease={handleSeekRelease}
         onResponderTerminate={handleSeekRelease}
+        accessible
         accessibilityRole="adjustable"
+        accessibilityState={{ disabled: !seekable }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={({ nativeEvent }) =>
+          jump(nativeEvent.actionName === 'increment' ? 15 : -15)
+        }
         accessibilityLabel="音频播放进度"
         accessibilityValue={{ min: 0, max: 100, now: Math.round(progressRatio * 100) }}
       >
-        <View style={[styles.trackBar, { backgroundColor: palette.separator }]}>
+        <View
+          pointerEvents="none"
+          style={[styles.trackBar, { backgroundColor: palette.separator }]}
+        >
           <View style={[styles.trackFill, { backgroundColor: accent, width: fillWidth }]} />
         </View>
       </View>
-
-      {error ? (
-        <AppText variant="caption1" numberOfLines={2} style={{ color: palette.mutedText }}>
-          {error}
+      <View style={styles.timeRow}>
+        <AppText variant="footnote" style={{ color: palette.mutedText }}>
+          {formatAudioTime(dragRatio === null ? currentTime : dragRatio * duration)}
+        </AppText>
+        <AppText variant="footnote" style={{ color: palette.mutedText }}>
+          {formatAudioTime(duration)}
+        </AppText>
+      </View>
+      {loading || error || !audioSrc ? (
+        <AppText
+          variant="footnote"
+          accessibilityLiveRegion="polite"
+          style={{ color: palette.mutedText, textAlign: 'center' }}
+        >
+          {error ?? (loading ? '正在加载音频' : '本章没有可播放的音频地址')}
         </AppText>
       ) : null}
-
-      {listOpen && tracks.length > 0 ? (
-        <Modal transparent animationType="slide" visible onRequestClose={() => setListOpen(false)}>
-          <View style={[styles.listOverlay, { backgroundColor: theme.colors.overlay }]}>
-            <Pressable
-              style={StyleSheet.absoluteFill}
-              onPress={() => setListOpen(false)}
-              accessibilityLabel="关闭曲目列表"
-            />
-
-            <View
-              style={[
-                styles.listSheet,
-                {
-                  paddingBottom: insets.bottom,
-                  backgroundColor: theme.colors.surface,
-                  borderTopLeftRadius: theme.radius.xl,
-                  borderTopRightRadius: theme.radius.xl,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.listHeader,
-                  {
-                    borderBottomColor: theme.colors.separator,
-                    paddingHorizontal: theme.spacing.lg,
-                    paddingVertical: theme.spacing.md,
-                  },
-                ]}
-              >
-                <View style={styles.listHeaderTitle}>
-                  <AppText variant="headline">曲目列表</AppText>
-                  <AppText variant="caption1" color="secondaryLabel">
-                    共 {tracks.length} 章
-                  </AppText>
-                </View>
-
-                <Pressable
-                  onPress={() => setListOpen(false)}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel="关闭曲目列表"
-                  style={styles.headerAction}
-                >
-                  <X size={20} strokeWidth={2.2} color={theme.colors.secondaryLabel} />
-                </Pressable>
-              </View>
-
-              <FlatList
-                data={tracks}
-                keyExtractor={(item, index) => `${item.id}:${index}`}
-                getItemLayout={(_, index) => ({
-                  length: TRACK_ROW_HEIGHT,
-                  offset: TRACK_ROW_HEIGHT * index,
-                  index,
-                })}
-                initialScrollIndex={activeTrackIndex}
-                onScrollToIndexFailed={() => undefined}
-                initialNumToRender={TRACK_ROW_INITIAL}
-                windowSize={7}
-                renderItem={({ item, index }) => {
-                  const current = index === activeTrackIndex;
-
-                  return (
-                    <Pressable
-                      onPress={() => {
-                        setListOpen(false);
-                        onSelectChapter?.(index);
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${current ? '当前章节，' : ''}${item.title}`}
-                      style={[
-                        styles.trackRow,
-                        {
-                          height: TRACK_ROW_HEIGHT,
-                          paddingHorizontal: theme.spacing.lg,
-                          borderBottomColor: theme.colors.separator,
-                        },
-                      ]}
-                    >
-                      <AppText variant="caption1" color="tertiaryLabel" style={styles.trackIndex}>
-                        {index + 1}
-                      </AppText>
-                      <AppText
-                        variant="subheadline"
-                        numberOfLines={1}
-                        style={[
-                          styles.trackTitle,
-                          {
-                            color: current ? accent : theme.colors.label,
-                            fontWeight: current ? '700' : '400',
-                          },
-                        ]}
-                      >
-                        {item.title}
-                      </AppText>
-                    </Pressable>
-                  );
-                }}
-              />
-            </View>
-          </View>
-        </Modal>
-      ) : null}
+      <View style={styles.row}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="后退 15 秒"
+          disabled={!seekable}
+          onPress={() => jump(-15)}
+          style={[styles.skipButton, { opacity: seekable ? 1 : 0.35 }]}
+        >
+          <AppText variant="callout" style={{ color: palette.text }}>
+            −15s
+          </AppText>
+        </Pressable>
+        <Pressable
+          onPress={onToggle}
+          disabled={!canPlay}
+          accessibilityRole="button"
+          accessibilityLabel={playing ? '暂停章节音频' : '播放章节音频'}
+          style={[styles.playButton, { backgroundColor: accent, opacity: canPlay ? 1 : 0.4 }]}
+        >
+          {playing ? (
+            <Pause size={28} color={theme.colors.onAccent} />
+          ) : (
+            <Play size={28} color={theme.colors.onAccent} />
+          )}
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="前进 15 秒"
+          disabled={!seekable}
+          onPress={() => jump(15)}
+          style={[styles.skipButton, { opacity: seekable ? 1 : 0.35 }]}
+        >
+          <AppText variant="callout" style={{ color: palette.text }}>
+            +15s
+          </AppText>
+        </Pressable>
+      </View>
+      <View style={styles.row}>
+        {onCycleRate ? (
+          <Pressable
+            onPress={onCycleRate}
+            accessibilityRole="button"
+            accessibilityLabel="切换播放倍速"
+            accessibilityValue={{ text: formatAudioPlaybackRate(rate) }}
+            style={styles.action}
+          >
+            <AppText variant="callout" style={{ color: palette.text }}>
+              倍速 {formatAudioPlaybackRate(rate)}
+            </AppText>
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -836,42 +755,25 @@ export function ChapterAudioBar({
 const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
+    justifyContent: 'space-evenly',
     alignItems: 'center',
-    gap: 8,
+    flexWrap: 'wrap',
   },
+  timeRow: { flexDirection: 'row', justifyContent: 'space-between' },
   skipButton: {
-    width: 28,
-    height: 28,
+    minWidth: 44,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
   playButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    borderWidth: StyleSheet.hairlineWidth,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  textBlock: {
-    flex: 1,
-    minWidth: 0,
-  },
-  rateChip: {
-    minWidth: 44,
-    height: 26,
-    paddingHorizontal: 6,
-    borderRadius: 13,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  iconButton: {
-    width: 28,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  action: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
   trackHost: {
     height: 20,
     justifyContent: 'center',
@@ -884,42 +786,5 @@ const styles = StyleSheet.create({
   trackFill: {
     height: 3,
     borderRadius: 2,
-  },
-  listOverlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  listSheet: {
-    width: '100%',
-    maxHeight: '72%',
-    overflow: 'hidden',
-  },
-  listHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  listHeaderTitle: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  headerAction: {
-    minHeight: 24,
-    justifyContent: 'center',
-  },
-  trackRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  trackIndex: {
-    minWidth: 28,
-  },
-  trackTitle: {
-    flex: 1,
   },
 });

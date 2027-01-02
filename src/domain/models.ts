@@ -161,7 +161,7 @@ export const readingProgressSchema = z.object({
   paragraphIndex: z.number().int().nonnegative(),
   characterOffset: z.number().int().nonnegative(),
   percent: z.number().min(0).max(1),
-  /** 滚动模式下当前章节的滚动比例，分页模式为 0 */
+  /** 滚动阅读或听书的章内进度，分页阅读为 0 */
   scrollRatio: z.number().min(0).max(1),
   updatedAt: z.number().int().nonnegative(),
 });
@@ -170,6 +170,17 @@ export type ReadingProgress = z.infer<typeof readingProgressSchema>;
 /** 滚动比例统一限制在 0 到 1 之间，非法值回退为 0 */
 export function normalizeScrollRatio(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+}
+
+/** 阅读按已进入的章节计，听书按实际播放比例计。保存、换源与恢复共用同一口径。 */
+export function readingProgressPercent(
+  chapterIndex: number,
+  totalChapters: number,
+  audioRatio?: number,
+): number {
+  if (totalChapters <= 0) return 0;
+  const fraction = audioRatio === undefined ? 1 : normalizeScrollRatio(audioRatio);
+  return Math.min(1, (chapterIndex + fraction) / totalChapters);
 }
 
 export const readingHistorySchema = z.object({

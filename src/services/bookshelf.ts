@@ -2,6 +2,7 @@ import { File } from 'expo-file-system';
 
 import { createRepositories, getDatabase, type BookQuery, type Repositories } from '@/database';
 import type { Book, BookGroup, BookStatus, BookWithProgress, ReadingProgress } from '@/domain';
+import { resolveShelfBook, resolveShelfBooks } from './onlineBookType';
 import { AppError, toAppError } from '@/utils/errors';
 
 import { deleteBookCoverFile } from './bookCover';
@@ -40,7 +41,15 @@ export async function loadBookshelf({
         includeContinueBook ? repositories.books.getLastReadWithProgress() : null,
       ]);
 
-      return { books, groups, continueBook };
+      const resolved = await resolveShelfBooks(repositories, books);
+      return {
+        books: resolved,
+        groups,
+        continueBook: continueBook
+          ? (resolved.find((book) => book.id === continueBook.id) ??
+            (await resolveShelfBook(repositories, continueBook)))
+          : null,
+      };
     });
   } catch (error) {
     throw toAppError(error, 'DATABASE_QUERY_FAILED', '读取书架数据失败');
@@ -114,7 +123,7 @@ export async function loadBookOverview(bookId: string): Promise<BookOverview> {
       }
 
       const progress = await repositories.progress.get(bookId);
-      return { book, progress };
+      return { book: await resolveShelfBook(repositories, book), progress };
     });
   } catch (error) {
     if (error instanceof AppError) {

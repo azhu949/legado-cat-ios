@@ -22,6 +22,8 @@ import {
   ReaderSettingsSheet,
   useReaderSettingsPages,
 } from '@/features/reader/components/ReaderSettingsSheet';
+import { ListeningRateRow } from './ListeningRateSheet';
+import { ListeningTimer, type ListeningTimerProps } from './ListeningTimer';
 import { TtsBgmRow, TtsBgmSection } from '@/features/reader/components/TtsBgmSection';
 import { TtsVoiceRow, voiceInfo } from '@/features/reader/components/TtsVoice';
 import { TtsVoiceSheet } from '@/features/reader/components/TtsVoiceSheet';
@@ -32,16 +34,14 @@ import { listReaderTtsVoices, type ReaderTtsVoice } from '@/features/reader/tts/
 import type { useReaderTts } from '@/features/reader/tts/useReaderTts';
 import { SPEECH_PRELOAD_LIMIT } from '@/services/preferences';
 import {
-  SLEEP_TIMER_OPTIONS,
   SPEECH_ENGINE_LABELS,
   SPEECH_ENGINE_ORDER,
-  SPEECH_RATE_RANGE,
   type HttpTtsEngineRecord,
   type SpeechEngine,
 } from '@/stores/readerSettingsStore';
 import type { ReaderPalette } from '@/theme/readerTheme';
 
-export interface TtsPanelProps {
+export interface TtsPanelProps extends ListeningTimerProps {
   initialPage?: TtsPage;
   voicePreview: ReturnType<typeof useReaderTts>['voicePreview'];
   visible: boolean;
@@ -59,8 +59,6 @@ export interface TtsPanelProps {
   preloadCount: number;
   onPreloadChange: (count: number) => void;
   readAloudByPage: boolean;
-  sleepMinutes: number;
-  sleepUntil: number | null;
   onToggle: () => void;
   onEngineChange: (engine: SpeechEngine) => void;
   onVoiceChange: (voiceId: string) => void;
@@ -70,31 +68,21 @@ export interface TtsPanelProps {
   onManageEngines: () => void;
   onRateChange: (rate: number) => void;
   onReadAloudByPageChange: (enabled: boolean) => void;
-  onSleepChange: (minutes: number) => void;
   onClose: () => void;
 }
 
-export type TtsPage = 'main' | 'voice' | 'bgm' | 'timer' | 'rate';
+export type TtsPage = 'main' | 'voice' | 'bgm';
 
 const ENGINE_SEGMENTS = SPEECH_ENGINE_ORDER.map((value) => ({
   value,
   label: SPEECH_ENGINE_LABELS[value],
 }));
 
-const TIMER_SEGMENTS = [
-  { value: 0, label: '关闭' },
-  ...SLEEP_TIMER_OPTIONS.map((value) => ({ value, label: `${value} 分钟` })),
-];
-
 /** 中文朗读只保留系统默认与 Li-mu，其它系统音色读中文效果不理想 */
 const KEPT_VOICE_PATTERN = /li[-_\s]?mu/i;
 
 function isKeptVoice(voice: ReaderTtsVoice): boolean {
   return KEPT_VOICE_PATTERN.test(voice.name) || KEPT_VOICE_PATTERN.test(voice.id);
-}
-
-function formatRate(rate: number): string {
-  return `${rate.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}x`;
 }
 
 function TtsPreload({
@@ -129,51 +117,6 @@ function TtsPreload({
           setPreview(null);
           onPreloadChange(next);
         }}
-      />
-    </SettingsGroup>
-  );
-}
-
-/** 只在定时区域可见且计时中刷新，重新设置定时或返回首页时立即计算剩余时间。 */
-function TtsSleepTimer({
-  colors,
-  sleepMinutes,
-  sleepUntil,
-  onSleepChange,
-}: Pick<TtsPanelProps, 'sleepMinutes' | 'sleepUntil' | 'onSleepChange'> & {
-  colors: ReaderPanelColors;
-}) {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (sleepUntil === null) {
-      return;
-    }
-
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [sleepUntil]);
-
-  const remainingMinutes =
-    sleepUntil === null ? 0 : Math.max(0, Math.ceil((sleepUntil - now) / 60_000));
-
-  return (
-    <SettingsGroup
-      colors={colors}
-      inset={false}
-      header="朗读定时"
-      footer={
-        sleepUntil === null
-          ? '到时会停止朗读和自动阅读。'
-          : `剩余约 ${remainingMinutes} 分钟，到时停止朗读和自动阅读。`
-      }
-    >
-      <ReaderSegmentedControl
-        colors={colors}
-        options={TIMER_SEGMENTS}
-        value={sleepMinutes}
-        onChange={onSleepChange}
-        accessibilityLabel="朗读定时"
       />
     </SettingsGroup>
   );
@@ -214,7 +157,6 @@ export function TtsPanel({
   const colors = useReaderPanelColors(palette, 'tts');
   const { page, pushPage, navigation } = useReaderSettingsPages<TtsPage>(visible, initialPage);
   const [voices, setVoices] = useState<ReaderTtsVoice[] | null>(null);
-  const [previewRate, setPreviewRate] = useState<number | null>(null);
 
   const { preview, toggle, stop: stopPreview, cancel, switching } = voicePreview;
   const manageAfterDismiss = useRef(false);
@@ -306,7 +248,6 @@ export function TtsPanel({
 
     return [...groups.values()].slice(0, 4);
   }, [voiceId, voices]);
-  const displayRate = previewRate ?? rate;
 
   const loading = engine === 'system' && voices === null;
   const voiceTitle = engine === 'http' ? 'HTTP 引擎' : '音色';
@@ -448,31 +389,6 @@ export function TtsPanel({
     </>
   );
 
-  const renderRate = () => (
-    <SettingsSliderRow
-      colors={colors}
-      label="朗读语速"
-      value={displayRate}
-      valueText={formatRate(displayRate)}
-      {...SPEECH_RATE_RANGE}
-      onPreview={setPreviewRate}
-      onCommit={(next) => {
-        setPreviewRate(null);
-        onRateChange(next);
-      }}
-    />
-  );
-
-  const renderTimer = () => (
-    <TtsSleepTimer
-      key={sleepUntil}
-      colors={colors}
-      sleepMinutes={sleepMinutes}
-      sleepUntil={sleepUntil}
-      onSleepChange={onSleepChange}
-    />
-  );
-
   const renderMainPage = () => (
     <>
       <Pressable
@@ -516,7 +432,7 @@ export function TtsPanel({
           onPress={() => pushPage('voice')}
         />
         {engine === 'mimo' && (active || mimoConfigured) ? mimoSettings : null}
-        {renderRate()}
+        <ListeningRateRow colors={colors} rate={rate} onRateChange={onRateChange} />
       </SettingsGroup>
 
       {preload}
@@ -534,7 +450,13 @@ export function TtsPanel({
         />
       </SettingsGroup>
 
-      {renderTimer()}
+      <ListeningTimer
+        key={sleepUntil}
+        colors={colors}
+        sleepMinutes={sleepMinutes}
+        sleepUntil={sleepUntil}
+        onSleepChange={onSleepChange}
+      />
     </>
   );
 
@@ -568,24 +490,15 @@ export function TtsPanel({
       palette={palette}
       colors={colors}
       bottomInset={bottomInset}
-      title={
-        { main: '朗读设置', bgm: '背景音乐', timer: '定时', rate: '语速', voice: '朗读音色' }[page]
-      }
+      title={{ main: '朗读设置', bgm: '背景音乐', voice: '朗读音色' }[page]}
       closeLabel="关闭朗读设置"
       pageKey={page}
       layout={page === 'main' ? 'main' : 'menu'}
       navigation={navigation}
-      onClose={() => {
-        setPreviewRate(null);
-        onClose();
-      }}
+      onClose={onClose}
     >
       {page === 'main' ? (
         renderMainPage()
-      ) : page === 'timer' ? (
-        renderTimer()
-      ) : page === 'rate' ? (
-        <SettingsGroup colors={colors}>{renderRate()}</SettingsGroup>
       ) : page === 'voice' ? (
         renderVoicePage()
       ) : (

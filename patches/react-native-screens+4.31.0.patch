@@ -1,0 +1,49 @@
+diff --git a/node_modules/react-native-screens/lib/typescript/types.d.ts b/node_modules/react-native-screens/lib/typescript/types.d.ts
+--- a/node_modules/react-native-screens/lib/typescript/types.d.ts
++++ b/node_modules/react-native-screens/lib/typescript/types.d.ts
+@@ -86,3 +86,5 @@
+ export interface ScreenProps extends ViewProps {
++    /** iOS ScreenStackItem: host the native header inside the moving screen. */
++    headerInScreen?: boolean;
+     active?: 0 | 1 | Animated.AnimatedInterpolation<number> | undefined;
+     activityState?: 0 | 1 | 2 | Animated.AnimatedInterpolation<number> | undefined;
+diff --git a/node_modules/react-native-screens/src/types.tsx b/node_modules/react-native-screens/src/types.tsx
+--- a/node_modules/react-native-screens/src/types.tsx
++++ b/node_modules/react-native-screens/src/types.tsx
+@@ -170,3 +170,5 @@
+ export interface ScreenProps extends ViewProps {
++  /** iOS ScreenStackItem: host the native header inside the moving screen. */
++  headerInScreen?: boolean;
+   active?: 0 | 1 | Animated.AnimatedInterpolation<number> | undefined;
+   activityState?:
+diff --git a/node_modules/react-native-screens/src/components/ScreenStackItem.tsx b/node_modules/react-native-screens/src/components/ScreenStackItem.tsx
+--- a/node_modules/react-native-screens/src/components/ScreenStackItem.tsx
++++ b/node_modules/react-native-screens/src/components/ScreenStackItem.tsx
+@@ -65,4 +65,5 @@
+     children,
+     headerConfig,
++    headerInScreen = false,
+     activityState,
+     shouldFreeze,
+@@ -104,4 +105,8 @@
+       : stackPresentationWithDefault !== 'push' &&
+         headerConfigHiddenWithDefault === false;
+-
++  // Reuse the single-screen navigation controller for opted-in iOS cards.
++  // The outer screen still owns the push, interactive pop and dismissal.
++  const hasNestedHeader =
++    isHeaderInModal || (Platform.OS === 'ios' && headerInScreen);
++
+   const headerHiddenPreviousRef = React.useRef(headerConfigHiddenWithDefault);
+@@ -223,8 +228,8 @@
+       sheetAllowedDetents={sheetAllowedDetents}
+       style={[style, internalScreenStyle]}
+-      scrollEdgeEffects={isHeaderInModal ? undefined : scrollEdgeEffects}
+-      onHeaderHeightChange={isHeaderInModal ? undefined : onHeaderHeightChange}
++      scrollEdgeEffects={hasNestedHeader ? undefined : scrollEdgeEffects}
++      onHeaderHeightChange={hasNestedHeader ? undefined : onHeaderHeightChange}
+       {...rest}>
+-      {isHeaderInModal ? (
++      {hasNestedHeader ? (
+         <ScreenStack style={styles.container}>
+           <Screen

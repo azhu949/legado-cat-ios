@@ -9,16 +9,15 @@ import type { AudioPlayer } from 'expo-audio';
 import { useEffect, useState } from 'react';
 
 export interface AudioProgressSnapshot {
+  loading: boolean;
   currentTime: number;
   duration: number;
 }
 
 export function useAudioProgress(player: AudioPlayer | null): AudioProgressSnapshot {
-  const [progress, setProgress] = useState<{
-    player: AudioPlayer | null;
-    currentTime: number;
-    duration: number;
-  }>({ player: null, currentTime: 0, duration: 0 });
+  const [progress, setProgress] = useState<
+    (AudioProgressSnapshot & { player: AudioPlayer }) | null
+  >(null);
 
   useEffect(() => {
     if (!player) {
@@ -31,7 +30,12 @@ export function useAudioProgress(player: AudioPlayer | null): AudioProgressSnaps
         return;
       }
 
-      setProgress({ player, currentTime: status.currentTime, duration: status.duration });
+      setProgress({
+        player,
+        loading: !status.isLoaded || status.isBuffering,
+        currentTime: status.currentTime,
+        duration: status.duration,
+      });
     });
 
     // 订阅晚于播放器创建（底栏重新展开 / 面板打开）时先取一次当前快照
@@ -44,6 +48,7 @@ export function useAudioProgress(player: AudioPlayer | null): AudioProgressSnaps
         try {
           setProgress({
             player,
+            loading: !player.isLoaded || player.isBuffering,
             currentTime: player.currentTime,
             duration: player.duration,
           });
@@ -59,9 +64,9 @@ export function useAudioProgress(player: AudioPlayer | null): AudioProgressSnaps
     };
   }, [player]);
 
-  if (!player || progress.player !== player) {
-    return { currentTime: 0, duration: 0 };
+  if (!player || progress?.player !== player) {
+    return { currentTime: 0, duration: 0, loading: !!player };
   }
 
-  return { currentTime: progress.currentTime, duration: progress.duration };
+  return progress;
 }

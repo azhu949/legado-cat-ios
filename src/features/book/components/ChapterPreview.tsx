@@ -4,6 +4,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/ui/AppText';
 import type { SourceChapter } from '@/engine/source/legadoBook';
+import { resolveDetailBookType } from '@/engine/source/legadoConfig';
+import { isCatalogAudioUrl } from '@/engine/source/legadoMediaSource';
+import { sourceBookKind } from '@/features/book/bookKind';
+import { ChapterAudioBar, useChapterAudio } from '@/features/reader/components/ChapterAudioBar';
+import { usePlaybackHeaders } from '@/features/reader/usePlaybackHeaders';
+import { chapterAudioSource } from '@/features/reader/utils/videoSource';
 import { SourceIconButton } from '@/features/source/components/SourceIconButton';
 import {
   loadSourceContent,
@@ -22,6 +28,7 @@ interface Props {
   inline?: boolean;
   onAdd?: () => void;
   onShow?: () => void;
+  onReloadCatalog?: () => void;
   chapters: SourceChapter[];
   index: number;
   onSelect: (index: number) => void;
@@ -62,6 +69,12 @@ export function ChapterPreview(props: Props) {
   const next = index + step;
   const nextChapterUrl = chapters[next]?.url;
   const ordinal = partial?.reverse ? chapters.length - index : index + 1;
+  const type = resolveDetailBookType(
+    props.catalog.detail.type,
+    props.bookType,
+    props.catalog.bookKind,
+  );
+  const audio = sourceBookKind(type, props.catalog.bookKind) === 'audio';
 
   const page = (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -76,16 +89,37 @@ export function ChapterPreview(props: Props) {
             </AppText>
           </Pressable>
         ) : null}
-        <SourceIconButton symbol="xmark" label="关闭正文" size={15} onPress={onClose} />
+        <SourceIconButton symbol="xmark" label="关闭预览" size={15} onPress={onClose} />
       </View>
       {partial?.needsNextChapter && !nextChapterUrl ? (
         <ChapterLoading message="正在等待下一章地址" />
       ) : (
         <ChapterBody
-          key={JSON.stringify([chapter.url, chapter.name, chapter.index ?? index, attempt])}
-          {...props}
+          key={JSON.stringify([
+            props.sourceId,
+            props.bookUrl,
+            props.catalog.detail.tocUrl,
+            type,
+            audio,
+            chapter.url,
+            chapter.resourceUrl,
+            chapter.name,
+            chapter.index ?? index,
+            attempt,
+          ])}
+          sourceId={props.sourceId}
+          bookUrl={props.bookUrl}
+          type={type}
+          tocUrl={props.catalog.detail.tocUrl}
+          audio={audio}
+          chapter={chapter}
+          index={index}
           nextUrl={nextChapterUrl}
-          retry={() => setAttempt((value) => value + 1)}
+          retry={
+            isCatalogAudioUrl(chapter.url) && props.onReloadCatalog
+              ? props.onReloadCatalog
+              : () => setAttempt((value) => value + 1)
+          }
         />
       )}
       <View
@@ -156,20 +190,29 @@ function ChapterLoading({ message }: { message: string }) {
 function ChapterBody({
   sourceId,
   bookUrl,
-  bookType,
-  catalog,
-  chapters,
+  type,
+  tocUrl,
+  audio,
+  chapter: selected,
   index,
   nextUrl,
   retry,
-}: Props & { nextUrl?: string; retry: () => void }) {
+}: {
+  sourceId: string;
+  bookUrl: string;
+  type: number | null;
+  tocUrl?: string | null;
+  audio: boolean;
+  chapter: SourceChapter;
+  index: number;
+  nextUrl?: string;
+  retry: () => void;
+}) {
   const [content, setContent] = useState<{ text: string; contentFallback?: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // 分页边界就绪后才挂载。普通目录追加时保留已发出的请求，切章或重试时重新取上下文。
-  const [chapter] = useState(() => ({ ...chapters[index], index: chapters[index].index ?? index }));
+  const [chapter] = useState(() => ({ ...selected, index: selected.index ?? index }));
   const [nextChapterUrl] = useState(nextUrl);
-  const type = catalog.detail.type ?? bookType;
-  const tocUrl = catalog.detail.tocUrl;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -189,21 +232,22 @@ function ChapterBody({
     return () => controller.abort();
   }, [bookUrl, chapter, nextChapterUrl, sourceId, tocUrl, type]);
 
-  if (error)
+  if (!content && error === null) {
+    return <ChapterLoading message={audio ? '正在获取音频地址' : '正在请求正文'} />;
+  }
+  if (audio) {
+    const src = chapterAudioSource(chapter, content?.text);
+    if (src) {
+      return <AudioPreview sourceId={sourceId} chapter={chapter} src={src} retry={retry} />;
+    }
     return (
-      <ScrollView contentContainerStyle={styles.body}>
-        <AppText variant="subheadline" color="danger">
-          正文解析失败
-        </AppText>
-        <AppText variant="footnote" color="secondaryLabel">
-          {error}
-        </AppText>
-        <Pressable accessibilityRole="button" onPress={retry} style={styles.link}>
-          <AppText color="accent">重试</AppText>
-        </Pressable>
-      </ScrollView>
+      <PreviewError
+        message={error !== null ? '获取音频地址失败' : '本章没有可播放的音频地址'}
+        retry={retry}
+      />
     );
-  if (!content) return <ChapterLoading message="正在请求正文" />;
+  }
+  if (!content) return <PreviewError message="正文解析失败" detail={error} retry={retry} />;
   return (
     <ScrollView contentContainerStyle={styles.body}>
       {content.contentFallback ? (
@@ -212,6 +256,78 @@ function ChapterBody({
         </AppText>
       ) : null}
       <AppText style={{ lineHeight: 30 }}>{content.text}</AppText>
+    </ScrollView>
+  );
+}
+
+function AudioPreview({
+  sourceId,
+  chapter,
+  src,
+  retry,
+}: {
+  sourceId: string;
+  chapter: SourceChapter;
+  src: string;
+  retry: () => void;
+}) {
+  const { colors } = useAppTheme();
+  const playback = usePlaybackHeaders(sourceId, src, chapter.index?.toString());
+  const audio = useChapterAudio(src, {
+    title: chapter.name,
+    headers: playback.headers,
+    ready: !playback.pending && !playback.error && !!playback.url,
+  });
+  const error = playback.error ?? audio.error;
+  if (error) return <PreviewError message={error} retry={retry} />;
+  if (!playback.url) return <PreviewError message="本章没有可播放的音频地址" retry={retry} />;
+  if (playback.pending || !audio.player) return <ChapterLoading message="正在加载音频" />;
+  return (
+    <ScrollView contentContainerStyle={styles.body}>
+      <ChapterAudioBar
+        chapterTitle={chapter.name}
+        src={src}
+        palette={{
+          toolbar: colors.surface,
+          separator: colors.separator,
+          text: colors.label,
+          mutedText: colors.secondaryLabel,
+        }}
+        accent={colors.accent}
+        playing={audio.playing}
+        error={null}
+        onToggle={audio.toggle}
+        player={audio.player}
+        rate={audio.rate}
+        onSeek={audio.seek}
+        onCycleRate={audio.cycleRate}
+      />
+    </ScrollView>
+  );
+}
+
+function PreviewError({
+  message,
+  detail,
+  retry,
+}: {
+  message: string;
+  detail?: string | null;
+  retry: () => void;
+}) {
+  return (
+    <ScrollView contentContainerStyle={styles.body}>
+      <AppText variant="subheadline" color="danger">
+        {message}
+      </AppText>
+      {detail ? (
+        <AppText variant="footnote" color="secondaryLabel">
+          {detail}
+        </AppText>
+      ) : null}
+      <Pressable accessibilityRole="button" onPress={retry} style={styles.link}>
+        <AppText color="accent">重试</AppText>
+      </Pressable>
     </ScrollView>
   );
 }

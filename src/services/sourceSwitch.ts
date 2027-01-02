@@ -1,10 +1,16 @@
 import { createRepositories, getDatabase, insertChapter } from '@/database';
-import type { Book } from '@/domain';
-import { base64Decode } from '@/engine/legado-js/encoding';
+import { readingProgressPercent, type Book } from '@/domain';
+import { readAggregateBookData } from '@/engine/source/aggregateBook';
+import {
+  bookKindForType,
+  type LegadoBookKind,
+  validateLegadoBookType,
+} from '@/engine/source/legadoConfig';
 import { hasRuleBookUrl } from '@/engine/source/legadoSearch';
 import { deleteBookCoverFile, materializeBookCover } from '@/services/bookCover';
-import { parseWordCount, resolveOnlineIntro } from '@/services/onlineBook';
+import { enqueueBookCatalogTask, parseWordCount, resolveOnlineIntro } from '@/services/onlineBook';
 import { loadSourceCatalog } from '@/services/sourcePreview';
+import { resolveShelfBook } from './onlineBookType';
 import {
   searchAcrossSources,
   type MultiSourceSearchResult,
@@ -62,31 +68,12 @@ export function normalizeAuthor(value: string | null): string {
  * 其中 sources 就是渠道（如 svip_书旗、svip_万相书城）。普通书源是 http 地址，返回 null。
  */
 export function resolveChannel(bookUrl: string | null): string | null {
-  if (!bookUrl) {
-    return null;
+  const record = readAggregateBookData(bookUrl);
+  if (!record) return null;
+  for (const channel of [record.sources, record.source]) {
+    if (typeof channel === 'string' && channel.trim()) return channel.trim();
   }
-
-  const match = /^data:[^,]*;base64,([A-Za-z0-9+/=]+)/i.exec(bookUrl.trim());
-
-  if (!match?.[1]) {
-    return null;
-  }
-
-  try {
-    const payload: unknown = JSON.parse(base64Decode(match[1]));
-
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-      return null;
-    }
-
-    const record = payload as Record<string, unknown>;
-    for (const channel of [record.sources, record.source]) {
-      if (typeof channel === 'string' && channel.trim()) return channel.trim();
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  return null;
 }
 
 /** 书名已按精确匹配过滤，这里只负责把作者一致、有最新章节的结果排前面 */
@@ -108,7 +95,13 @@ function scoreCandidate(candidate: SwitchSourceCandidate, author: string): numbe
  */
 function collectSwitchCandidates(
   result: MultiSourceSearchResult,
-  current: { sourceId: string; originUrl: string | null; title: string; author: string | null },
+  current: {
+    sourceId: string;
+    originUrl: string | null;
+    title: string;
+    author: string | null;
+    bookKind?: LegadoBookKind;
+  },
 ): SwitchSourceCandidate[] {
   const normalizedTitle = normalizeTitle(current.title);
   const normalizedAuthor = normalizeAuthor(current.author);
@@ -118,6 +111,10 @@ function collectSwitchCandidates(
   for (const group of result.groups) {
     for (const item of group.books) {
       if (!hasRuleBookUrl(item)) {
+        continue;
+      }
+      // 同名小说和有声书的章节与进度含义不同，手动和批量换源都要区分。
+      if (current.bookKind && bookKindForType(item.type, 0) !== current.bookKind) {
         continue;
       }
 
@@ -201,7 +198,10 @@ async function searchSwitchSources(
     throw new AppError('CANCELLED', '已取消换源搜索');
   }
 
-  const result = await searchAcrossSources(title, onProgress, options);
+  const result = await searchAcrossSources(title, onProgress, {
+    ...options,
+    includeBookVariants: true,
+  });
   // 取消时搜索服务可能返回部分结果，不能拿它们为批量换源选定最佳候选。
   if (result.canceled || isSwitchSearchCanceled(options)) {
     throw new AppError('CANCELLED', '已取消换源搜索');
@@ -210,7 +210,13 @@ async function searchSwitchSources(
 }
 
 export async function loadPreviewSwitchCandidates(
-  input: { sourceId: string; bookUrl: string; title: string; author: string | null },
+  input: {
+    sourceId: string;
+    bookUrl: string;
+    title: string;
+    author: string | null;
+    bookKind?: LegadoBookKind;
+  },
   onProgress?: (done: number, total: number) => void,
   options: SwitchSearchOptions = {},
 ): Promise<PreviewSwitchCandidates> {
@@ -227,6 +233,7 @@ export async function loadPreviewSwitchCandidates(
       originUrl: input.bookUrl,
       title,
       author: input.author,
+      bookKind: input.bookKind,
     });
 
     return {
@@ -262,17 +269,19 @@ export async function loadSwitchCandidates(
     }
 
     const currentSource = await repositories.sources.getById(book.sourceId);
+    const resolved = await resolveShelfBook(repositories, book);
     const result = await searchSwitchSources(book.title, onProgress, options);
     const candidates = collectSwitchCandidates(result, {
       sourceId: book.sourceId,
       originUrl: book.originUrl,
       title: book.title,
       author: book.author,
+      bookKind: bookKindForType(resolved.sourceType, 0),
     });
     const currentChannel = resolveChannel(book.originUrl);
 
     return {
-      book,
+      book: resolved,
       currentSourceName: currentSource?.name ?? null,
       currentChannel,
       candidates,
@@ -354,9 +363,21 @@ export async function switchBookSource(
       throw new AppError('VALIDATION_FAILED', '这已经是当前使用的书籍地址');
     }
 
+    const resolved = await resolveShelfBook(repositories, book);
+    const kind = bookKindForType(resolved.sourceType, 0);
+    const candidateType = validateLegadoBookType(target.type);
+    if (candidateType !== null && bookKindForType(candidateType, 0) !== kind) {
+      throw new AppError('VALIDATION_FAILED', '候选书籍类型与当前书籍不同，换源已取消');
+    }
     const catalog = await loadSourceCatalog(target.sourceId, target.bookUrl, {
       book: { type: target.type },
     });
+    // 混合书源可能在详情请求后才确定类型，必须在替换目录和迁移进度前复核。
+    const targetType = validateLegadoBookType(catalog.detail.type);
+    const targetKind = catalog.bookKind;
+    if (targetKind !== kind || (targetType !== null && bookKindForType(targetType, 0) !== kind)) {
+      throw new AppError('VALIDATION_FAILED', '目标书籍类型与当前书籍不同，换源已取消');
+    }
     const finalBookUrl = catalog.finalBookUrl?.trim() ?? '';
     const originUrl = finalBookUrl || target.bookUrl;
 
@@ -371,11 +392,6 @@ export async function switchBookSource(
       throw new AppError('UNKNOWN', '目标书源没有解析到章节，换源已取消');
     }
 
-    const [oldProgress, oldBookmarks] = await Promise.all([
-      repositories.progress.get(bookId),
-      repositories.bookmarks.listByBook(bookId),
-    ]);
-
     const now = Date.now();
     const chapterCount = chapters.length;
     const latestChapterTitle =
@@ -387,96 +403,116 @@ export async function switchBookSource(
     let migratedBookmarks = 0;
     let orphanBookmarks = 0;
 
-    await db.withTransactionAsync(async () => {
-      // 网络请求期间用户可能编辑了简介或更改了阅读状态。
-      const current = await repositories.books.getById(bookId);
-      if (!current || current.sourceId !== book.sourceId || current.originUrl !== book.originUrl) {
-        throw new AppError('CANCELLED', '书籍已删除或已换源，请重新打开。');
-      }
-      nextBook = {
-        ...current,
-        title: catalog.detail.name?.trim() || current.title,
-        author: catalog.detail.author ?? current.author,
-        coverUrl,
-        ...resolveOnlineIntro(current, catalog.detail, true),
-        serialStatus: catalog.detail.serialStatus ?? null,
-        sourceUpdateTime: catalog.detail.updateTime?.trim() || null,
-        sourceId: target.sourceId,
-        originUrl,
-        sourceType: catalog.detail.type ?? null,
-        kind: catalog.detail.kind ?? null,
-        tocUrl: catalog.detail.tocUrl ?? null,
-        totalChapters: chapterCount,
-        latestChapterTitle,
-        newChapterCount: 0,
-        wordCount: parseWordCount(catalog.detail.wordCount) ?? current.wordCount,
-        updatedAt: now,
-      };
-      // 显式清理正文缓存，避免旧书源的正文残留到新目录
-      await db.runAsync(
-        'DELETE FROM chapter_contents WHERE chapter_id IN (SELECT id FROM chapters WHERE book_id = ?)',
-        [bookId],
-      );
-      await db.runAsync('DELETE FROM chapters WHERE book_id = ?', [bookId]);
-
-      for (let index = 0; index < chapters.length; index += 1) {
-        const chapter = chapters[index];
-
-        if (!chapter) {
-          continue;
+    const replaceCatalog = () =>
+      db.withTransactionAsync(async () => {
+        // 网络请求期间用户可能编辑了简介或更改了阅读状态。
+        const current = await repositories.books.getById(bookId);
+        if (
+          !current ||
+          current.sourceId !== book.sourceId ||
+          current.originUrl !== book.originUrl
+        ) {
+          throw new AppError('CANCELLED', '书籍已删除或已换源，请重新打开。');
         }
-
-        await insertChapter(db, {
-          bookId,
-          index,
-          title: chapter.name,
-          url: chapter.url,
-          volume: chapter.volume ?? null,
-          chapterUpdatedAt: chapter.updateTime ?? null,
-          imgUrl: chapter.imgUrl ?? null,
-          resourceUrl: chapter.resourceUrl ?? null,
-          variables: chapter.variable ?? null,
-          start: chapter.start ?? null,
-          end: chapter.end ?? null,
-          content: null,
-          now,
-        });
-      }
-
-      const stored = await repositories.chapters.listByBook(bookId);
-      const chapterIdByIndex = new Map(stored.map((chapter) => [chapter.index, chapter.id]));
-
-      await repositories.books.save(nextBook);
-
-      if (oldProgress) {
-        const nextIndex = Math.min(Math.max(oldProgress.chapterIndex, 0), chapterCount - 1);
-
-        await repositories.progress.save({
-          ...oldProgress,
-          chapterId: chapterIdByIndex.get(nextIndex) ?? null,
-          chapterIndex: nextIndex,
-          percent: Math.min(1, (nextIndex + 1) / chapterCount),
+        const latest = await resolveShelfBook(repositories, current);
+        if (targetKind !== bookKindForType(latest.sourceType, 0)) {
+          throw new AppError('CANCELLED', '书籍类型已变化，换源已取消');
+        }
+        const [oldProgress, oldBookmarks] = await Promise.all([
+          repositories.progress.get(bookId),
+          repositories.bookmarks.listByBook(bookId),
+        ]);
+        nextBook = {
+          ...current,
+          title: catalog.detail.name?.trim() || current.title,
+          author: catalog.detail.author ?? current.author,
+          coverUrl,
+          ...resolveOnlineIntro(current, catalog.detail, true),
+          serialStatus: catalog.detail.serialStatus ?? null,
+          sourceUpdateTime: catalog.detail.updateTime?.trim() || null,
+          sourceId: target.sourceId,
+          originUrl,
+          sourceType: targetType ?? latest.sourceType ?? null,
+          kind: catalog.detail.kind ?? null,
+          tocUrl: catalog.detail.tocUrl ?? null,
+          totalChapters: chapterCount,
+          latestChapterTitle,
+          newChapterCount: 0,
+          wordCount: parseWordCount(catalog.detail.wordCount) ?? current.wordCount,
           updatedAt: now,
-        });
+        };
+        // 显式清理正文缓存，避免旧书源的正文残留到新目录
+        await db.runAsync(
+          'DELETE FROM chapter_contents WHERE chapter_id IN (SELECT id FROM chapters WHERE book_id = ?)',
+          [bookId],
+        );
+        await db.runAsync('DELETE FROM chapters WHERE book_id = ?', [bookId]);
 
-        progressChapterIndex = nextIndex;
-      }
+        for (let index = 0; index < chapters.length; index += 1) {
+          const chapter = chapters[index];
 
-      for (const bookmark of oldBookmarks) {
-        const nextChapterId = chapterIdByIndex.get(bookmark.chapterIndex);
+          if (!chapter) {
+            continue;
+          }
 
-        if (!nextChapterId) {
-          orphanBookmarks += 1;
-          continue;
+          await insertChapter(db, {
+            bookId,
+            index,
+            title: chapter.name,
+            url: chapter.url,
+            volume: chapter.volume ?? null,
+            chapterUpdatedAt: chapter.updateTime ?? null,
+            imgUrl: chapter.imgUrl ?? null,
+            resourceUrl: chapter.resourceUrl ?? null,
+            variables: chapter.variable ?? null,
+            start: chapter.start ?? null,
+            end: chapter.end ?? null,
+            content: null,
+            now,
+          });
         }
 
-        if (bookmark.chapterId !== nextChapterId) {
-          await repositories.bookmarks.save({ ...bookmark, chapterId: nextChapterId });
+        const stored = await repositories.chapters.listByBook(bookId);
+        const chapterIdByIndex = new Map(stored.map((chapter) => [chapter.index, chapter.id]));
+
+        await repositories.books.save(nextBook);
+
+        if (oldProgress) {
+          const nextIndex = Math.min(Math.max(oldProgress.chapterIndex, 0), chapterCount - 1);
+
+          await repositories.progress.save({
+            ...oldProgress,
+            chapterId: chapterIdByIndex.get(nextIndex) ?? null,
+            chapterIndex: nextIndex,
+            percent: readingProgressPercent(
+              nextIndex,
+              chapterCount,
+              targetKind === 'audio' ? oldProgress.scrollRatio : undefined,
+            ),
+            updatedAt: now,
+          });
+
+          progressChapterIndex = nextIndex;
         }
 
-        migratedBookmarks += 1;
-      }
-    });
+        for (const bookmark of oldBookmarks) {
+          const nextChapterId = chapterIdByIndex.get(bookmark.chapterIndex);
+
+          if (!nextChapterId) {
+            orphanBookmarks += 1;
+            continue;
+          }
+
+          if (bookmark.chapterId !== nextChapterId) {
+            await repositories.bookmarks.save({ ...bookmark, chapterId: nextChapterId });
+          }
+
+          migratedBookmarks += 1;
+        }
+      });
+
+    // 与单书刷新串行，避免旧源响应将同 ID 曲目的播放地址写进换源后的目录。
+    await enqueueBookCatalogTask(bookId, replaceCatalog);
 
     // 事务已提交，新封面地址确实生效后才回收旧封面文件，避免回滚后封面指向已删除文件
     if (coverUrl && coverUrl !== book.coverUrl) {
@@ -621,7 +657,7 @@ export async function loadBatchSwitchPlan(
         currentChannel: result.currentChannel,
         candidate,
         candidateCount: result.candidates.length,
-        reason: candidate ? null : '没有书名、作者一致的可换书源',
+        reason: candidate ? null : '没有找到书名和作者匹配的同类型书源',
       });
     } catch (error) {
       if (

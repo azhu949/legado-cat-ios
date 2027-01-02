@@ -8,6 +8,7 @@ import { getOrigin, resolveRuleUrl, resolveUrl } from '../network/url';
 import { runSourceRequest } from '../network/sourceRateLimit';
 import { base64EncodeBytes } from '../legado-js/encoding';
 import { toByteList } from '../legado-js/javaBridge';
+import { splitUrlOptions } from '../legado-js/urlOptions';
 import {
   requestSourceContent,
   type SourceContentRequestOptions,
@@ -39,10 +40,12 @@ import {
   type RuleEvaluationContext,
 } from '../rule/script';
 import { protectSpecialContent } from '../rule/specialContent';
+import { resolveOnlineBookType } from './aggregateBook';
 import {
   getLegadoBookKind,
   isThemeAware,
   legadoBookTypeOf,
+  resolveDetailBookType,
   type LegadoBookKind,
   type LegadoSourceConfig,
 } from './legadoConfig';
@@ -52,7 +55,13 @@ import {
   protectImageOptionQuotes,
   splitLegadoImageSrc,
 } from './legadoImageParams';
-import { resolveMediaSourceText } from './legadoMediaSource';
+import {
+  CATALOG_AUDIO_PREFIX,
+  isCatalogAudioUrl,
+  resolveMediaAddress,
+  resolveMediaSourceText,
+  resolveStructuredMedia,
+} from './legadoMediaSource';
 import {
   displayBookKind,
   formatBookAuthor,
@@ -118,8 +127,10 @@ export interface SourceChapter {
   wordCount?: string | null;
   /** 章节图标地址（JS 源章节对象 imgUrl，落库为 img_url） */
   imgUrl?: string | null;
-  /** 音频真实播放地址（JS 源章节对象 resourceUrl） */
+  /** 目录中直接提供的音频播放地址 */
   resourceUrl?: string | null;
+  /** 旧版对 chapterUrl 为 - 的条目保存的目录页地址，仅供刷新时核对。 */
+  legacyAudioUrl?: string;
   /** 章节变量表原文（JS 源章节对象 variable，落库为 variables） */
   variable?: string | null;
   /** JS 源章节起始位置（BookChapter.start） */
@@ -720,6 +731,11 @@ export async function parseBookDetail(
     fields.kind && !displayBookKind(kind, serialStatus, detailTime)
       ? joinBookKind([fields.kind, kind ?? ''])
       : kind;
+  const type = resolveOnlineBookType(
+    resolveDetailBookType(legadoBookTypeOf(config.bookSourceType ?? 0), existingBook?.type),
+    baseUrl,
+    item.kind === 'json' ? item.value : undefined,
+  );
   const summary: SourceBookSummary = {
     name,
     // 书源解析原值单独返回：刷新书籍信息时需要在 canReName=false 下比较解析值与本地值
@@ -733,7 +749,7 @@ export async function parseBookDetail(
     updateTime: detailTime,
     coverUrl,
     wordCount: wordCount || wordCountFormat(fields.wordCount) || null,
-    type: legadoBookTypeOf(config.bookSourceType ?? 0),
+    type: type ?? undefined,
   };
 
   // 文件书源（bookSourceType=3）不取目录，详情规则取 downloadUrls 且为空时报错
@@ -805,7 +821,16 @@ export async function parseBookDetail(
     throw new AppError('VALIDATION_FAILED', '下载链接为空');
   }
 
-  return { ...summary, tocUrl, tocHtml, downloadUrls };
+  return {
+    ...summary,
+    type:
+      tocUrl && tocUrl !== baseUrl
+        ? (resolveOnlineBookType(type, tocUrl) ?? undefined)
+        : summary.type,
+    tocUrl,
+    tocHtml,
+    downloadUrls,
+  };
 }
 
 interface CatalogPageTask {
@@ -818,6 +843,73 @@ interface CatalogPageTask {
   followNext?: boolean;
 }
 
+/** 音频源可能直接给出文件地址，也可能用「-」占位并从每条目录记录提取播放地址。 */
+function catalogAudioRule(config: LegadoSourceConfig) {
+  if (config.bookSourceType !== 1) return null;
+  const rule = config.ruleContent.content?.trim();
+  if (!rule) return { direct: true };
+
+  // 有歌词、嗅探、登录检查等规则时，仍需请求章节页。
+  const fields = ['title', 'subContent', 'nextContentUrl', 'replaceRegex', 'webJs', 'sourceRegex'];
+  if (config.loginCheckJs?.trim() || fields.some((key) => config.ruleContent[key]?.trim())) {
+    return null;
+  }
+  if (/^(?:@js:\s*baseUrl;?|<js>\s*baseUrl;?\s*<\/js>)$/.test(rule)) return { direct: true };
+  if (config.ruleToc.chapterUrl?.trim() === '-' && /^\$(?:\.\.?[\w-]+)+$/.test(rule)) {
+    return { path: rule };
+  }
+  return null;
+}
+
+/** 播放链接和请求头会过期。优先按曲目 ID 去重，没有 ID 时区分同名曲目。 */
+function catalogAudioIdentity(item: unknown, name: string, occurrences: Map<string, number>) {
+  const record = asPlainRecord(item);
+  for (const key of [
+    'trackId',
+    'track_id',
+    'chapterId',
+    'chapter_id',
+    'audioId',
+    'audio_id',
+    'id',
+  ]) {
+    const id = record?.[key];
+    if ((typeof id === 'number' || typeof id === 'string') && String(id).trim()) {
+      return CATALOG_AUDIO_PREFIX + 'id/' + encodeURIComponent(String(id).trim());
+    }
+  }
+  return catalogAudioNameUrl(name, occurrences);
+}
+
+function catalogAudioNameUrl(name: string, occurrences: Map<string, number>) {
+  const occurrence = occurrences.get(name) ?? 0;
+  occurrences.set(name, occurrence + 1);
+  return CATALOG_AUDIO_PREFIX + 'name/' + encodeURIComponent(name) + '/' + occurrence;
+}
+
+/** 返回 null 表示仍需请求正文。部分音频源目录已返回媒体文件或直播流。 */
+export function directChapterContent(
+  config: LegadoSourceConfig,
+  chapterUrl: string,
+  resourceUrl?: unknown,
+): string | null {
+  if (isCatalogAudioUrl(chapterUrl)) {
+    return typeof resourceUrl === 'string' ? resourceUrl.trim() : '';
+  }
+  if (!config.ruleContent.content?.trim()) return chapterUrl;
+  const audio = catalogAudioRule(config);
+  if (!audio) return null;
+  if (audio.path) {
+    return typeof resourceUrl === 'string' ? resourceUrl.trim() || null : null;
+  }
+  if (!/^(?:https?|file):\/\//i.test(chapterUrl) || /\{\{|<js>|@js:/i.test(chapterUrl)) return null;
+  // 播放器可直接应用请求头，其余 URL 选项（如 WebView、POST）仍由原请求流程处理。
+  const { options } = splitUrlOptions(chapterUrl);
+  return Object.keys(options).every((key) => ['headerMap', 'headers', 'header'].includes(key))
+    ? chapterUrl
+    : null;
+}
+
 export async function parseCatalog(
   content: string,
   config: LegadoSourceConfig,
@@ -826,6 +918,8 @@ export async function parseCatalog(
   options: ParseCatalogOptions = {},
 ): Promise<SourceChapter[]> {
   const rules = config.ruleToc;
+  const audio = catalogAudioRule(config);
+  const audioOccurrences = new Map<string, number>();
   // 详情页语境（BookInfo -> 目录）：目录规则、preUpdateJs 与分页解析脚本的 fromBookInfo 绑定为 true
   const catalogContext: RuleEvaluationContext =
     options.fromBookInfo === true
@@ -1071,11 +1165,22 @@ export async function parseCatalog(
       updateChapter({ title: name });
       const volumeRaw = rules.isVolume ? await extract('isVolume', rules.isVolume) : null;
       const isVolume = rules.isVolume ? isLegadoTrue(volumeRaw) : isVolumeItem(item);
-      const urlRule = rules.chapterUrl ?? '';
+      const audioPath = !isVolume && item.kind === 'json' ? audio?.path : undefined;
+      const urlRule = audioPath ?? rules.chapterUrl ?? '';
       const urlRaw = urlRule.trim()
         ? await extract('chapterUrl', urlRule, { mergeHtmlValues: false })
         : null;
-      const trimmedUrlRaw = urlRaw?.trim() ?? '';
+      let trimmedUrlRaw = urlRaw?.trim() ?? '';
+      let resourceUrl: string | undefined;
+      if (!isVolume && (audio?.direct || audioPath) && trimmedUrlRaw) {
+        const media = resolveStructuredMedia(trimmedUrlRaw, pageBaseUrl);
+        const addresses = media ?? resolveMediaAddress(trimmedUrlRaw, pageBaseUrl);
+        trimmedUrlRaw = addresses.split('\n', 1)[0] ?? '';
+        if (audioPath && /^(?:https?|file):\/\//i.test(trimmedUrlRaw)) resourceUrl = addresses;
+      }
+      if (audioPath && item.kind === 'json') {
+        trimmedUrlRaw = catalogAudioIdentity(item.value, name, audioOccurrences);
+      }
       /** 未取到地址的非卷章节：URL 只能回落目录页，不能作为去重身份 */
       const isUrlFallback = !trimmedUrlRaw && !isVolume;
       let url: string;
@@ -1112,6 +1217,9 @@ export async function parseCatalog(
       const chapter: SourceChapter = {
         name,
         url,
+        ...(audioPath
+          ? { resourceUrl: resourceUrl ?? null, legacyAudioUrl: page.baseUrl || pageBaseUrl }
+          : {}),
         isVolume,
         isVip,
         isPay,
@@ -1249,6 +1357,16 @@ export async function parseCatalog(
 
   const unique = snapshot();
   if (reverse) unique.reverse();
+
+  // 倒序源在列表头部新增曲目。按最终播放顺序编号，避免同名旧曲目的地址随之移动。
+  if (reverse && audioOccurrences.size) {
+    audioOccurrences.clear();
+    for (const chapter of unique) {
+      if (chapter.legacyAudioUrl && chapter.url.startsWith(CATALOG_AUDIO_PREFIX + 'name/')) {
+        chapter.url = catalogAudioNameUrl(chapter.name, audioOccurrences);
+      }
+    }
+  }
 
   // Legado BookChapterList：去重排序后按最终顺序写入章节序号（从 0 开始）
   unique.forEach((chapter, index) => {

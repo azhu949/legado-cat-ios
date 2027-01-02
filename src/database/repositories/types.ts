@@ -57,8 +57,10 @@ export interface BookRepository {
   getById(id: string): Promise<Book | null>;
   /** 按 id 批量读取书籍；ids 数量大时分批查询 */
   getByIds(ids: string[]): Promise<Book[]>;
-  /** 按来源与详情页地址查找在线书籍，用于加入书架去重 */
-  getByOrigin(sourceId: string, originUrl: string): Promise<Book | null>;
+  /** 混合书源可能在同一详情地址提供多个版本。 */
+  listByOrigin(sourceId: string, originUrl: string): Promise<Book[]>;
+  /** 只在旧记录及其识别依据仍匹配时回填类型。 */
+  correctSourceType(book: Book, type: number, firstChapterUrl?: string): Promise<void>;
   /** 按来源地址查 RSS 转书籍（sourceId 为空） */
   getByOriginUrl(originUrl: string): Promise<Book | null>;
   /** 订阅源地址变更后，把 RSS 转书籍的绑定迁到新地址，返回更新条数 */
@@ -191,13 +193,28 @@ export interface ReadingHistoryRecordInput {
   durationSeconds: number;
 }
 
+export interface ReadingHistoryQuery {
+  keyword?: string;
+  sort?: 'recent' | 'duration';
+  offset?: number;
+}
+
+export interface ReadingHistorySummary {
+  bookCount: number;
+  durationSeconds: number;
+  matchedCount: number;
+}
+
 export interface ReadingHistoryRepository {
-  /** 按最近阅读时间倒序，每本书只返回最近一条 */
-  list(limit?: number): Promise<ReadingHistoryEntry[]>;
+  /** 默认按最近阅读时间倒序，每本书只返回最近一条 */
+  list(limit?: number, query?: ReadingHistoryQuery): Promise<ReadingHistoryEntry[]>;
+  /** 总本数和时长不受分页或搜索影响，匹配数只受搜索影响。 */
+  summary(keyword?: string): Promise<ReadingHistorySummary>;
   /** 每本书只保留一条：更新最近章节与阅读时间，并累加阅读时长 */
   record(input: ReadingHistoryRecordInput): Promise<void>;
   /** 删除某本书的阅读历史 */
   removeByBook(bookId: string): Promise<void>;
+  removeByBooks(bookIds: readonly string[]): Promise<void>;
   clear(): Promise<void>;
 }
 
@@ -307,6 +324,8 @@ export interface ChapterInput {
 export interface ChapterCatalogMeta {
   /** 按章节地址匹配已有章节 */
   url: string;
+  /** 迁移旧音频目录时多章共用同一地址，须按原章节 ID、地址和标题逐条核对。 */
+  previous?: Pick<Chapter, 'id' | 'url' | 'title'>;
   volume: string | null;
   chapterUpdatedAt: string | null;
   /** 目录格式化后的标题；null 表示本次不更新标题 */
@@ -359,6 +378,7 @@ export interface SaveChapterContentOptions {
 export interface ChapterRepository {
   /** 提供配色时只把同色缓存及手改正文标为已缓存。 */
   listByBook(bookId: string, themeFingerprint?: string): Promise<Chapter[]>;
+  firstDataUrls(bookIds: readonly string[]): Promise<Map<string, string>>;
   countByBook(bookId: string): Promise<number>;
   /** 读取章节正文缓存，未缓存时返回 null */
   getContent(chapterId: string): Promise<string | null>;

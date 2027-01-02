@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 
+import type { LegadoBookKind } from '@/engine/source/legadoConfig';
+
 /**
  * 书架后台更新状态。
  *
@@ -22,14 +24,15 @@ export const useBookshelfUpdateStore = create<BookshelfUpdateState>((set) => ({
   relocatedUrls: new Map(),
 }));
 
-export function resolveShelfBookUrl(sourceId: string, url: string) {
+export function resolveShelfBookUrl(sourceId: string, url: string, kind: LegadoBookKind) {
   return (
-    useBookshelfUpdateStore.getState().relocatedUrls.get(JSON.stringify([sourceId, url])) ?? url
+    useBookshelfUpdateStore.getState().relocatedUrls.get(JSON.stringify([sourceId, url, kind])) ??
+    url
   );
 }
 
-export function useShelfBookUrl(sourceId: string, url: string) {
-  const key = JSON.stringify([sourceId, url]);
+export function useShelfBookUrl(sourceId: string, url: string, kind: LegadoBookKind) {
+  const key = JSON.stringify([sourceId, url, kind]);
   return useBookshelfUpdateStore((state) => state.relocatedUrls.get(key) ?? url);
 }
 
@@ -39,14 +42,15 @@ export function recordShelfBookRelocation(
   oldUrl: string,
   newUrl: string,
   bookId: string,
+  kind: LegadoBookKind,
   oldId?: string,
 ) {
-  if (oldUrl === newUrl) return;
+  if (oldUrl === newUrl && (!oldId || oldId === bookId)) return;
   useBookshelfUpdateStore.setState((state) => {
-    const key = JSON.stringify([sourceId, oldUrl]);
+    const key = JSON.stringify([sourceId, oldUrl, kind]);
     if (state.relocatedUrls.get(key) === newUrl && !oldId) return state;
     const relocatedUrls = new Map(state.relocatedUrls);
-    relocatedUrls.set(key, newUrl);
+    if (oldUrl !== newUrl) relocatedUrls.set(key, newUrl);
     const mergedBooks =
       oldId && oldId !== bookId ? new Map(state.mergedBooks).set(oldId, bookId) : state.mergedBooks;
     return { relocatedUrls, mergedBooks, refreshTick: state.refreshTick + 1 };

@@ -185,6 +185,26 @@ export function bookKindForType(value: unknown, fallback: LegadoBookSourceType):
   return 'text';
 }
 
+/** 混合书源常在详情或目录返回默认文本类型，不能覆盖搜索或书架已确认的听书。 */
+export function resolveDetailBookType(
+  detailType: unknown,
+  previousType: unknown,
+  kind?: LegadoBookKind,
+): number | null {
+  const previous = validateLegadoBookType(previousType);
+  const type = validateLegadoBookType(detailType) ?? previous;
+  if (type === legadoBookTypeOf(0) && bookKindForType(previous, 0) === 'audio') return previous;
+  if (kind === 'audio' && bookKindForType(type, 0) !== 'audio') return legadoBookTypeOf(1);
+  return type;
+}
+
+/** 单本听书按音频规则处理目录和正文，保留同一书源中其他书籍的原始配置。 */
+export function bookRuleConfig(config: LegadoSourceConfig, type: unknown): LegadoSourceConfig {
+  return config.bookSourceType === 0 && bookKindForType(type, 0) === 'audio'
+    ? { ...config, bookSourceType: 1 }
+    : config;
+}
+
 /** 旧书没有持久化 BookType，按关联书源回退；损坏或已删除的书源仍可读缓存。 */
 export function fallbackBookType(rawConfig?: string | null): number {
   if (rawConfig) {

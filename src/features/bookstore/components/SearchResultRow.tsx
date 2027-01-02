@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import { hasRuleBookUrl, type SourceSearchBook } from '@/engine/source/legadoSearch';
+import { BOOK_KIND_LABELS, sourceBookKind } from '@/features/book/bookKind';
 import { BookCover } from '@/features/bookshelf/components/BookCover';
 import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { useAppTheme } from '@/theme';
@@ -32,6 +33,7 @@ export function SearchResultRow({
   showDivider = false,
 }: SearchResultRowProps) {
   const theme = useAppTheme();
+  const kind = BOOK_KIND_LABELS[sourceBookKind(book.type)];
   const toneIndex = coverToneIndex(book.bookUrl ?? book.name, theme.coverTones.length);
   const dividerInset = theme.layout.cardPadding + COVER_WIDTH + theme.spacing.md;
 
@@ -40,7 +42,7 @@ export function SearchResultRow({
       onPress={onPress}
       disabled={!canOpen}
       accessibilityRole="button"
-      accessibilityLabel={`查看 ${book.name}`}
+      accessibilityLabel={`查看${kind}《${book.name}》`}
       style={({ pressed }) => [
         styles.row,
         {
@@ -72,7 +74,7 @@ export function SearchResultRow({
           numberOfLines={1}
           style={{ marginTop: 2 }}
         >
-          {meta || '无附加信息'}
+          {kind} · {meta || '无附加信息'}
         </AppText>
       </View>
 

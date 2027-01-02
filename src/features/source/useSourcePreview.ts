@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { SourceBookSummary } from '@/engine/source/legadoBook';
+import { resolveDetailBookType } from '@/engine/source/legadoConfig';
 import type { PreviewCatalogTask } from '@/services/onlineBook';
 import {
   loadSourceCatalog,
@@ -23,20 +24,28 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
   const [catalogTask, setCatalogTask] = useState<PreviewCatalogTask | null>(null);
   const [notice, setNotice] = useState<string | null>('正在加载详情');
   const [error, setError] = useState<string | null>(null);
-  const [stage, setStage] = useState<'详情' | '目录'>('详情');
-  const [reloadToken, setReloadToken] = useState(0);
+  const [loadOptions, setLoadOptions] = useState<{ stage: '详情' | '目录'; type: number | null }>({
+    stage: '详情',
+    type: bookType,
+  });
+  const resolvedType = resolveDetailBookType(
+    partial?.detail.type ?? summary?.type,
+    loadOptions.type,
+    partial?.bookKind ?? preview?.bookKind,
+  );
   const request = useRef<AbortController | null>(null);
   const coverCache = useRef<DecodedSourceCover | null>(null);
 
   useEffect(() => {
     if (!sourceId || !bookUrl) return;
 
+    const { stage, type } = loadOptions;
     const controller = new AbortController();
     request.current = controller;
     let reportToShelf: SourcePreviewOptions['onCatalogProgress'];
     let latest: PartialCatalog | undefined;
     const options = (signal: AbortSignal, progress: () => void): SourcePreviewOptions => ({
-      book: { type: bookType },
+      book: { type },
       coverCache,
       signal,
       onDetail: (detail) => {
@@ -73,6 +82,7 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
         sourceId,
         bookUrl,
         catalog: task,
+        requestedType: type,
         retain: (report) => {
           reportToShelf = report;
           if (latest) report(latest.chapters.length, latest);
@@ -112,20 +122,21 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
       // 空目录书籍已接手请求时，离开预览页不再中断它。显式停止仍由用户控制。
       if (!reportToShelf) controller.abort();
     };
-  }, [bookType, bookUrl, reloadToken, sourceId, stage]);
+  }, [bookUrl, loadOptions, sourceId]);
 
   const start = (next: '详情' | '目录') => {
     if (request.current) return;
-    setStage(next);
+    // 目录会重跑详情规则，沿用上次结果确认的书籍类型。
+    setLoadOptions({ stage: next, type: resolvedType });
     setPartial(null);
     setCatalog(null);
     setCatalogTask(null);
     setError(null);
     setNotice(`正在加载${next}`);
-    setReloadToken((token) => token + 1);
   };
 
   return {
+    resolvedType,
     summary,
     preview,
     catalog,
@@ -134,7 +145,7 @@ export function useSourcePreview(sourceId: string, bookUrl: string, bookType: nu
     notice,
     error,
     loadCatalog: () => start('目录'),
-    retry: () => start(stage),
+    retry: () => start(loadOptions.stage),
     stop: () => request.current?.abort(),
   };
 }

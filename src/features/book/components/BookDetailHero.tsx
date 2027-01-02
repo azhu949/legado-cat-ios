@@ -1,6 +1,7 @@
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
+import { BOOK_KIND_LABELS } from '@/features/book/bookKind';
 import { BookCover } from '@/features/bookshelf/components/BookCover';
 import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { useAppTheme, withReaderColorAlpha } from '@/theme';
@@ -28,6 +29,7 @@ function formatWordCountLabel(value: string | number | null | undefined): string
 }
 
 interface BookDetailHeroProps {
+  category?: keyof typeof BOOK_KIND_LABELS;
   title: string;
   author?: string | null;
   coverUrl?: string | null;
@@ -47,6 +49,7 @@ interface BookDetailHeroProps {
 }
 
 export function BookDetailHero({
+  category,
   title,
   author,
   coverUrl,
@@ -69,8 +72,9 @@ export function BookDetailHero({
   const coverWidth = Math.min(138, Math.round(page * 0.31));
   const coverHeight = Math.round(coverWidth * 1.44);
   const summary = [
+    category && BOOK_KIND_LABELS[category],
     serialStatus,
-    formatWordCountLabel(wordCount),
+    category === 'audio' ? null : formatWordCountLabel(wordCount),
     typeof chapterCount === 'number' ? `${chapterCount} 章` : null,
   ]
     .filter(Boolean)
@@ -89,7 +93,9 @@ export function BookDetailHero({
   );
   const byline = (
     <AppText variant="callout" numberOfLines={1}>
-      {author?.trim() ? author.trim() + (author.trim().endsWith('著') ? '' : '  著') : '未知作者'}
+      {author?.trim()
+        ? author.trim() + (category === 'audio' || author.trim().endsWith('著') ? '' : '  著')
+        : '未知作者'}
     </AppText>
   );
 

@@ -5,6 +5,8 @@ import {
   readLegadoSearchConfig,
 } from '@/engine/source/legadoSearch';
 import type { RuleScriptRunner } from '@/engine/rule/script';
+import { aggregateSearchUrls, readAggregateBookData } from '@/engine/source/aggregateBook';
+import { bookKindForType, type LegadoBookKind } from '@/engine/source/legadoConfig';
 import { requestRuntimeSourceContent, type SourceRuntime } from '@/services/sourceScript';
 import { AppError } from '@/utils/errors';
 
@@ -19,6 +21,7 @@ export async function searchBookUrlForRefresh(
   runner: RuleScriptRunner,
   name: string,
   author: string,
+  kind: LegadoBookKind,
   signal?: AbortSignal,
 ): Promise<string | null> {
   const nameText = name.trim();
@@ -30,8 +33,17 @@ export async function searchBookUrlForRefresh(
   try {
     const searchConfig = readLegadoSearchConfig(runtime.source.rawConfig);
     const request = await buildSearchRequest(runtime.source.url, searchConfig, nameText, runner);
-    const response = await requestRuntimeSourceContent(runtime, request.url, {
-      ...request,
+    // 自动换址只能使用当前版本的渠道，不能让默认搜索模式把听书换成同名小说。
+    const urls = aggregateSearchUrls(request, runtime.state.variables);
+    const tab = kind === 'audio' ? '听书' : '小说';
+    const url =
+      urls.length === 1
+        ? request.url
+        : urls.find((item) => readAggregateBookData(item)?.tab === tab);
+    if (!url) return null;
+    const { url: _url, ...options } = request;
+    const response = await requestRuntimeSourceContent(runtime, url, {
+      ...options,
       charset: request.charset ?? undefined,
       runScript: runner,
       scriptValues: { key: nameText, page: 1, baseUrl: runtime.source.url },
@@ -46,16 +58,14 @@ export async function searchBookUrlForRefresh(
       response.url,
       runner,
       undefined,
-      request.url,
+      url,
     );
     const authorText = author.trim();
-    const exact =
-      books.find(
-        (book) =>
-          hasRuleBookUrl(book) &&
-          book.name === nameText &&
-          (!authorText || book.author === authorText),
-      ) ?? books.find((book) => hasRuleBookUrl(book) && book.name === nameText);
+    const matches = books.filter(
+      (book) =>
+        hasRuleBookUrl(book) && book.name === nameText && bookKindForType(book.type, 0) === kind,
+    );
+    const exact = matches.find((book) => !authorText || book.author === authorText) ?? matches[0];
 
     return exact?.bookUrl ?? null;
   } catch (error) {

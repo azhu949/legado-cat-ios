@@ -2,6 +2,7 @@ import { Link, router } from 'expo-router';
 import { useContext, useLayoutEffect, useRef, type ReactElement, type RefObject } from 'react';
 
 import type { BookGroup, BookWithProgress } from '@/domain';
+import { bookActionLabel, shelfBookKind } from '@/features/book/bookKind';
 import { BookOpeningContext } from './BookOpening';
 
 export type BookMenuContent = (props: {
@@ -81,7 +82,7 @@ export function BookContextMenu({
 
       <Link.Menu>
         <Link.MenuAction
-          icon="book"
+          icon={shelfBookKind(book) === 'audio' ? 'headphones' : 'book'}
           onPress={() => {
             if (readRef.current) {
               readRef.current();
@@ -91,7 +92,7 @@ export function BookContextMenu({
             }
           }}
         >
-          {book.lastReadAt === null ? '开始阅读' : '继续阅读'}
+          {bookActionLabel(shelfBookKind(book) === 'audio', book.lastReadAt !== null)}
         </Link.MenuAction>
 
         <Link.MenuAction icon="info.circle" onPress={() => onOpenDetail(book)}>

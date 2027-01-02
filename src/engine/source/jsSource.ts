@@ -1,11 +1,14 @@
 import { AppError } from '@/utils/errors';
 
 import { resolveRuleUrl } from '../network/url';
+import { resolveOnlineBookType } from './aggregateBook';
 import type { SourceBookDetail, SourceChapter } from './legadoBook';
 import { detailIntroduction, detailLabel } from './legadoDetailFields';
 import {
+  bookKindForType,
   legadoBookTypeOf as jsSourceBookTypeOf,
   parseSourceHeaders,
+  resolveDetailBookType,
   validateLegadoBookType as validateJsBookType,
   type LegadoBookSourceType,
   type LegadoSourceConfig,
@@ -513,12 +516,9 @@ export function parseJsSearchBooks(
       return;
     }
 
-    const parsedType = validateJsBookType(entry.type);
-    const type =
-      parsedType ??
-      (options.bookSourceType === undefined
-        ? undefined
-        : jsSourceBookTypeOf(options.bookSourceType));
+    const fallback =
+      options.bookSourceType === undefined ? undefined : jsSourceBookTypeOf(options.bookSourceType);
+    const type = resolveOnlineBookType(validateJsBookType(entry.type) ?? fallback, bookUrl, entry);
 
     books.push({
       name,
@@ -532,7 +532,7 @@ export function parseJsSearchBooks(
       latestChapter: readTrimmedText(entry.latestChapterTitle ?? entry.latestChapter) || null,
       updateTime: readTrimmedText(entry.updateTime) || null,
       wordCount: readTrimmedText(entry.wordCount) || null,
-      ...(type !== undefined ? { type } : {}),
+      ...(type !== null ? { type } : {}),
     });
   });
 
@@ -638,12 +638,12 @@ export function parseJsBookVariables(value: unknown): Record<string, string> | n
  * 对齐 JsSourceMarshaller.mergeBookInfo 的字段覆盖规则：
  * name 仅在 canReName 时覆盖；author 在 canReName 或本地为空时覆盖；
  * 其余字段有非 null 值即覆盖；下载地址过滤 javascript: 并相对 bookUrl 绝对化；
- * variable 按 clear + putAll 语义整体替换变量表，type 校验位掩码后覆盖。
+ * variable 按 clear + putAll 语义整体替换变量表，默认文本类型保留已确认的听书。
  */
 export function mergeJsBookInfo(
   base: Record<string, unknown>,
   info: Record<string, unknown> | null,
-  options: { canReName?: boolean; bookKind: string; bookSourceType?: LegadoBookSourceType },
+  options: { canReName?: boolean; bookKind?: string; bookSourceType?: LegadoBookSourceType },
 ): SourceBookDetail {
   const canReName = options.canReName !== false;
   const bookUrl = readTrimmedText(base.bookUrl);
@@ -674,14 +674,8 @@ export function mergeJsBookInfo(
   const parsedDownloads =
     downloadField === undefined ? null : resolveBookInfoDownloadUrls(downloadField, bookUrl);
   const downloadUrls = parsedDownloads ?? baseDownloads;
-  const returnedType =
-    info && 'type' in info && info.type !== null && info.type !== undefined
-      ? validateJsBookType(info.type)
-      : null;
-  const baseType = validateJsBookType(base.type) ?? undefined;
   const type =
-    returnedType ??
-    baseType ??
+    resolveDetailBookType(info?.type, base.type) ??
     (options.bookSourceType === undefined ? undefined : jsSourceBookTypeOf(options.bookSourceType));
   const variableField = info && 'variable' in info ? info.variable : undefined;
   const variableMap =
@@ -690,7 +684,8 @@ export function mergeJsBookInfo(
       : (parseJsBookVariables(variableField) ?? undefined);
 
   // 对齐 JsSourceBook.getBookInfoAwait：非文件书源 tocUrl 为空时回落书籍地址
-  if (options.bookKind !== 'file' && !tocUrl) {
+  const bookKind = options.bookKind ?? bookKindForType(type, options.bookSourceType ?? 0);
+  if (bookKind !== 'file' && !tocUrl) {
     tocUrl = bookUrl;
   }
 

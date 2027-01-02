@@ -5,12 +5,13 @@ import {
   router,
   Stack,
   ThemeProvider as NavigationThemeProvider,
+  type NativeStackNavigationOptions,
   usePathname,
 } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
-import { View, type ColorValue } from 'react-native';
+import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -21,7 +22,6 @@ import { SourceWebViewHost } from '@/components/ui/SourceWebViewHost';
 import { BookOpeningProvider } from '@/features/bookshelf/components/BookOpening';
 import { AppUpdateDownload } from '@/features/profile/components/AppUpdateDownload';
 import { SourceEditButton } from '@/features/source/components/SourceEditButton';
-import { SourceNavButton } from '@/features/source/components/SourceNavButton';
 import { useDatabaseBootstrap } from '@/hooks/useDatabaseBootstrap';
 import { useStartupSplash } from '@/hooks/useStartupSplash';
 import { lockPortraitOrientation } from '@/services/screenOrientation';
@@ -38,29 +38,11 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 
 installGlobalErrorLogging();
 
-// 用当前栈项的返回状态，避免转场时读到上一页的 router.canGoBack()。
-function fallbackBackButton(path: '/(tabs)/profile' | '/backup' | '/about', label: string) {
-  return function HeaderLeft({
-    canGoBack,
-    tintColor,
-  }: {
-    canGoBack?: boolean;
-    tintColor?: ColorValue;
-  }) {
-    return canGoBack ? null : (
-      <SourceNavButton
-        symbol="chevron.left"
-        label={label}
-        tintColor={tintColor}
-        onPress={() => router.replace(path)}
-      />
-    );
-  };
-}
-
-const profileHeaderLeft = fallbackBackButton('/(tabs)/profile', '返回我的页面');
-const webDavHeaderLeft = fallbackBackButton('/backup', '返回备份与恢复');
-const aboutHeaderLeft = fallbackBackButton('/about', '返回关于我们');
+const profileBackLabels = {
+  '/(tabs)/profile': '返回我的页面',
+  '/backup': '返回备份与恢复',
+  '/about': '返回关于我们',
+};
 
 export default function RootLayout() {
   return (
@@ -151,11 +133,25 @@ function RootNavigator() {
     // 保留页面从右侧推入，避免 iOS 同时对页面和原生导航栏做两次横向转场。
     animation: 'simple_push' as const,
   });
-  const profileHeader = (title: string) => ({
+  const profileHeader = (
+    title: string,
+    fallback: keyof typeof profileBackLabels = '/(tabs)/profile',
+  ): NativeStackNavigationOptions => ({
     ...nativeHeader(title),
-    // 返回无导航栏的「我的」时，让 UIKit 随页面一起收起标题和工具栏按钮。
-    animation: 'default' as const,
-    headerLeft: profileHeaderLeft,
+    // 由 react-native-screens 补丁把原生导航栏放进当前页面，外层栈统一处理推入和侧滑。
+    unstable_nativeProps: { headerInScreen: true },
+    animationMatchesGesture: true,
+    // 内层只有一页，需用原生按钮返回外层栈。直接打开页面时回到对应的上级入口。
+    unstable_headerLeftItems: ({ canGoBack, tintColor }) => [
+      {
+        type: 'button',
+        icon: { type: 'sfSymbol', name: 'chevron.backward' },
+        label: '',
+        accessibilityLabel: canGoBack ? '返回' : profileBackLabels[fallback],
+        tintColor,
+        onPress: () => (canGoBack ? router.back() : router.replace(fallback)),
+      },
+    ],
   });
 
   return (
@@ -228,19 +224,10 @@ function RootNavigator() {
         <Stack.Screen name="backup" options={profileHeader('备份与恢复')} />
         <Stack.Screen name="storage" options={profileHeader('存储管理')} />
         <Stack.Screen name="about" options={profileHeader('关于我们')} />
-        <Stack.Screen
-          name="about-document"
-          options={{ ...nativeHeader(''), headerLeft: aboutHeaderLeft }}
-        />
-        <Stack.Screen
-          name="about-update"
-          options={{ ...nativeHeader('更新日志'), headerLeft: aboutHeaderLeft }}
-        />
+        <Stack.Screen name="about-document" options={profileHeader('', '/about')} />
+        <Stack.Screen name="about-update" options={profileHeader('更新日志', '/about')} />
         <Stack.Screen name="diagnostics" options={profileHeader('运行日志')} />
-        <Stack.Screen
-          name="webdav"
-          options={{ ...nativeHeader('WebDAV 设置'), headerLeft: webDavHeaderLeft }}
-        />
+        <Stack.Screen name="webdav" options={profileHeader('WebDAV 设置', '/backup')} />
         <Stack.Screen name="reader-settings" options={profileHeader('阅读设置')} />
         <Stack.Screen name="bookshelf-settings" options={profileHeader('主页设置')} />
         <Stack.Screen name="network" options={profileHeader('网络设置')} />

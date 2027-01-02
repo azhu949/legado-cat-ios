@@ -11,6 +11,7 @@ interface ReadingHistoryCoverProps {
   width: number;
   height: number;
   borderRadius?: number;
+  recycled?: boolean;
 }
 
 /** 复用书架的封面与加载失败回退，点击和读屏都交给外层 SwiftUI 按钮。 */
@@ -19,6 +20,7 @@ export function ReadingHistoryCover({
   width,
   height,
   borderRadius,
+  recycled,
 }: ReadingHistoryCoverProps) {
   const theme = useAppTheme();
 
@@ -34,6 +36,7 @@ export function ReadingHistoryCover({
           width={width}
           height={height}
           borderRadius={borderRadius}
+          transitionRole={recycled ? 'recycled' : undefined}
         />
       </View>
     </RNHostView>

@@ -3,7 +3,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { Zip, ZipDeflate } from 'fflate';
 
 import { createRepositories, getDatabase } from '@/database';
-import { readLegadoSourceConfig } from '@/engine/source/legadoConfig';
+import { resolveShelfBook } from './onlineBookType';
+import { bookKindForType, readLegadoSourceConfig } from '@/engine/source/legadoConfig';
 import { formatChapterContent } from '@/features/reader/utils/formatChapter';
 import { sanitizeFileName } from '@/features/local-books/sourceFile';
 import { AppError, getErrorMessage, toAppError } from '@/utils/errors';
@@ -83,8 +84,12 @@ export async function exportBookFile(bookId: string): Promise<BookExportFile> {
       };
     }
 
-    if (book.format === 'online' && book.sourceId) {
-      const source = await repositories.sources.getById(book.sourceId);
+    if (book.format === 'online') {
+      const source = book.sourceId ? await repositories.sources.getById(book.sourceId) : null;
+      const resolved = await resolveShelfBook(repositories, book);
+      if (bookKindForType(resolved.sourceType, 0) === 'audio') {
+        throw new AppError('VALIDATION_FAILED', '有声书不支持导出为 TXT');
+      }
       if (source && readLegadoSourceConfig(source.rawConfig).noExport) {
         throw new AppError('VALIDATION_FAILED', '该书源已禁止整本导出 TXT');
       }

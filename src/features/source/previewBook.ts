@@ -8,8 +8,10 @@ export function previewBookParams(sourceId: string, book: SourceSearchBook & { b
   return { sourceId, bookUrl: book.bookUrl, title: book.name, bookType: book.type };
 }
 
-export function getPreviewBook(sourceId: string, bookUrl: string) {
-  return lastSelection?.sourceId === sourceId && lastSelection.book.bookUrl === bookUrl
+export function getPreviewBook(sourceId: string, bookUrl: string, type: number | null) {
+  return lastSelection?.sourceId === sourceId &&
+    lastSelection.book.bookUrl === bookUrl &&
+    (lastSelection.book.type ?? null) === type
     ? lastSelection.book
     : null;
 }

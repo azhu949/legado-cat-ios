@@ -1,4 +1,6 @@
 import { createRepositories, getDatabase } from '@/database';
+import { resolveOnlineBookType } from '@/engine/source/aggregateBook';
+import { bookKindForType } from '@/engine/source/legadoConfig';
 import type { SourceSearchBook } from '@/engine/source/legadoSearch';
 import type { SourceSearchGroup } from '@/services/sourceSearch';
 
@@ -74,6 +76,7 @@ function truncateOptionalString(value: string | null, maxLength: number): string
  * 简介等长文本不写入缓存，并对保留字段做长度截断，避免单条设置持续膨胀。
  */
 function toCachedBook(book: SourceSearchBook): SourceSearchBook {
+  const type = resolveOnlineBookType(book.type, book.bookUrl);
   return {
     name: book.name.slice(0, MAX_CACHED_NAME_LENGTH),
     author: truncateOptionalString(book.author, MAX_CACHED_AUTHOR_LENGTH),
@@ -86,7 +89,7 @@ function toCachedBook(book: SourceSearchBook): SourceSearchBook {
     latestChapter: truncateOptionalString(book.latestChapter, MAX_CACHED_LATEST_CHAPTER_LENGTH),
     updateTime: truncateOptionalString(book.updateTime, MAX_CACHED_UPDATE_TIME_LENGTH),
     wordCount: null,
-    ...(typeof book.type === 'number' ? { type: book.type } : {}),
+    ...(type ? { type } : {}),
   };
 }
 
@@ -387,7 +390,14 @@ export function mergeCachedSearchGroups(
     }
 
     if (fresh.error !== null && cached.books.length > 0) {
-      merged.push({ ...cached, error: fresh.error, elapsedMs: fresh.elapsedMs });
+      // 聚合源可能只有一个分类失败。成功的分类使用新结果，其余沿用未过期的缓存。
+      const retained = cached.books.filter((book) => {
+        const kind = bookKindForType(book.type, 0);
+        return fresh.variants
+          ? fresh.variants.some((item) => item.kind === kind && item.failed)
+          : !fresh.books.some((item) => bookKindForType(item.type, 0) === kind);
+      });
+      merged.push({ ...fresh, books: [...fresh.books, ...retained] });
       return;
     }
 

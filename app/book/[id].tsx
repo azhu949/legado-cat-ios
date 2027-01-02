@@ -23,6 +23,7 @@ import type { LegadoJsAction } from '@/engine/legado-js/types';
 import type { SourceChapter } from '@/engine/source/legadoBook';
 import { displayBookKind, splitBookKind } from '@/engine/source/legadoBookFields';
 import { BookDetailActionBar } from '@/features/book/components/BookDetailActionBar';
+import { bookActionLabel, shelfBookKind } from '@/features/book/bookKind';
 import { BookCatalog } from '@/features/book/components/BookCatalog';
 import { BookDetailLayout, BookDetailTheme } from '@/features/book/components/BookDetailLayout';
 import { BookSourceRow } from '@/features/book/components/BookSourceRow';
@@ -84,12 +85,19 @@ const STATUS_LABELS: Record<BookStatus, string> = {
   abandoned: '弃书',
 };
 
-const STATUS_OPTIONS: readonly ActionSheetOption<BookStatus>[] = [
-  { value: 'reading', label: '在读' },
-  { value: 'unread', label: '未读' },
-  { value: 'finished', label: '完结' },
-  { value: 'abandoned', label: '弃书' },
-];
+const AUDIO_STATUS_LABELS: Record<BookStatus, string> = {
+  unread: '未听',
+  reading: '在听',
+  finished: '听完',
+  abandoned: '弃听',
+};
+
+function statusOptions(labels: Record<BookStatus, string>): ActionSheetOption<BookStatus>[] {
+  return (['reading', 'unread', 'finished', 'abandoned'] as const).map((value) => ({
+    value,
+    label: labels[value],
+  }));
+}
 
 const FORMAT_LABELS: Record<Book['format'], string> = {
   online: '在线书源',
@@ -128,6 +136,7 @@ function LocalInfoRow({ label, value }: { label: string; value: string }) {
 }
 
 interface BookDetailMoreMenuProps {
+  audio: boolean;
   customButtonAvailable: boolean;
   statusBusy: boolean;
   updateBusy: boolean;
@@ -156,6 +165,7 @@ interface BookDetailMoreMenuProps {
 
 /** 详情页的次要操作收进导航栏菜单，避免长列表把正文信息推到屏幕下方。 */
 function BookDetailMoreMenu({
+  audio,
   customButtonAvailable,
   statusBusy,
   updateBusy,
@@ -201,7 +211,7 @@ function BookDetailMoreMenu({
       >
         <Section>
           <Button
-            label={statusBusy ? '正在更新阅读状态' : '阅读状态'}
+            label={`${statusBusy ? '正在更新' : ''}${audio ? '听书' : '阅读'}状态`}
             systemImage="circle.dashed"
             modifiers={[disabledModifier(statusBusy)]}
             onPress={onOpenStatus}
@@ -231,7 +241,7 @@ function BookDetailMoreMenu({
             />
           ) : null}
 
-          {isOnlineBook ? (
+          {isOnlineBook && !audio ? (
             <Button
               label={offlineRowTitle}
               systemImage="arrow.down.circle"
@@ -258,12 +268,14 @@ function BookDetailMoreMenu({
             />
           ) : null}
 
-          <Button
-            label={exportBusy ? '正在导出' : '导出书籍'}
-            systemImage="square.and.arrow.up"
-            modifiers={[disabledModifier(exportBusy)]}
-            onPress={onExportBook}
-          />
+          {!audio ? (
+            <Button
+              label={exportBusy ? '正在导出' : '导出书籍'}
+              systemImage="square.and.arrow.up"
+              modifiers={[disabledModifier(exportBusy)]}
+              onPress={onExportBook}
+            />
+          ) : null}
           <Button label="编辑书籍信息" systemImage="pencil" onPress={onEdit} />
         </Section>
 
@@ -356,7 +368,11 @@ function ShelfBookDetail() {
 
   const loadOfflineInfo = useCallback(
     async (targetBook: Book, isActive: () => boolean = () => true): Promise<void> => {
-      if (targetBook.format !== 'online' || !targetBook.sourceId) {
+      if (
+        targetBook.format !== 'online' ||
+        !targetBook.sourceId ||
+        shelfBookKind(targetBook) === 'audio'
+      ) {
         if (isActive()) {
           setOfflineInfo({ bookId: targetBook.id, stats: null });
         }
@@ -445,6 +461,9 @@ function ShelfBookDetail() {
 
   const data = overview?.bookId === bookId ? overview : null;
   const book = data?.book ?? null;
+  const category = book && shelfBookKind(book);
+  const audio = category === 'audio';
+  const statusLabels = audio ? AUDIO_STATUS_LABELS : STATUS_LABELS;
   const progress = data?.progress ?? null;
   const isLocalBook = book !== null && (book.format === 'txt' || book.format === 'epub');
   const isOnlineBook = book?.format === 'online' && Boolean(book.sourceId);
@@ -458,7 +477,7 @@ function ShelfBookDetail() {
   const chapters = shelfData?.chapters;
   const totalChapters = chapters?.length ?? offlineStats?.totalChapters ?? book?.totalChapters ?? 0;
   const needsCatalog = isOnlineBook && totalChapters === 0;
-  const offlineBookReady = book !== null && book.format === 'online' && Boolean(book.sourceId);
+  const offlineBookReady = isOnlineBook && !audio;
   const onlineSourceId = book?.format === 'online' ? (book.sourceId ?? null) : null;
   const relatedBook = useMemo(
     () => (book?.format === 'online' && book.originUrl ? buildOnlineBookContext(book) : null),
@@ -466,8 +485,9 @@ function ShelfBookDetail() {
   );
   const customButtonAvailable = onlineSourceId !== null && customButtonSourceId === onlineSourceId;
   const kindLabels = useMemo(
-    () => splitBookKind(displayBookKind(book?.kind, book?.serialStatus, book?.sourceUpdateTime)),
-    [book?.kind, book?.serialStatus, book?.sourceUpdateTime],
+    () =>
+      splitBookKind(displayBookKind(book?.kind, book?.serialStatus, book?.sourceUpdateTime, audio)),
+    [book?.kind, book?.serialStatus, book?.sourceUpdateTime, audio],
   );
 
   // 书源开启 customButton 时在详情页提供「书源按钮」入口
@@ -1187,7 +1207,8 @@ function ShelfBookDetail() {
         actions={
           book ? (
             <BookDetailActionBar
-              label={progress ? '继续阅读' : '开始阅读'}
+              audio={audio}
+              label={bookActionLabel(audio, !!progress)}
               onRead={openReader}
               secondary={
                 openCatalog || catalogLabel
@@ -1214,6 +1235,7 @@ function ShelfBookDetail() {
                 onPress={() => void handleToggleFavorite()}
               />
               <BookDetailMoreMenu
+                audio={audio}
                 customButtonAvailable={customButtonAvailable}
                 statusBusy={statusBusy}
                 updateBusy={updateBusy}
@@ -1267,6 +1289,7 @@ function ShelfBookDetail() {
         ) : (
           <>
             <BookDetailHero
+              category={category ?? undefined}
               title={book.title}
               author={book.author}
               coverUrl={book.coverUrl}
@@ -1284,8 +1307,8 @@ function ShelfBookDetail() {
               serialStatus={book.serialStatus}
               status={[
                 book.serialStatus
-                  ? '阅读状态：' + STATUS_LABELS[book.status]
-                  : STATUS_LABELS[book.status],
+                  ? (audio ? '听书状态：' : '阅读状态：') + statusLabels[book.status]
+                  : statusLabels[book.status],
                 FORMAT_LABELS[book.format],
                 localFile?.encoding,
               ]
@@ -1383,7 +1406,7 @@ function ShelfBookDetail() {
             <View style={[styles.section, { borderColor: theme.colors.separator }]}>
               <View style={styles.progressHeader}>
                 <AppText variant="footnote" color="secondaryLabel">
-                  阅读进度
+                  {audio ? '听书进度' : '阅读进度'}
                 </AppText>
 
                 <AppText variant="footnote" color="accent">
@@ -1401,8 +1424,10 @@ function ShelfBookDetail() {
                 style={{ marginTop: theme.spacing.sm }}
               >
                 {progress
-                  ? `读至第 ${readChapter} 章 · ${formatRelativeTime(progress.updatedAt)}`
-                  : '还没有阅读记录'}
+                  ? `${audio ? '听' : '读'}至第 ${readChapter} 章 · ${formatRelativeTime(progress.updatedAt)}`
+                  : audio
+                    ? '还没有听书记录'
+                    : '还没有阅读记录'}
               </AppText>
             </View>
 
@@ -1414,8 +1439,8 @@ function ShelfBookDetail() {
       </BookDetailLayout>
       <ActionSheet<BookStatus>
         visible={statusSheetOpen}
-        title="阅读状态"
-        options={STATUS_OPTIONS}
+        title={audio ? '听书状态' : '阅读状态'}
+        options={statusOptions(statusLabels)}
         value={book?.status}
         onSelect={(next) => void handleSelectStatus(next)}
         onClose={() => setStatusSheetOpen(false)}
@@ -1463,6 +1488,7 @@ function ShelfBookDetail() {
             colors={catalogColors}
             chapters={catalogChapters}
             showOnlineVolumes={!isLocalBook}
+            showCached={!audio}
             loading={needsCatalog}
             chapterIndex={needsCatalog ? -1 : readChapter - 1}
             keyword={catalogKeyword}
@@ -1471,7 +1497,7 @@ function ShelfBookDetail() {
             onChangeCollapsed={setCollapsedBranches}
             onSelect={
               needsCatalog
-                ? partialCatalog?.bookKind === 'text'
+                ? partialCatalog?.bookKind === 'text' || partialCatalog?.bookKind === 'audio'
                   ? (index) => setReadingPartial(partialChapters[index])
                   : undefined
                 : (index) => {

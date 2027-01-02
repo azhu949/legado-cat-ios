@@ -12,7 +12,12 @@ import {
 import { isDarkReaderBackground, type ReaderPalette } from '@/theme';
 import type { TtsPlaybackProps } from './TtsPlaybackControls';
 
-interface SceneProps extends TtsPlaybackProps {
+interface SceneProps {
+  palette: ReaderPalette;
+  chapterIndex: number;
+  chapterCount: number;
+  speech?: TtsPlaybackProps;
+  author?: string | null;
   title?: string;
   width: number;
   height: number;
@@ -35,6 +40,7 @@ function Landscape({
     <View pointerEvents="none" accessibilityElementsHidden style={{ width: artWidth, height }}>
       <Image
         accessible={false}
+        cachePolicy="memory"
         source={
           dark
             ? require('../../../../assets/images/tts-lake-night.webp')
@@ -65,7 +71,7 @@ function Landscape({
   );
 }
 
-type LinesProps = SceneProps & { context: boolean; limit: number };
+type LinesProps = TtsPlaybackProps & { context: boolean; limit: number };
 
 function SpokenLines({
   paragraph,
@@ -125,17 +131,23 @@ function SpokenLines({
   );
 }
 
-export function TtsScene(props: SceneProps) {
-  const { width, height, palette, title, chapterIndex, chapterCount, paragraph, switching } = props;
+export function ListeningScene(props: SceneProps) {
+  const { width, height, palette, title, chapterIndex, chapterCount, speech, author } = props;
   const { fontScale } = useWindowDimensions();
   const scale = Math.min(fontScale, 1.3);
   const compact = height < 340 * scale;
   const heading = listeningHeading(title, chapterIndex, chapterCount);
   const label = height >= 160 * scale && heading.label;
-  const preview = !switching && paragraph && height > 95 * scale;
+  const preview = speech && !speech.switching && height > 95 * scale ? speech.paragraph : null;
+  const showAuthor = !speech && author && height > 145 * scale;
+  const titleLines = !speech && !compact ? 2 : 1;
   const context = height >= 268 * scale;
   const gap = compact ? 5 : 12;
-  const textHeight = (compact ? 28 : 36) + (label ? 23 : 0) + (preview ? (context ? 84 : 30) : 0);
+  const textHeight =
+    (compact ? 28 : 36) * titleLines +
+    (label ? 23 : 0) +
+    (preview ? (context ? 84 : 30) : 0) +
+    (showAuthor ? 26 : 0);
   const artHeight = Math.min(width * 0.66, height - textHeight * scale - gap * 2);
   const limit = Math.max(6, Math.floor((width - 40) / (21 * scale)));
 
@@ -160,7 +172,7 @@ export function TtsScene(props: SceneProps) {
         <AppText
           accessibilityRole="header"
           variant={compact ? 'title2' : 'title1'}
-          numberOfLines={1}
+          numberOfLines={titleLines}
           adjustsFontSizeToFit
           minimumFontScale={0.7}
           maxFontSizeMultiplier={1.3}
@@ -169,11 +181,21 @@ export function TtsScene(props: SceneProps) {
           {heading.title}
         </AppText>
       </View>
-      {preview ? (
+      {showAuthor ? (
+        <AppText
+          variant="subheadline"
+          numberOfLines={1}
+          maxFontSizeMultiplier={1.3}
+          style={{ color: palette.mutedText, marginTop: gap, paddingHorizontal: 20 }}
+        >
+          {author}
+        </AppText>
+      ) : null}
+      {speech && preview ? (
         <View style={{ width: '100%', marginTop: gap }}>
           <SpokenLines
-            {...props}
-            key={chapterIndex + ':' + paragraph.blockIndex + ':' + (paragraph.startOffset ?? 0)}
+            {...speech}
+            key={chapterIndex + ':' + preview.blockIndex + ':' + (preview.startOffset ?? 0)}
             context={context}
             limit={limit}
           />

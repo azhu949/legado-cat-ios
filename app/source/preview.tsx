@@ -29,9 +29,11 @@ import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
 import type { Book } from '@/domain';
+import { resolveOnlineBookType } from '@/engine/source/aggregateBook';
 import { createLegadoBookContext, type SourceChapter } from '@/engine/source/legadoBook';
 import { displayBookKind } from '@/engine/source/legadoBookFields';
 import { validateLegadoBookType } from '@/engine/source/legadoConfig';
+import { bookActionLabel, sourceBookKind } from '@/features/book/bookKind';
 import { BookInfoEditModal } from '@/features/book/components/BookInfoEditModal';
 import { BookDetailActionBar } from '@/features/book/components/BookDetailActionBar';
 import { BookCatalog } from '@/features/book/components/BookCatalog';
@@ -59,6 +61,7 @@ import { loadBookDetail } from '@/services/reader';
 import { discardTemporaryBooks, loadBookOverview } from '@/services/bookshelf';
 import {
   recordShelfBookRelocation,
+  useBookshelfUpdateStore,
   useShelfBookId,
   useShelfBookUrl,
 } from '@/stores/bookshelfUpdateStore';
@@ -113,7 +116,7 @@ export default function SourcePreviewScreen() {
 function SourcePreviewPage({
   sourceId,
   bookUrl,
-  bookType,
+  bookType: routeBookType,
   initialTitle,
 }: {
   sourceId: string;
@@ -126,8 +129,12 @@ function SourcePreviewPage({
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const missingParams = !sourceId || !bookUrl;
-  const [initialBook] = useState(() => getPreviewBook(sourceId, bookUrl));
+  const [initialBook] = useState(() => getPreviewBook(sourceId, bookUrl, routeBookType));
+  const [bookType] = useState(() =>
+    resolveOnlineBookType(routeBookType ?? initialBook?.type, bookUrl),
+  );
   const {
+    resolvedType,
     summary: detail,
     preview,
     catalog: data,
@@ -139,6 +146,8 @@ function SourcePreviewPage({
     retry,
     stop,
   } = useSourcePreview(sourceId, bookUrl, bookType);
+  const bookKind = sourceBookKind(resolvedType, preview?.bookKind);
+  const audio = bookKind === 'audio';
 
   // 暂存用户选中的章节本身，去重或反转后不能沿用临时序号。
   const [destination, setDestination] = useState<
@@ -164,9 +173,12 @@ function SourcePreviewPage({
   const adding = pendingAction !== null;
   const openingTrial = pendingAction === 'read';
   const addingRef = useRef(false);
-  const [selectedShelfId, setShelfBookId] = useState('');
-  const shelfBookId = useShelfBookId(selectedShelfId);
-  const shelfUrl = useShelfBookUrl(sourceId, bookUrl);
+  const [selectedShelf, setSelectedShelf] = useState<{ id: string; kind: typeof bookKind } | null>(
+    null,
+  );
+  const shelfBookId = useShelfBookId(selectedShelf?.kind === bookKind ? selectedShelf.id : '');
+  const shelfUrl = useShelfBookUrl(sourceId, bookUrl, bookKind);
+  const shelfRefresh = useBookshelfUpdateStore((state) => state.refreshTick);
   const resolvedBookUrl = data?.finalBookUrl?.trim() || shelfUrl;
   /** 已加入书架的书籍记录；编辑信息与展示同步以本地书籍为准 */
   const [shelfBook, setShelfBook] = useState<Book | null>(null);
@@ -210,27 +222,43 @@ function SourcePreviewPage({
     useCallback(() => {
       if (missingParams || shelfBookId) return;
       let active = true;
+      // 书架已更新时，丢弃上一轮异步查询返回的旧记录。
+      const isCurrent = () =>
+        active && shelfRefresh === useBookshelfUpdateStore.getState().refreshTick;
 
       const checkShelf = async () => {
         // 试读期间可能重新解析了书址。仅在确认加入后发布新地址和书架 ID。
         if (trialBookId.current) {
           const book = await refreshShelfBook(trialBookId.current);
-          if (!active) return;
+          if (!isCurrent()) return;
           trialBookId.current = null;
           if (book && !book.isTemporary && book.sourceId === sourceId && book.originUrl) {
-            recordShelfBookRelocation(sourceId, bookUrl, book.originUrl, book.id);
-            setShelfBookId(book.id);
+            const kind = sourceBookKind(book.sourceType);
+            recordShelfBookRelocation(sourceId, bookUrl, book.originUrl, book.id, kind);
+            setSelectedShelf({ id: book.id, kind });
             return;
           }
         }
-        const id = await findShelfBookId(sourceId, bookUrl, resolvedBookUrl);
-        if (active && id) setShelfBookId(id);
+        if (!resolvedType && !preview) return;
+        const id = await findShelfBookId(sourceId, bookUrl, bookKind, resolvedBookUrl);
+        if (isCurrent() && id) setSelectedShelf({ id, kind: bookKind });
       };
       void checkShelf();
       return () => {
         active = false;
       };
-    }, [bookUrl, missingParams, refreshShelfBook, resolvedBookUrl, shelfBookId, sourceId]),
+    }, [
+      bookKind,
+      bookUrl,
+      missingParams,
+      preview,
+      refreshShelfBook,
+      resolvedBookUrl,
+      resolvedType,
+      shelfBookId,
+      shelfRefresh,
+      sourceId,
+    ]),
   );
 
   useEffect(() => {
@@ -263,7 +291,8 @@ function SourcePreviewPage({
    * 章节地址一致的章节如果已有正文缓存，列表右侧显示下载图标。
    */
   useEffect(() => {
-    if (!tocOpen || !data || !shelfBookId) {
+    // 音频正文缓存只保存播放地址，不能据此标记为已下载。
+    if (audio || !tocOpen || !data || !shelfBookId) {
       return;
     }
 
@@ -294,7 +323,7 @@ function SourcePreviewPage({
     return () => {
       active = false;
     };
-  }, [data, shelfBookId, tocOpen]);
+  }, [audio, data, shelfBookId, tocOpen]);
 
   const goBack = () => {
     if (router.canGoBack()) {
@@ -338,15 +367,17 @@ function SourcePreviewPage({
       preview &&
       createLegadoBookContext({
         ...preview.detail,
+        type: resolvedType ?? undefined,
         bookUrl: resolvedBookUrl,
         latestChapterTitle: preview.detail.lastChapter,
         totalChapterNum: data ? chapterCount : undefined,
       }),
-    [resolvedBookUrl, data, preview, chapterCount],
+    [resolvedBookUrl, data, preview, chapterCount, resolvedType],
   );
   /** 文件书源只有下载链接、没有章节目录，加入书架必然失败，入口要禁用并说明原因 */
   const isFileSource = preview?.bookKind === 'file';
-  const isMedia = preview && !isFileSource && preview.bookKind !== 'text';
+  const isMedia = preview && !isFileSource && bookKind !== 'text';
+  const canPreviewChapter = bookKind === 'text' || audio;
   const boundShelfBook =
     shelfBook?.id === shelfBookId &&
     shelfBook.sourceId === sourceId &&
@@ -379,7 +410,7 @@ function SourcePreviewPage({
     initialBook?.updateTime?.trim() ||
     boundShelfBook?.sourceUpdateTime;
   const kind = detail?.kind?.trim() || initialBook?.kind?.trim() || boundShelfBook?.kind;
-  const displayKind = displayBookKind(kind, serialStatus, sourceTime);
+  const displayKind = displayBookKind(kind, serialStatus, sourceTime, audio);
   const wordCount = detail?.wordCount?.trim() || initialBook?.wordCount?.trim() || null;
   const sourceChapter = detail?.lastChapter?.trim() || initialBook?.latestChapter?.trim() || null;
   /** 文件书源的下载地址：解析阶段已去重并绝对化，直接原样展示 */
@@ -398,6 +429,7 @@ function SourcePreviewPage({
     try {
       const shelfDetail = {
         ...(data ?? preview).detail,
+        type: resolvedType ?? undefined,
         author: displayAuthor,
         coverUrl,
         intro: displayIntro,
@@ -435,7 +467,7 @@ function SourcePreviewPage({
         return;
       }
 
-      setShelfBookId(result.bookId);
+      setSelectedShelf({ id: result.bookId, kind: bookKind });
       if (action !== 'add') {
         router.push({ pathname: '/reader/[id]', params: { id: result.bookId } });
         return;
@@ -446,14 +478,14 @@ function SourcePreviewPage({
         result.existed
           ? '这本书已经在书架中。'
           : result.chapterCount > 0
-            ? `已保存 ${result.chapterCount} 章目录，打开后按需加载正文。`
+            ? `已保存 ${result.chapterCount} 章目录，打开后按需加载${audio ? '音频' : '正文'}。`
             : catalogTask
               ? '已保存书籍信息，正在加载目录。'
-              : '已保存书籍信息，查看目录或首次阅读时会加载章节列表。',
+              : '已保存书籍信息，首次打开时会加载章节列表。',
         [
           { text: '留在本页', style: 'cancel' },
           {
-            text: '开始阅读',
+            text: bookActionLabel(audio, false),
             onPress: () => {
               closeToc();
               router.push({ pathname: '/reader/[id]', params: { id: result.bookId } });
@@ -490,6 +522,7 @@ function SourcePreviewPage({
         bookUrl,
         title: displayTitle,
         author: displayAuthor ?? '',
+        bookKind: preview || resolvedType ? bookKind : undefined,
       },
     });
   };
@@ -579,11 +612,12 @@ function SourcePreviewPage({
     browse('catalog');
   };
   const read = () => {
+    if (addingRef.current) return;
     if (shelfBookId) {
       setDestination(null);
       router.push({ pathname: '/reader/[id]', params: { id: shelfBookId } });
     } else if (isMedia) {
-      // 媒体章节需要正式阅读器渲染，纯文本预览无法显示图片或播放音视频。
+      // 媒体书籍的「加入并阅读」仍进入正式阅读器，目录中的试听独立于加架。
       void handleBookAction('addAndRead');
     } else {
       // 普通文本也进入正式阅读器，返回时再让用户决定是否保留到书架。
@@ -595,18 +629,21 @@ function SourcePreviewPage({
   const actions =
     !missingParams && (!isFileSource || shelfBookId) ? (
       <BookDetailActionBar
+        audio={audio}
         label={
           shelfBookId
-            ? '继续阅读'
+            ? bookActionLabel(audio, !audio || !!boundShelfBook?.lastReadAt)
             : loadingChapter
               ? '正在加载目录'
-              : isMedia
-                ? '加入并阅读'
-                : '开始阅读'
+              : audio
+                ? '加入并听书'
+                : isMedia
+                  ? '加入并阅读'
+                  : '开始阅读'
         }
         onRead={read}
-        disabled={!shelfBookId && (!canBrowse || adding)}
-        busy={(loadingChapter || openingTrial) && !shelfBookId}
+        disabled={adding || (!shelfBookId && !canBrowse)}
+        busy={shelfBookId ? adding : loadingChapter || openingTrial}
         secondary={
           isFileSource
             ? undefined
@@ -652,6 +689,7 @@ function SourcePreviewPage({
         ) : (
           <>
             <BookDetailHero
+              category={preview || resolvedType ? bookKind : undefined}
               title={displayTitle}
               author={displayAuthor}
               coverUrl={coverUrl}
@@ -765,6 +803,8 @@ function SourcePreviewPage({
               >
                 {preview && !isFileSource ? (
                   <BookCatalog
+                    first={audio ? '试听第一章' : undefined}
+                    onFirst={canBrowse && audio ? () => browse('first') : undefined}
                     count={count}
                     action={parsing ? `已解析 ${chapterCount} 章` : notice ? '加载中…' : undefined}
                     onOpen={canBrowse ? openToc : undefined}
@@ -774,7 +814,7 @@ function SourcePreviewPage({
                       boundShelfBook?.latestChapterTitle
                     }
                     updateTime={lastChapter?.updateTime?.trim() || sourceTime}
-                    onLatest={canBrowse && !isMedia ? () => browse('latest') : undefined}
+                    onLatest={canBrowse && canPreviewChapter ? () => browse('latest') : undefined}
                   />
                 ) : null}
               </BookIntroduction>
@@ -799,7 +839,7 @@ function SourcePreviewPage({
             }}
           >
             <View style={[styles.sheetHeader, { borderBottomColor: theme.colors.separator }]}>
-              <AppText variant="headline">目录</AppText>
+              <AppText variant="headline">{audio ? '试听目录' : '目录'}</AppText>
 
               <View style={styles.sheetHeaderSpacer} />
 
@@ -830,19 +870,18 @@ function SourcePreviewPage({
                     <Button
                       label={
                         shelfBookId
-                          ? '开始阅读'
+                          ? bookActionLabel(audio, audio && !!boundShelfBook?.lastReadAt)
                           : isFileSource
                             ? '文件书源暂不可加入书架'
                             : adding && !openingTrial
                               ? '正在加入书架'
                               : '加入书架'
                       }
-                      systemImage={shelfBookId ? 'book' : 'plus'}
-                      modifiers={[disabledModifier(!shelfBookId && (adding || isFileSource))]}
+                      systemImage={shelfBookId ? (audio ? 'headphones' : 'book') : 'plus'}
+                      modifiers={[disabledModifier(adding || (!shelfBookId && isFileSource))]}
                       onPress={() => {
                         if (shelfBookId) {
-                          closeToc();
-                          router.push({ pathname: '/reader/[id]', params: { id: shelfBookId } });
+                          void read();
                           return;
                         }
 
@@ -915,16 +954,18 @@ function SourcePreviewPage({
               </View>
             </View>
 
-            <View
-              style={{
-                paddingHorizontal: theme.layout.cardPadding,
-                paddingTop: theme.spacing.md,
-              }}
-            >
-              <SegmentedControl options={TOC_TAB_OPTIONS} value={tocTab} onChange={setTocTab} />
-            </View>
+            {!audio ? (
+              <View
+                style={{
+                  paddingHorizontal: theme.layout.cardPadding,
+                  paddingTop: theme.spacing.md,
+                }}
+              >
+                <SegmentedControl options={TOC_TAB_OPTIONS} value={tocTab} onChange={setTocTab} />
+              </View>
+            ) : null}
 
-            {tocTab === 'catalog' ? (
+            {audio || tocTab === 'catalog' ? (
               <>
                 <View
                   style={{
@@ -1015,10 +1056,10 @@ function SourcePreviewPage({
 
                         return (
                           <Pressable
-                            disabled={!!isMedia && parsing}
+                            disabled={!canPreviewChapter && parsing}
                             onPress={() => handleChapterPress(chapter)}
                             accessibilityRole="button"
-                            accessibilityLabel={`预览章节 ${chapter.name}`}
+                            accessibilityLabel={`${audio ? '试听' : '预览'}章节 ${chapter.name}`}
                             style={({ pressed }) => [
                               styles.tocRow,
                               {
@@ -1049,7 +1090,10 @@ function SourcePreviewPage({
                               </AppText>
                             </View>
 
-                            {shelfBookId && chapter.url && cachedChapterUrls.has(chapter.url) ? (
+                            {!audio &&
+                            shelfBookId &&
+                            chapter.url &&
+                            cachedChapterUrls.has(chapter.url) ? (
                               <SymbolView
                                 name="checkmark.circle.fill"
                                 size={16}
@@ -1115,10 +1159,18 @@ function SourcePreviewPage({
         <ChapterPreview
           sourceId={sourceId}
           bookUrl={currentCatalog.finalBookUrl?.trim() || resolvedBookUrl}
-          bookType={bookType}
+          bookType={resolvedType}
           catalog={currentCatalog}
           parsing={parsing}
           onShow={destination === 'first' ? () => setDestination(readable[0]) : undefined}
+          onReloadCatalog={
+            data
+              ? () => {
+                  setDestination(readable[selectedIndex]);
+                  loadCatalog();
+                }
+              : undefined
+          }
           onAdd={!shelfBookId && !adding ? () => void handleBookAction() : undefined}
           chapters={readable}
           index={selectedIndex}

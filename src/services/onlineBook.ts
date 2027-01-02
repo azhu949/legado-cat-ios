@@ -3,6 +3,7 @@ import {
   getDatabase,
   replaceChaptersInTransaction,
   type BookRepository,
+  type Repositories,
   type ChapterInput,
   type SqlDatabase,
 } from '@/database';
@@ -14,10 +15,12 @@ import {
   type ChapterTheme,
 } from '@/engine/legado-js/readBookConfig';
 import type { LegadoJsAction, LegadoScriptValues } from '@/engine/legado-js/types';
+import { resolveOnlineBookType, storedOnlineBookType } from '@/engine/source/aggregateBook';
 import {
   cacheDirectChapterImages,
   createLegadoBookContext,
   createLegadoChapterContext,
+  directChapterContent,
   finalizeBatchSourceContent,
   getContentWebViewOptions,
   parseContentResult,
@@ -28,11 +31,13 @@ import {
 } from '@/engine/source/legadoBook';
 import {
   bookKindForType,
+  bookRuleConfig,
   getLegadoBookKind,
   isJsSource,
   legadoBookTypeOf,
+  resolveDetailBookType,
   sourceUsesChapterTheme,
-  validateLegadoBookType,
+  type LegadoBookKind,
 } from '@/engine/source/legadoConfig';
 import { jsSourceBatchSize } from '@/engine/source/jsSource';
 import { plainSourceSummary } from '@/engine/source/legadoDetailFields';
@@ -44,6 +49,7 @@ import {
   type ContentBatchChapter,
 } from '@/engine/source/legadoContentBatch';
 import { resolveSourceHeaders } from '@/engine/source/legadoHeader';
+import { isCatalogAudioUrl } from '@/engine/source/legadoMediaSource';
 import { getOrigin, resolveRuleUrl } from '@/engine/network/url';
 import { scriptValueToText } from '@/engine/rule/script';
 import { deleteBookCoverFile, materializeBookCover } from '@/services/bookCover';
@@ -78,9 +84,11 @@ import {
   recordShelfBookRelocation,
   resolveShelfBookId,
   resolveShelfBookUrl,
+  useBookshelfUpdateStore,
 } from '@/stores/bookshelfUpdateStore';
 import { AppError, getErrorMessage, toAppError } from '@/utils/errors';
 import { createId } from '@/utils/id';
+import { resolveShelfBook, resolveShelfBooks } from './onlineBookType';
 
 /**
  * 在线书籍。
@@ -145,7 +153,7 @@ export function buildOnlineBookContext(
   chapter?: Chapter,
   fallbackBookType?: number,
 ): Record<string, unknown> {
-  const storedType = validateLegadoBookType(book.sourceType);
+  const storedType = storedOnlineBookType(book);
 
   return createLegadoBookContext({
     bookUrl: book.originUrl,
@@ -287,7 +295,7 @@ async function saveRefreshedBookInfo(
   const serialStatus = detail.serialStatus ?? book.serialStatus ?? null;
   const sourceUpdateTime = detail.updateTime?.trim() || book.sourceUpdateTime || null;
   const wordCount = parseWordCount(detail.wordCount);
-  const sourceType = detail.type ?? null;
+  const sourceType = resolveDetailBookType(detail.type, book.sourceType);
   const kind = detail.kind?.trim() || book.kind || null;
   const tocUrl = detail.tocUrl?.trim() || book.tocUrl || null;
 
@@ -525,12 +533,34 @@ function writeCatalog(db: SqlDatabase, task: (tx: SqlDatabase) => Promise<Book>)
   return write;
 }
 
-async function findShelfBook(db: SqlDatabase, sourceId: string, url: string, finalUrl?: string) {
-  const { books } = createRepositories(db);
-  const direct = await books.getByOrigin(sourceId, url);
-  const resolved = finalUrl || resolveShelfBookUrl(sourceId, url);
+/** 同址可有多个版本。换址合并和直接加架使用相同的类型判断。 */
+async function findShelfVersion(
+  repositories: Repositories,
+  sourceId: string,
+  url: string,
+  kind: LegadoBookKind,
+) {
+  const versions = await repositories.books.listByOrigin(sourceId, url);
+  const resolved = await resolveShelfBooks(repositories, versions);
+  return (
+    resolved.find(
+      (book) => book.format === 'online' && bookKindForType(book.sourceType, 0) === kind,
+    ) ?? null
+  );
+}
+
+async function findShelfBook(
+  db: SqlDatabase,
+  sourceId: string,
+  url: string,
+  kind: LegadoBookKind,
+  finalUrl?: string,
+) {
+  const repositories = createRepositories(db);
+  const direct = await findShelfVersion(repositories, sourceId, url, kind);
+  const resolved = finalUrl || resolveShelfBookUrl(sourceId, url, kind);
   if (direct || resolved === url) return direct;
-  return books.getByOrigin(sourceId, resolved);
+  return findShelfVersion(repositories, sourceId, resolved, kind);
 }
 
 async function reuseShelfBook(book: Book, input: AddOnlineBookInput, catalog = input.catalog) {
@@ -548,7 +578,13 @@ async function reuseShelfBook(book: Book, input: AddOnlineBookInput, catalog = i
     chapterCount = await repositories.chapters.countByBook(id);
   }
   if (catalog && book.originUrl === catalog.finalBookUrl?.trim()) {
-    recordShelfBookRelocation(input.sourceId, input.bookUrl, book.originUrl, book.id);
+    recordShelfBookRelocation(
+      input.sourceId,
+      input.bookUrl,
+      book.originUrl,
+      book.id,
+      bookKindForType(book.sourceType, 0),
+    );
   }
   return { bookId: book.id, chapterCount, existed: true };
 }
@@ -565,14 +601,6 @@ export async function addOnlineBook(input: AddOnlineBookInput): Promise<AddOnlin
 
   try {
     const db = await getDatabase();
-    const existing = await findShelfBook(
-      db,
-      input.sourceId,
-      input.bookUrl,
-      input.catalog?.finalBookUrl?.trim(),
-    );
-    if (existing) return await reuseShelfBook(existing, input);
-
     let catalog = input.catalog;
     if (!catalog && !input.summary) {
       catalog = await loadSourceCatalog(input.sourceId, input.bookUrl, {
@@ -594,8 +622,12 @@ export async function addOnlineBook(input: AddOnlineBookInput): Promise<AddOnlin
       throw new AppError('VALIDATION_FAILED', '没有解析到章节目录，请检查书源的目录规则');
     }
 
-    // reGetBook 可能把书址换成搜索到的新地址，入库时以最终地址为准。
+    // 未指定类型的导入需要等目录解析完成，不能先按地址复用另一版本。
     const finalBookUrl = catalog?.finalBookUrl?.trim() ?? '';
+    const sourceType = resolveDetailBookType(detail.type, input.type, catalog?.bookKind);
+    const kind = bookKindForType(sourceType, 0);
+    const existing = await findShelfBook(db, input.sourceId, input.bookUrl, kind, finalBookUrl);
+    if (existing) return await reuseShelfBook(existing, input, catalog);
 
     const now = Date.now();
     const bookId = createId('book');
@@ -618,7 +650,7 @@ export async function addOnlineBook(input: AddOnlineBookInput): Promise<AddOnlin
       groupId: null,
       localPath: null,
       originUrl,
-      sourceType: detail.type ?? null,
+      sourceType,
       kind: detail.kind ?? null,
       tocUrl: catalog?.detail.tocUrl ?? null,
       format: 'online',
@@ -638,7 +670,7 @@ export async function addOnlineBook(input: AddOnlineBookInput): Promise<AddOnlin
     let saved = false;
     try {
       const stored = await writeCatalog(db, async (tx) => {
-        const match = await findShelfBook(tx, input.sourceId, input.bookUrl, finalBookUrl);
+        const match = await findShelfBook(tx, input.sourceId, input.bookUrl, kind, finalBookUrl);
         if (match) return match;
         await createRepositories(tx).books.save(book);
         if (catalog) {
@@ -652,7 +684,7 @@ export async function addOnlineBook(input: AddOnlineBookInput): Promise<AddOnlin
       if (!saved && /^data:/i.test(detail.coverUrl ?? '')) await deleteBookCoverFile(coverUrl);
     }
     if (!input.temporary) {
-      recordShelfBookRelocation(input.sourceId, input.bookUrl, originUrl, bookId);
+      recordShelfBookRelocation(input.sourceId, input.bookUrl, originUrl, bookId, kind);
       notifySourceCallback({
         sourceId: input.sourceId,
         event: SOURCE_CALLBACK_EVENTS.addBookShelf,
@@ -688,7 +720,10 @@ export interface RefreshOnlineBookResult {
 const bookCatalogQueues = new Map<string, Promise<void>>();
 const refreshingBooks = new Map<string, Promise<RefreshOnlineBookResult>>();
 
-function enqueueBookCatalogTask<T>(bookId: string, task: (id: string) => Promise<T>): Promise<T> {
+export function enqueueBookCatalogTask<T>(
+  bookId: string,
+  task: (id: string) => Promise<T>,
+): Promise<T> {
   bookId = resolveShelfBookId(bookId);
   const previous = bookCatalogQueues.get(bookId) ?? Promise.resolve();
   const run = previous.then(() => {
@@ -715,6 +750,8 @@ export interface PreviewCatalogTask {
   sourceId: string;
   bookUrl: string;
   catalog: Promise<SourceCatalogPreview>;
+  /** 请求目录时使用的类型，区别于解析完首章后才确认的类型。 */
+  requestedType?: number | null;
   /** 确认书架确实缺目录时接手预览中的请求，页面退出后仍可完成入库。 */
   retain?: (report: (processed: number, partial?: PartialCatalog) => void) => void;
 }
@@ -804,12 +841,7 @@ export function ensureOnlineBookCatalog(
       }
       preview.retain?.(parsed);
     }
-    const updated = await initializeOnlineCatalog(
-      book,
-      preview?.catalog,
-      controller,
-      progress.notify,
-    );
+    const updated = await initializeOnlineCatalog(book, preview, controller, progress.notify);
     return updated.id;
   });
 
@@ -845,7 +877,7 @@ async function removeDuplicateSummary(tx: SqlDatabase, book: Book) {
 /** 首次取目录不算更新。网络请求在事务外执行，提交时重新核对书源并保留期间的本地编辑。 */
 async function initializeOnlineCatalog(
   book: Book,
-  preview?: Promise<SourceCatalogPreview>,
+  preview?: PreviewCatalogTask,
   controller?: AbortController,
   onProgress?: CatalogListener,
 ) {
@@ -856,7 +888,7 @@ async function initializeOnlineCatalog(
   if (book.format !== 'online' || !sourceId || !originUrl) {
     throw new AppError('VALIDATION_FAILED', '缺少在线书源或书籍地址');
   }
-  const catalog = await (preview ??
+  const catalog = await (preview?.catalog ??
     runPreviewRequest('目录', controller ?? new AbortController(), (signal, progress) =>
       loadSourceCatalog(sourceId, originUrl, {
         book: buildOnlineBookContext(book),
@@ -907,10 +939,23 @@ async function initializeOnlineCatalog(
         return current;
       }
 
-      const relocated =
-        finalUrl !== current.originUrl
-          ? await repositories.books.getByOrigin(current.sourceId, finalUrl)
+      const kind = catalog.bookKind;
+      const currentType = storedOnlineBookType(current);
+      const previousKind = bookKindForType(currentType, 0);
+      // 只允许按这本空摘要的原类型发起、且首章自身明确标记听书的预览纠正类型。
+      const confirmedAudio =
+        previousKind === 'text' &&
+        kind === 'audio' &&
+        preview?.requestedType === currentType &&
+        bookKindForType(resolveOnlineBookType(null, chapters[0]?.url), 0) === 'audio';
+      if (preview && currentType && previousKind !== kind && !confirmedAudio) {
+        throw new AppError('VALIDATION_FAILED', '预览与书架版本不同，已保留原书，请重新打开。');
+      }
+      const match =
+        finalUrl !== current.originUrl || previousKind !== kind
+          ? await findShelfVersion(repositories, current.sourceId, finalUrl, kind)
           : null;
+      const relocated = match?.id === current.id ? null : match;
       const target = relocated ?? current;
       if (relocated) {
         if (relocated.format !== 'online') {
@@ -946,7 +991,7 @@ async function initializeOnlineCatalog(
         author: fillMissing && !book.author && !current.author ? detail.author : null,
         ...introduction,
         coverUrl: fillMissing && !current.coverUrl ? cover : null,
-        sourceType: detail.type,
+        sourceType: resolveDetailBookType(detail.type, target.sourceType, catalog.bookKind),
         kind: detail.kind,
         serialStatus: detail.serialStatus,
         sourceUpdateTime: detail.updateTime?.trim() || null,
@@ -959,11 +1004,15 @@ async function initializeOnlineCatalog(
     });
     saved = updated.coverUrl === cover;
     if (!updated.isTemporary) {
+      if (bookKindForType(book.sourceType, 0) !== bookKindForType(updated.sourceType, 0)) {
+        useBookshelfUpdateStore.getState().bumpRefreshTick();
+      }
       recordShelfBookRelocation(
         sourceId,
         originUrl,
         updated.originUrl ?? originUrl,
         updated.id,
+        bookKindForType(updated.sourceType, 0),
         book.id,
       );
     }
@@ -1010,11 +1059,66 @@ export function refreshOnlineBook(bookId: string): Promise<RefreshOnlineBookResu
   return task;
 }
 
+/** 已有目录的书只能接收同版本的更新。不同渠道的曲目 ID 可能相同，不能只判地址交集。 */
+async function loadRefreshedCatalog(repositories: Repositories, book: Book) {
+  if (!book.sourceId || !book.originUrl) {
+    throw new AppError('VALIDATION_FAILED', '缺少在线书源或书籍地址');
+  }
+  const catalog = await loadSourceCatalog(book.sourceId, book.originUrl, {
+    book: buildOnlineBookContext(book),
+    canReName: false,
+    collectActions: true,
+    skipCoverDecode: Boolean(book.coverUrl?.trim()),
+  });
+  const chapters = catalog.chapters.filter((chapter) => !chapter.isVolume);
+  if (!chapters.length) {
+    throw new AppError('UNKNOWN', '目录解析结果为空，请检查书源的目录规则');
+  }
+
+  const current = await repositories.books.getById(book.id);
+  if (!current || current.sourceId !== book.sourceId || current.originUrl !== book.originUrl) {
+    throw new AppError('CANCELLED', '书籍已删除或已换源，请重新打开。');
+  }
+  const kind = bookKindForType(book.sourceType, 0);
+  const latest = await resolveShelfBook(repositories, current);
+  if (catalog.bookKind !== kind || bookKindForType(latest.sourceType, 0) !== kind) {
+    throw new AppError('VALIDATION_FAILED', '目录与书架版本不同，已保留原目录。');
+  }
+  const existing = await repositories.chapters.listByBook(book.id);
+  // 旧版将占位规则的每一章都绑定到所在目录页。只在原书址、页址、章序和标题
+  // 逐一吻合时迁移整个旧目录，仍由正常的换址保护拦截缺章、重排或换站。
+  const migrateAudio =
+    kind === 'audio' &&
+    (catalog.finalBookUrl?.trim() || book.originUrl) === book.originUrl &&
+    existing.length > 0 &&
+    chapters.length >= existing.length &&
+    existing.every((old, index) => {
+      const next = chapters[index];
+      return (
+        old.index === index &&
+        !!old.url &&
+        old.url === next.legacyAudioUrl &&
+        isCatalogAudioUrl(next.url) &&
+        normalizeCatalogTitle(old.title) === normalizeCatalogTitle(next.name)
+      );
+    });
+  const existingByUrl = new Map<string, Chapter>();
+  existing.forEach((chapter, index) => {
+    const url = migrateAudio ? chapters[index].url : chapter.url;
+    if (url) existingByUrl.set(url, chapter);
+  });
+  const knownUrls = new Set(existingByUrl.keys());
+  const report = classifyRelocation(book.originUrl, catalog.finalBookUrl, chapters, knownUrls);
+  const effectiveBookUrl = await resolveRelocatedBookUrl(book, catalog.finalBookUrl, report);
+  return { catalog, chapters, existing, existingByUrl, knownUrls, report, effectiveBookUrl };
+}
+
 async function runRefreshOnlineBook(bookId: string): Promise<RefreshOnlineBookResult> {
   try {
     const db = await getDatabase();
     const repositories = createRepositories(db);
-    const book = await repositories.books.getById(bookId);
+    const stored = await repositories.books.getById(bookId);
+    const book = stored && (await resolveShelfBook(repositories, stored));
 
     if (!book) {
       throw new AppError('NOT_FOUND', '书籍不存在或已被删除');
@@ -1035,29 +1139,9 @@ async function runRefreshOnlineBook(bookId: string): Promise<RefreshOnlineBookRe
       };
     }
 
-    const catalog = await loadSourceCatalog(book.sourceId, book.originUrl, {
-      book: buildOnlineBookContext(book),
-      canReName: false,
-      collectActions: true,
-      // 已有本地封面时刷新不会采用详情封面，跳过下载解密
-      skipCoverDecode: Boolean(book.coverUrl?.trim()),
-    });
-    const chapters = catalog.chapters.filter((chapter) => !chapter.isVolume);
-
-    if (chapters.length === 0) {
-      throw new AppError('UNKNOWN', '目录解析结果为空，请检查书源的目录规则');
-    }
-
-    const existing = await repositories.chapters.listByBook(bookId);
+    const { catalog, chapters, existing, existingByUrl, knownUrls, report, effectiveBookUrl } =
+      await loadRefreshedCatalog(repositories, book);
     const existingIds = new Set(existing.map((chapter) => chapter.id));
-    const knownUrls = new Set(
-      existing.map((chapter) => chapter.url).filter((url): url is string => Boolean(url)),
-    );
-
-    // 先判定是否整站换址：整站换址时新目录的章节地址与本地完全没有交集，
-    // 若照常计算 pending 会把整份新目录当成新章追加，书架里出现「旧目录+新目录」两份
-    const report = classifyRelocation(book.originUrl, catalog.finalBookUrl, chapters, knownUrls);
-    const effectiveBookUrl = await resolveRelocatedBookUrl(book, catalog.finalBookUrl, report);
 
     if (report.decision === 'relocated') {
       // 目录来自另一个站点或本次目录明显异常：本次不追加、不改目录元信息，
@@ -1070,6 +1154,25 @@ async function runRefreshOnlineBook(bookId: string): Promise<RefreshOnlineBookRe
         book,
         relocation: report,
       };
+    }
+
+    // 检查更新也需要替换过期的播放链接，保留原有章节 ID、标题和进度。
+    if (catalog.bookKind === 'audio') {
+      const changed = chapters.flatMap(({ url, resourceUrl }) => {
+        const current = existingByUrl.get(url);
+        if (!current || !isCatalogAudioUrl(url)) return [];
+        if (url === current.url && resourceUrl === current.resourceUrl) return [];
+        return [
+          {
+            url,
+            previous: url !== current.url ? current : undefined,
+            resourceUrl,
+            volume: current.volume ?? null,
+            chapterUpdatedAt: current.chapterUpdatedAt ?? null,
+          },
+        ];
+      });
+      await repositories.chapters.updateCatalogMeta(bookId, changed);
     }
 
     const pending: SourceChapter[] = [];
@@ -1208,7 +1311,8 @@ async function runRefreshOnlineCatalog(bookId: string): Promise<RefreshOnlineCat
   try {
     const db = await getDatabase();
     const repositories = createRepositories(db);
-    const book = await repositories.books.getById(bookId);
+    const stored = await repositories.books.getById(bookId);
+    const book = stored && (await resolveShelfBook(repositories, stored));
 
     if (!book) {
       throw new AppError('NOT_FOUND', '书籍不存在或已被删除');
@@ -1229,32 +1333,8 @@ async function runRefreshOnlineCatalog(bookId: string): Promise<RefreshOnlineCat
       };
     }
 
-    const catalog = await loadSourceCatalog(book.sourceId, book.originUrl, {
-      book: buildOnlineBookContext(book),
-      canReName: false,
-      collectActions: true,
-      // 已有本地封面时刷新不会采用详情封面，跳过下载解密
-      skipCoverDecode: Boolean(book.coverUrl?.trim()),
-    });
-    const chapters = catalog.chapters.filter((chapter) => !chapter.isVolume);
-
-    if (chapters.length === 0) {
-      throw new AppError('UNKNOWN', '目录解析结果为空，请检查书源的目录规则');
-    }
-
-    const existing = await repositories.chapters.listByBook(bookId);
-    const knownUrls = new Set(
-      existing.map((chapter) => chapter.url).filter((url): url is string => Boolean(url)),
-    );
-    const existingByUrl = new Map(
-      existing
-        .filter((chapter) => Boolean(chapter.url))
-        .map((chapter) => [chapter.url as string, chapter]),
-    );
-
-    // 与检查更新一致：reGetBook 搜到新书址且章节地址仍有交集时回写来源地址
-    const report = classifyRelocation(book.originUrl, catalog.finalBookUrl, chapters, knownUrls);
-    const effectiveBookUrl = await resolveRelocatedBookUrl(book, catalog.finalBookUrl, report);
+    const { catalog, chapters, existing, existingByUrl, knownUrls, report, effectiveBookUrl } =
+      await loadRefreshedCatalog(repositories, book);
 
     if (report.decision === 'relocated') {
       // 与检查更新一致：整站换址时新站详情不可信，本次不追加、不回填元信息，也不下载新封面
@@ -1290,6 +1370,7 @@ async function runRefreshOnlineCatalog(bookId: string): Promise<RefreshOnlineCat
       const endChanged = end !== undefined && end !== (current.end ?? null);
 
       if (
+        chapter.url === current.url &&
         !titleChanged &&
         volume === current.volume &&
         chapterUpdatedAt === current.chapterUpdatedAt &&
@@ -1303,6 +1384,7 @@ async function runRefreshOnlineCatalog(bookId: string): Promise<RefreshOnlineCat
       return [
         {
           url: chapter.url,
+          previous: chapter.url !== current.url ? current : undefined,
           volume,
           chapterUpdatedAt,
           title: titleChanged ? title : null,
@@ -1625,7 +1707,8 @@ async function cacheJsChapterImages(
   chapterUrl: string,
 ): Promise<ParsedSourceContent> {
   if (!runtime.chapterTheme) return parsed;
-  const content = await cacheDirectChapterImages(parsed.content, runtime.config, chapterUrl, {
+  const config = bookRuleConfig(runtime.config, book.type);
+  const content = await cacheDirectChapterImages(parsed.content, config, chapterUrl, {
     runner: createRuleRunner(runtime),
     values: { book, chapter },
     cookieFor: (url) => jarCookieFor(runtime.state, hostOfUrl(url)),
@@ -1717,7 +1800,7 @@ export async function runSourceContentBatch(
   options: ContentBatchRunOptions,
 ): Promise<ContentBatchRunResult> {
   if (!runtime.chapterTheme) bindChapterTheme(runtime);
-  const config = runtime.config;
+  const config = bookRuleConfig(runtime.config, options.bookContext.type);
   const runner = createRuleRunner(runtime, { signal: options.signal });
   const bookUrl =
     typeof options.bookContext.bookUrl === 'string' ? options.bookContext.bookUrl : '';
@@ -1773,6 +1856,16 @@ export async function runSourceContentBatch(
         title: chapter.title,
         baseUrl: url,
       };
+      if (config.bookSourceType === 1) {
+        const direct = directChapterContent(
+          config,
+          url,
+          url === chapter.url ? chapter.resourceUrl : undefined,
+        );
+        if (direct !== null) {
+          return finalizeBatchSourceContent(direct, config, url, { runner, values: targetValues });
+        }
+      }
       const headers = await resolveSourceHeaders(config.headerText, config.header, runner, {
         ...targetValues,
         baseUrl: url,
@@ -2366,11 +2459,13 @@ async function fetchOnlineChapterOnce(
       };
     }
 
-    const contentRule = (runtime.config.ruleContent.content ?? '').trim();
-
-    if (!contentRule) {
-      // Legado：正文规则为空时直接把章节地址作为正文，不再请求章节页
-      const emptyRuleText = getLegadoBookKind(runtime.config.bookSourceType) === 'text';
+    const config = bookRuleConfig(
+      runtime.config,
+      context.book && storedOnlineBookType(context.book),
+    );
+    const direct = directChapterContent(config, chapterUrl, context.chapter?.resourceUrl);
+    if (direct !== null) {
+      const emptyRuleText = getLegadoBookKind(config.bookSourceType) === 'text';
 
       if (emptyRuleText) {
         await appendSourceDebugLog({
@@ -2382,7 +2477,7 @@ async function fetchOnlineChapterOnce(
       }
 
       return {
-        content: chapterUrl,
+        content: direct,
         themeFingerprint,
         title: null,
         imgUrl: null,
@@ -2433,7 +2528,7 @@ async function fetchOnlineChapterOnce(
       ? buildOnlineBookContext(
           context.book,
           context.chapter,
-          legadoBookTypeOf(runtime.config.bookSourceType),
+          legadoBookTypeOf(config.bookSourceType),
         )
       : undefined;
     const chapterContext = createLegadoChapterContext(
@@ -2445,23 +2540,18 @@ async function fetchOnlineChapterOnce(
       chapter: chapterContext,
       nextChapterUrl: nextChapterUrl ?? '',
     };
-    const headers = await resolveSourceHeaders(
-      runtime.config.headerText,
-      runtime.config.header,
-      runner,
-      {
-        ...values,
-        baseUrl: chapterUrl,
-      },
-    );
+    const headers = await resolveSourceHeaders(config.headerText, config.header, runner, {
+      ...values,
+      baseUrl: chapterUrl,
+    });
     const response = await requestRuntimeSourceContent(runtime, chapterUrl, {
       headers,
-      charset: runtime.config.charset ?? undefined,
+      charset: config.charset ?? undefined,
       sourceUrl: runtime.source.url,
-      concurrentRate: runtime.config.concurrentRate,
+      concurrentRate: config.concurrentRate,
       runScript: runner,
       scriptValues: { ...values, baseUrl: chapterUrl },
-      ...getContentWebViewOptions(runtime.config),
+      ...getContentWebViewOptions(config),
     });
 
     // 段评地址是相对路径，存储正文时就要拼成完整地址。书源当前线路由
@@ -2485,7 +2575,7 @@ async function fetchOnlineChapterOnce(
 
     const parsed = await parseContentResult(
       response.text,
-      runtime.config,
+      config,
       baseUrl,
       {
         runner,
@@ -2520,6 +2610,7 @@ async function fetchOnlineChapterOnce(
 export async function findShelfBookId(
   sourceId: string,
   bookUrl: string,
+  kind: LegadoBookKind,
   finalUrl?: string,
 ): Promise<string | null> {
   if (!sourceId || !bookUrl) {
@@ -2528,7 +2619,7 @@ export async function findShelfBookId(
 
   try {
     const db = await getDatabase();
-    const book = await findShelfBook(db, sourceId, bookUrl, finalUrl);
+    const book = await findShelfBook(db, sourceId, bookUrl, kind, finalUrl);
 
     return book?.id ?? null;
   } catch {

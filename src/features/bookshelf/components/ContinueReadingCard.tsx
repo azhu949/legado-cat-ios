@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { AppText } from '@/components/ui/AppText';
 import { ProgressBar } from '@/components/ui/ProgressBar';
 import type { BookWithProgress } from '@/domain';
+import { bookActionLabel, shelfBookKind } from '@/features/book/bookKind';
 import { useAppTheme } from '@/theme';
 import { formatPercent } from '@/utils/format';
 import { BookshelfCover } from './BookshelfCover';
@@ -32,6 +33,9 @@ export function ContinueReadingCard({
   onPress,
 }: ContinueReadingCardProps) {
   const theme = useAppTheme();
+  const audio = shelfBookKind(book) === 'audio';
+  const actionLabel = bookActionLabel(audio, true);
+  const progressLabel = audio ? '已听' : '已读';
   const percentText = formatPercent(book.percent);
   const chapter = Math.min(book.progressChapterIndex + 1, book.totalChapters);
   const chapterText =
@@ -39,7 +43,7 @@ export function ContinueReadingCard({
   const action = {
     onPress,
     accessibilityRole: 'button',
-    accessibilityLabel: `继续阅读《${book.title}》${chapterText}，已读 ${percentText}`,
+    accessibilityLabel: `${actionLabel}《${book.title}》${chapterText}，${progressLabel} ${percentText}`,
     accessibilityHint: '长按显示更多操作',
   } as const;
 
@@ -69,7 +73,7 @@ export function ContinueReadingCard({
         <View style={styles.classicInfo}>
           <View style={{ gap: spacing.xxs }}>
             <AppText variant="footnote" color="secondaryLabel">
-              最近阅读
+              {audio ? '最近听书' : '最近阅读'}
             </AppText>
             <AppText variant="title3" numberOfLines={2}>
               {book.title}
@@ -104,7 +108,7 @@ export function ContinueReadingCard({
               ]}
             >
               <AppText variant="subheadline" color="onAccent" style={{ fontWeight: '600' }}>
-                继续阅读
+                {actionLabel}
               </AppText>
             </View>
           </View>
@@ -155,7 +159,8 @@ export function ContinueReadingCard({
             maxFontSizeMultiplier={1.2}
             numberOfLines={1}
           >
-            {book.author ? ' · ' : ''}已读 {percentText}
+            {book.author ? ' · ' : ''}
+            {progressLabel} {percentText}
           </AppText>
         </View>
         <View style={{ marginTop: theme.spacing.xs }}>
@@ -174,7 +179,7 @@ export function ContinueReadingCard({
           maxFontSizeMultiplier={1.15}
           style={{ fontWeight: '600', color: theme.colors.background }}
         >
-          继续阅读
+          {actionLabel}
         </AppText>
       </View>
     </Pressable>

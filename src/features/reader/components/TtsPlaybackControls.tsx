@@ -1,6 +1,6 @@
 import { SymbolView } from 'expo-symbols';
 import { Pause, Play, SkipBack, SkipForward } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
@@ -145,25 +145,51 @@ function WaveTrack({
 /** 整章时间轴独立于从选区、当前页或段中开始的朗读队列。 */
 function ChapterTime({ timeline, paragraph, paused, palette, onSeek }: TtsPlaybackProps) {
   const { position, refresh } = useSpeechProgress(timeline, paragraph, paused);
-  const [preview, setPreview] = useState<number | null>(null);
+  return (
+    <PlaybackProgress
+      palette={palette}
+      playing={!paused && position.playing && position.duration > 0}
+      currentTime={position.currentTime}
+      duration={Math.max(1, Math.ceil(position.duration))}
+      estimated
+      onSeek={(seconds) => {
+        const target = timeline.locate(seconds);
+        if (target) {
+          onSeek(target);
+          refresh();
+        }
+      }}
+    />
+  );
+}
 
-  const seek = (seconds: number) => {
-    setPreview(null);
-    const target = timeline.locate(seconds);
-    if (target) {
-      onSeek(target);
-      refresh();
-    }
-  };
-  const time = preview ?? position.currentTime;
-  const duration = Math.max(1, Math.ceil(position.duration));
+/** 朗读使用估算时长，书源音频直接使用播放器的时间。拖动只预览，松手才跳转。 */
+export function PlaybackProgress({
+  palette,
+  currentTime,
+  duration,
+  playing,
+  estimated = false,
+  buffering = false,
+  onSeek,
+}: {
+  palette: ReaderPalette;
+  currentTime: number;
+  duration: number;
+  playing: boolean;
+  estimated?: boolean;
+  buffering?: boolean;
+  onSeek: (seconds: number) => void;
+}) {
+  const [preview, setPreview] = useState<number | null>(null);
+  const time = preview ?? Math.min(currentTime, duration);
 
   return (
     <View>
       <View style={styles.row}>
         <RateSlider
           min={0}
-          max={duration}
+          max={Math.ceil(duration)}
           step={1}
           value={time}
           thumbSize={2}
@@ -174,13 +200,16 @@ function ChapterTime({ timeline, paragraph, paused, palette, onSeek }: TtsPlayba
               width={width}
               center={center}
               time={time}
-              playing={!paused && preview === null && position.playing && position.duration > 0}
+              playing={playing && !buffering && preview === null}
               palette={palette}
             />
           )}
-          accessibilityLabel="本章朗读进度，单位秒"
-          onPreview={setPreview}
-          onCommit={seek}
+          accessibilityLabel={estimated ? '本章朗读进度，单位秒' : '音频播放进度，单位秒'}
+          onPreview={(seconds) => setPreview(Math.min(seconds, duration))}
+          onCommit={(seconds) => {
+            setPreview(null);
+            onSeek(Math.min(seconds, duration));
+          }}
         />
       </View>
       <View style={[styles.row, styles.times]}>
@@ -191,12 +220,23 @@ function ChapterTime({ timeline, paragraph, paused, palette, onSeek }: TtsPlayba
         >
           {formatTime(time)}
         </AppText>
+        {buffering ? (
+          <AppText
+            variant="caption1"
+            maxFontSizeMultiplier={1.3}
+            accessibilityLiveRegion="polite"
+            style={{ color: palette.mutedText }}
+          >
+            正在缓冲
+          </AppText>
+        ) : null}
         <AppText
           variant="caption1"
           maxFontSizeMultiplier={1.3}
           style={[styles.numeric, { color: palette.mutedText }]}
         >
-          约 {formatTime(duration)}
+          {estimated ? '约 ' : ''}
+          {formatTime(duration)}
         </AppText>
       </View>
     </View>
@@ -204,34 +244,66 @@ function ChapterTime({ timeline, paragraph, paused, palette, onSeek }: TtsPlayba
 }
 
 export function TtsPlaybackControls(props: TtsPlaybackProps & { compact: boolean }) {
-  const {
-    paused,
-    switching,
-    chapterIndex,
-    chapterCount,
-    palette,
-    onChapter,
-    onToggle,
-    timeline,
-    onSeek,
-    compact,
-  } = props;
+  const { paused, switching, timeline, onSeek } = props;
+  return (
+    <PlaybackControls
+      {...props}
+      canPlay={!switching}
+      canSeek={!switching}
+      toggleLabel={paused ? '继续朗读' : '暂停朗读'}
+      onJump={(seconds) => {
+        const target = timeline.locate(timeline.read().currentTime + seconds);
+        if (target) onSeek(target);
+      }}
+    >
+      {switching ? (
+        <View style={styles.loading}>
+          <ActivityIndicator color={props.palette.accent} />
+        </View>
+      ) : (
+        <ChapterTime key={props.chapterIndex} {...props} />
+      )}
+    </PlaybackControls>
+  );
+}
+
+interface PlaybackControlsProps extends Pick<
+  TtsPlaybackProps,
+  'palette' | 'paused' | 'chapterIndex' | 'chapterCount' | 'onChapter' | 'onToggle'
+> {
+  children: ReactNode;
+  compact: boolean;
+  switching?: boolean;
+  canPlay: boolean;
+  canSeek: boolean;
+  toggleLabel: string;
+  onJump: (seconds: number) => void;
+}
+
+export function PlaybackControls({
+  paused,
+  switching,
+  chapterIndex,
+  chapterCount,
+  palette,
+  onChapter,
+  onToggle,
+  compact,
+  toggleLabel,
+  canPlay,
+  canSeek,
+  onJump,
+  children,
+}: PlaybackControlsProps) {
   const Toggle = paused ? Play : Pause;
   const jump = (delta: -1 | 1) => (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={delta < 0 ? '回退 15 秒' : '前进 15 秒'}
-      disabled={switching}
-      accessibilityState={{ disabled: switching }}
-      onPress={() => {
-        const target = timeline.locate(timeline.read().currentTime + delta * jumpSeconds);
-        if (target) onSeek(target);
-      }}
-      style={({ pressed }) => [
-        styles.skip,
-        pressed && styles.pressed,
-        switching && styles.disabled,
-      ]}
+      disabled={!canSeek}
+      accessibilityState={{ disabled: !canSeek }}
+      onPress={() => onJump(delta * jumpSeconds)}
+      style={({ pressed }) => [styles.skip, pressed && styles.pressed, !canSeek && styles.disabled]}
     >
       <SymbolView
         name={delta < 0 ? 'gobackward.15' : 'goforward.15'}
@@ -264,28 +336,22 @@ export function TtsPlaybackControls(props: TtsPlaybackProps & { compact: boolean
 
   return (
     <View style={{ gap: compact ? 4 : 10 }}>
-      {switching ? (
-        <View style={styles.loading}>
-          <ActivityIndicator color={palette.accent} />
-        </View>
-      ) : (
-        <ChapterTime key={chapterIndex} {...props} />
-      )}
+      {children}
       <View style={styles.row}>
         {skip(-1)}
         {jump(-1)}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={paused ? '继续朗读' : '暂停朗读'}
-          disabled={switching}
-          accessibilityState={{ disabled: switching }}
+          accessibilityLabel={toggleLabel}
+          disabled={!canPlay}
+          accessibilityState={{ disabled: !canPlay }}
           onPress={onToggle}
           style={({ pressed }) => [
             styles.play,
             compact && styles.smallPlay,
             { backgroundColor: palette.accent },
             pressed && styles.pressed,
-            switching && styles.disabled,
+            !canPlay && styles.disabled,
           ]}
         >
           <Toggle

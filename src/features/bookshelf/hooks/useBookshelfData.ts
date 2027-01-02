@@ -57,6 +57,8 @@ export function useBookshelfData({
         groupId,
         sortKey,
         favoriteOnly,
+        // 类型要核对旧书的首章后才能筛选，不能先截断到仓库默认的 200 本。
+        limit: -1,
         includeContinueBook: !hasFilters,
       });
 

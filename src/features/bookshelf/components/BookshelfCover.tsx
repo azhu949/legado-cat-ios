@@ -4,9 +4,11 @@ import { StyleSheet, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import type { BookWithProgress } from '@/domain';
+import type { BOOK_KIND_LABELS } from '@/features/book/bookKind';
 import { useAppTheme, withReaderColorAlpha } from '@/theme';
 import { coverToneIndex } from '../utils/coverTone';
 import { BookCover } from './BookCover';
+import { BookKindBadge } from './BookKindBadge';
 import { BookSelectionMark } from './BookSelectionMark';
 
 interface BookshelfCoverProps {
@@ -44,8 +46,9 @@ export function BookshelfCover({
 }
 
 interface BoundBookshelfCoverProps extends BookshelfCoverProps {
-  /** 经典网格只显示平面书封，沿用相同的角标和勾选标记。 */
+  /** 经典列表和网格只显示平面书封。 */
   flat?: boolean;
+  kind?: keyof typeof BOOK_KIND_LABELS;
   selectionMode?: boolean;
   selected?: boolean;
   /** 普通模式下叠在书封上的标记，进入多选时由勾选标记替代。 */
@@ -55,6 +58,7 @@ interface BoundBookshelfCoverProps extends BookshelfCoverProps {
 /** 网格和列表共用装帧。页边、圆脊和角标都留在开书动画之外。 */
 export function BoundBookshelfCover({
   flat = false,
+  kind,
   selectionMode,
   selected = false,
   children,
@@ -66,7 +70,10 @@ export function BoundBookshelfCover({
       <BookSelectionMark selected={selected} />
     </View>
   ) : (
-    children
+    <>
+      {kind ? <BookKindBadge kind={kind} coverWidth={cover.width} /> : null}
+      {children}
+    </>
   );
   if (flat) {
     return (

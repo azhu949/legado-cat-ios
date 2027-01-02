@@ -7,6 +7,7 @@ import { AppText } from '@/components/ui/AppText';
 import { Card } from '@/components/ui/Card';
 import { Screen } from '@/components/ui/Screen';
 import { Spinner } from '@/components/ui/Spinner';
+import { BOOK_KIND_LABELS, shelfBookKind } from '@/features/book/bookKind';
 import { BookCover } from '@/features/bookshelf/components/BookCover';
 import { coverToneIndex } from '@/features/bookshelf/utils/coverTone';
 import { SourceEmptyState } from '@/features/source/components/SourceEmptyState';
@@ -58,6 +59,8 @@ export default function SwitchSourceScreen() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const category = state.data && shelfBookKind(state.data.book);
+  const progressLabel = category === 'audio' ? '听书进度' : '阅读进度';
 
   useEffect(() => {
     if (missingParams || bootstrapStatus !== 'ready') {
@@ -119,9 +122,9 @@ export default function SwitchSourceScreen() {
       const lines = [`已切换到「${candidate.sourceName}」，共 ${result.chapterCount} 章。`];
 
       if (result.progressChapterIndex !== null) {
-        lines.push(`阅读进度已迁移到第 ${result.progressChapterIndex + 1} 章。`);
+        lines.push(`${progressLabel}已迁移到第 ${result.progressChapterIndex + 1} 章。`);
       } else {
-        lines.push('这本书还没有阅读进度，无需迁移。');
+        lines.push(`这本书还没有${progressLabel}，无需迁移。`);
       }
 
       if (result.migratedBookmarks > 0) {
@@ -167,9 +170,13 @@ export default function SwitchSourceScreen() {
       return;
     }
 
+    const notice =
+      category === 'audio'
+        ? '将替换目录并清除旧的播放地址。听书进度按章节序号和章内比例迁移。'
+        : '将替换目录并清除已缓存的正文。阅读进度与书签按章节序号迁移。';
     Alert.alert(
       '确认换源',
-      `将《${state.data.book.title}》切换到「${candidate.sourceName}」？\n\n目录会替换为新书源版本，已缓存正文会被清除，阅读进度与书签按章节序号迁移。`,
+      `将《${state.data.book.title}》切换到「${candidate.sourceName}」？\n\n${notice}`,
       [
         { text: '取消', style: 'cancel' },
         {
@@ -234,6 +241,7 @@ export default function SwitchSourceScreen() {
                 </AppText>
 
                 <AppText variant="caption1" color="secondaryLabel">
+                  {category ? BOOK_KIND_LABELS[category] + ' · ' : ''}
                   {[data.book.author ?? '未知作者', `${data.book.totalChapters} 章`].join(' · ')}
                 </AppText>
 
@@ -248,7 +256,7 @@ export default function SwitchSourceScreen() {
                 ) : null}
 
                 <AppText variant="caption2" color="tertiaryLabel">
-                  仅显示书名、作者一致的候选；聚合书源会单独显示当前来源，并标注同来源候选。换源会替换目录并清除缓存，进度与书签按章节序号迁移。
+                  仅显示书名和作者匹配的同类型书籍。聚合书源会标注同来源候选。换源会替换目录并清除缓存。
                 </AppText>
               </Card>
 
@@ -256,7 +264,7 @@ export default function SwitchSourceScreen() {
                 <SourceEmptyState
                   symbol="magnifyingglass"
                   title="没有找到可换的书源"
-                  description="已搜索的全部书源都没有书名、作者一致的结果，可以稍后重试"
+                  description="未找到书名和作者匹配的同类型书籍，可以稍后重试"
                   actionLabel="重新搜索"
                   onAction={retry}
                 />

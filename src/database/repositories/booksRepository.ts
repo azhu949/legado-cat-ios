@@ -171,15 +171,34 @@ export function createBookRepository(db: SqlDatabase): BookRepository {
       return books;
     },
 
-    async getByOrigin(sourceId: string, originUrl: string): Promise<Book | null> {
-      const row = await db.getFirstAsync<BookRow>(
+    async listByOrigin(sourceId: string, originUrl: string): Promise<Book[]> {
+      const rows = await db.getAllAsync<BookRow>(
         `SELECT ${BOOK_COLUMNS_ALIASED} FROM books b
-         WHERE b.source_id = ? AND b.origin_url = ? AND b.is_temporary = 0
-         LIMIT 1`,
+         WHERE b.source_id = ? AND b.origin_url = ? AND b.is_temporary = 0`,
         [sourceId, originUrl],
       );
+      return rows.map(mapBookRow);
+    },
 
-      return row ? mapBookRow(row) : null;
+    async correctSourceType(book, type, firstChapterUrl) {
+      await db.runAsync(
+        `UPDATE books SET source_type = ?
+          WHERE id = ? AND format = 'online' AND source_id IS ? AND origin_url IS ?
+            AND toc_url IS ? AND source_type IS ?
+            AND (? IS NULL OR EXISTS (
+              SELECT 1 FROM chapters WHERE book_id = books.id AND chapter_index = 0 AND url = ?
+            ))`,
+        [
+          type,
+          book.id,
+          book.sourceId,
+          book.originUrl,
+          book.tocUrl ?? null,
+          book.sourceType ?? null,
+          firstChapterUrl ?? null,
+          firstChapterUrl ?? null,
+        ],
+      );
     },
 
     async getByOriginUrl(originUrl: string): Promise<Book | null> {

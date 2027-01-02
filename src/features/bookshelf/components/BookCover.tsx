@@ -15,8 +15,8 @@ interface BookCoverProps {
   height: number;
   /** 圆角，默认使用卡片圆角的一半 */
   borderRadius?: number;
-  /** 开书时复用书架封面的图片缓存，全屏封面不再叠加淡入。 */
-  transitionRole?: 'source' | 'opening';
+  /** 开书时复用书架封面缓存。全屏封面及复用的列表行不重复淡入。 */
+  transitionRole?: 'source' | 'opening' | 'recycled';
 }
 
 /**
@@ -40,6 +40,13 @@ export function BookCover({
   const remoteCoverUrl = uri && uri !== failedCoverUrl ? uri : null;
   const radius = borderRadius ?? theme.radius.sm;
   const opening = transitionRole === 'opening';
+  const recycled = transitionRole === 'recycled';
+  const cachePolicy =
+    recycled && uri && !/^https?:\/\//i.test(uri)
+      ? 'none'
+      : transitionRole
+        ? 'memory-disk'
+        : undefined;
 
   const image = remoteCoverUrl ? (
     <Image
@@ -49,9 +56,9 @@ export function BookCover({
           ? StyleSheet.absoluteFill
           : { width, height, borderRadius: radius, backgroundColor: background }
       }
-      cachePolicy={transitionRole ? 'memory-disk' : undefined}
+      cachePolicy={cachePolicy}
       contentFit="cover"
-      transition={opening ? 0 : 150}
+      transition={opening || recycled ? 0 : 150}
       onError={() => setFailedCoverUrl(remoteCoverUrl)}
     />
   ) : null;

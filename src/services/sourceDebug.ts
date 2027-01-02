@@ -15,13 +15,14 @@ import { parseScriptRule, scriptValueToText } from '@/engine/rule/script';
 import {
   createLegadoBookContext,
   createLegadoChapterContext,
+  directChapterContent,
   getContentWebViewOptions,
   parseBookDetail,
   parseCatalog,
   parseContent,
 } from '@/engine/source/legadoBook';
 import { resolveSourceHeaders } from '@/engine/source/legadoHeader';
-import { isJsSource } from '@/engine/source/legadoConfig';
+import { bookKindForType, bookRuleConfig, isJsSource } from '@/engine/source/legadoConfig';
 import {
   buildSearchRequest,
   hasRuleBookUrl,
@@ -836,6 +837,7 @@ export async function debugSource(
         try {
           const initialBookContext = createLegadoBookContext({
             bookUrl,
+            type: matchedBook?.type,
             name: matchedBook?.name,
             author: matchedBook?.author,
             kind: matchedBook?.kind,
@@ -875,6 +877,7 @@ export async function debugSource(
             const context = createLegadoBookContext(
               {
                 bookUrl: targetUrl,
+                type: detail.type,
                 tocUrl: detail.tocUrl,
                 name: detail.name,
                 author: detail.author,
@@ -955,6 +958,7 @@ export async function debugSource(
                 runner,
                 typeof bookContext.name === 'string' ? bookContext.name : '',
                 typeof bookContext.author === 'string' ? bookContext.author : '',
+                bookKindForType(bookContext.type, fullConfig.bookSourceType),
               );
 
               if (nextBookUrl) {
@@ -1000,9 +1004,10 @@ export async function debugSource(
             preUpdateRun.input === tocHtml
               ? { body: preUpdateRun.output }
               : null;
+          const bookConfig = bookRuleConfig(fullConfig, bookContext.type);
           const chapters = await parseCatalog(
             tocHtml,
-            fullConfig,
+            bookConfig,
             tocUrl,
             {
               runner,
@@ -1108,10 +1113,31 @@ export async function debugSource(
               (chapter) => !chapter.isVolume && Boolean(chapter.url.trim()),
             );
             const firstChapter = readableChapters[0];
+            const direct =
+              firstChapter && bookConfig.bookSourceType === 1
+                ? directChapterContent(bookConfig, firstChapter.url, firstChapter.resourceUrl)
+                : null;
 
             if (!firstChapter) {
               status = 'empty';
               errorMessage = '目录中没有可用的章节地址';
+            } else if (direct !== null) {
+              currentStage = 'content';
+              requestUrl = maskSensitiveUrl(firstChapter.url);
+              contentLength = direct.length;
+              if (!direct) {
+                status = 'empty';
+                errorMessage = '目录没有提供可播放的音频地址';
+              }
+              createTraceCollector(
+                'content',
+                steps,
+              )({
+                field: 'ruleContent.content',
+                rule: fullConfig.ruleContent.content ?? '',
+                status: direct ? 'success' : 'empty',
+                note: direct ? '目录已提供播放地址，跳过音频下载' : '目录没有提供可播放的音频地址',
+              });
             } else {
               currentStage = 'content';
               bindChapterTheme(activeRuntime);
@@ -1148,7 +1174,7 @@ export async function debugSource(
               );
               const content = await parseContent(
                 contentResponse.text,
-                fullConfig,
+                bookConfig,
                 contentResponse.url,
                 {
                   runner,

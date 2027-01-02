@@ -1,3 +1,5 @@
+import { Host, Picker, Text } from '@expo/ui/swift-ui';
+import { font, frame, labelsHidden, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, ScrollView, StyleSheet, View } from 'react-native';
@@ -8,7 +10,13 @@ import { Screen } from '@/components/ui/Screen';
 import { SegmentedControl, type SegmentOption } from '@/components/ui/SegmentedControl';
 import { Spinner } from '@/components/ui/Spinner';
 import { TextButton } from '@/components/ui/TextButton';
-import { hasRuleBookUrl, type SourceSearchBook } from '@/engine/source/legadoSearch';
+import { hasRuleBookUrl, searchBookKey, type SourceSearchBook } from '@/engine/source/legadoSearch';
+import {
+  BOOK_KIND_LABELS,
+  BOOK_KIND_OPTIONS,
+  sourceBookKind,
+  type BookKindFilter,
+} from '@/features/book/bookKind';
 import { BookshelfGlass } from '@/features/bookshelf/components/BookshelfGlass';
 import {
   BookstoreModeSwitch,
@@ -30,7 +38,12 @@ import {
   mergeCachedSearchGroups,
   saveSearchResults,
 } from '@/services/searchCache';
-import { loadSearchHistory, saveSearchHistory } from '@/services/searchHistory';
+import {
+  loadSearchHistory,
+  loadSearchKind,
+  saveSearchHistory,
+  saveSearchKind,
+} from '@/services/searchHistory';
 import {
   searchAcrossSources,
   searchSourcePage,
@@ -72,36 +85,49 @@ function buildSearchResult(groups: BookstoreGroup[], canceled = false): Bookstor
   };
 }
 
-function searchBookKey(book: SourceSearchBook): string {
-  return hasRuleBookUrl(book) ? `url:${book.bookUrl}` : `name:${book.name}|${book.author ?? ''}`;
-}
-
 /** 同一书源按详情地址（缺失时按书名 + 作者）去重。失败不推进页码，空页和重复页停翻。 */
 function appendSearchPage(
   group: BookstoreGroup,
   page: SourceSearchGroup | null,
   batch: number,
 ): BookstoreGroup {
-  if (!page || page.error) {
+  if (!page || (page.error && !page.variants)) {
     return { ...group, lastAttempt: batch, pageFailed: true };
   }
 
-  const keys = new Set(group.books.map(searchBookKey));
-  const books = [...group.books];
+  // 某分类首屏失败后可能保留了旧缓存。重试成功时替换该分类，避免旧行混入新页。
+  const refreshed = page.variants?.filter(
+    (item) =>
+      !item.failed &&
+      item.page === 1 &&
+      group.variants?.some((prev) => prev.kind === item.kind && prev.failed),
+  );
+  const books = group.books.filter(
+    (book) => !refreshed?.some((item) => item.kind === sourceBookKind(book.type)),
+  );
+  const keys = new Set(books.map(searchBookKey));
+  const added = new Set<string>();
   for (const book of page.books) {
     const key = searchBookKey(book);
     if (keys.has(key)) continue;
     keys.add(key);
+    added.add(sourceBookKind(book.type));
     books.push({ ...book, batch });
   }
 
+  const variants = page.variants?.map((item) => ({
+    ...item,
+    ended: item.ended || (!item.failed && !added.has(item.kind)),
+  }));
   return {
     ...group,
     books,
-    canPaginate: books.length > group.books.length,
+    variants,
+    error: page.error,
+    canPaginate: variants ? variants.some((item) => !item.ended) : added.size > 0,
     page: (group.page ?? 1) + 1,
     lastAttempt: batch,
-    pageFailed: false,
+    pageFailed: !!page.error,
     elapsedMs: group.elapsedMs + page.elapsedMs,
   };
 }
@@ -136,6 +162,10 @@ export default function BookstoreScreen() {
   /** 本次结果对应的关键词，输入框后续编辑不影响已出结果的排序。 */
   const [searchedKeyword, setSearchedKeyword] = useState('');
   const [matchMode, setMatchMode] = useState<MatchMode>(DEFAULT_MATCH_MODE);
+  const [preferredKind, setPreferredKind] = useState<BookKindFilter | null>(null);
+  /** 空结果页的「查看全部结果」只对本次搜索生效。 */
+  const [showAllKinds, setShowAllKinds] = useState(false);
+  const kindFilter = showAllKinds ? 'all' : (preferredKind ?? 'all');
   const [loadingMore, setLoadingMore] = useState(false);
   /** 开始、停止或退出搜索时递增，忽略上一轮的进度、结果与分页响应。 */
   const searchTokenRef = useRef(0);
@@ -160,9 +190,11 @@ export default function BookstoreScreen() {
     if (!databaseReady) return;
     let active = true;
 
-    void loadSearchHistory().then((history) => {
+    void Promise.all([loadSearchHistory(), loadSearchKind()]).then(([history, kind]) => {
       if (!active) return;
       if (history.length > 0) setSearchHistory(history);
+      // 加载期间用户已经操作过时，以新选择为准。
+      setPreferredKind((current) => current ?? kind);
       setHistoryLoaded(true);
     });
 
@@ -185,6 +217,7 @@ export default function BookstoreScreen() {
       setQuery(keyword);
       setSearchedKeyword(keyword);
       setMatchMode(DEFAULT_MATCH_MODE);
+      setShowAllKinds(false);
       invalidateSearch();
       const token = searchTokenRef.current;
       const controller = new AbortController();
@@ -212,6 +245,7 @@ export default function BookstoreScreen() {
             }
           },
           {
+            includeBookVariants: true,
             signal: controller.signal,
             shouldCancel: () => token !== searchTokenRef.current,
             onSourcesResolved: (sourceIds) => {
@@ -327,6 +361,7 @@ export default function BookstoreScreen() {
     setResultFromCache(false);
     setError(null);
     setMatchMode(DEFAULT_MATCH_MODE);
+    setShowAllKinds(false);
     setLoadingMore(false);
   }, [invalidateSearch]);
 
@@ -341,6 +376,7 @@ export default function BookstoreScreen() {
     for (const group of result?.groups ?? []) {
       const start = items.length;
       group.books.forEach((book, index) => {
+        if (kindFilter !== 'all' && sourceBookKind(book.type) !== kindFilter) return;
         if (matchesKeyword(book, keyword, matchMode)) {
           items.push({
             key: `${group.sourceId}:${index}`,
@@ -352,7 +388,14 @@ export default function BookstoreScreen() {
           });
         }
       });
-      if (items.length > start && group.canPaginate && !group.error) {
+      const retry = group.variants?.some(
+        (item) => item.failed && (kindFilter === 'all' || item.kind === kindFilter),
+      );
+      if (
+        (items.length > start || retry) &&
+        group.canPaginate &&
+        (!group.error || group.variants)
+      ) {
         sources.push(group);
       }
     }
@@ -362,7 +405,7 @@ export default function BookstoreScreen() {
     // 多个书源轮流翻页，慢源或失败的书源不会一直占用下一批名额。
     sources.sort((left, right) => (left.lastAttempt ?? 0) - (right.lastAttempt ?? 0));
     return { matches: items, nextSources: sources };
-  }, [matchMode, result, searchedKeyword]);
+  }, [kindFilter, matchMode, result, searchedKeyword]);
 
   const hasBooks = result !== null && result.totalBooks > 0;
 
@@ -381,7 +424,7 @@ export default function BookstoreScreen() {
       summary.push('含缓存');
     }
     summary.push(
-      matchMode !== 'all'
+      matchMode !== 'all' || kindFilter !== 'all'
         ? `匹配 ${matches.length}/${result.totalBooks} 条`
         : `${result.totalBooks} 条结果`,
     );
@@ -407,6 +450,7 @@ export default function BookstoreScreen() {
   const canLoadMore =
     mode === 'search' && !searching && !result?.canceled && nextSources.length > 0;
 
+  const retryEmpty = canLoadMore && matches.length === 0;
   const loadNextBatch = useCallback(async () => {
     // 原生列表可能在同一帧多次报告触底，用同步锁挡住重复请求。
     if (!canLoadMore || !result || loadingMore || searchControllerRef.current) return;
@@ -421,11 +465,13 @@ export default function BookstoreScreen() {
       let batch = result.groups.reduce((max, group) => Math.max(max, group.lastAttempt ?? 0), 0);
       await Promise.all(
         nextSources.slice(0, limit).map(async (group) => {
+          const first = group.variants?.find((item) => !item.ended);
           const page = await searchSourcePage(
             group.sourceId,
             searchedKeyword,
-            (group.page ?? 1) + 1,
+            first ? first.page + (first.failed ? 0 : 1) : (group.page ?? 1) + 1,
             controller.signal,
+            group.variants,
           ).catch(() => null);
           if (controller.signal.aborted) return;
 
@@ -466,7 +512,35 @@ export default function BookstoreScreen() {
           </BookshelfGlass>
         </View>
 
-        <View style={[styles.searchRow, { marginTop: theme.spacing.md, gap: theme.spacing.md }]}>
+        <View style={[styles.searchRow, { marginTop: theme.spacing.md, gap: theme.spacing.sm }]}>
+          <Host
+            matchContents
+            ignoreSafeArea="container"
+            colorScheme={theme.scheme}
+            seedColor={theme.colors.accent}
+          >
+            <Picker<BookKindFilter>
+              label="书籍类型"
+              selection={kindFilter}
+              onSelectionChange={(kind) => {
+                setShowAllKinds(false);
+                setPreferredKind(kind);
+                void saveSearchKind(kind);
+              }}
+              modifiers={[
+                pickerStyle('menu'),
+                labelsHidden(),
+                font({ size: theme.typography.subheadline.fontSize, weight: 'medium' }),
+                frame({ minHeight: theme.layout.minTouchTarget }),
+              ]}
+            >
+              {BOOK_KIND_OPTIONS.map(({ value, label }) => (
+                <Text key={value} modifiers={[tag(value)]}>
+                  {value === 'all' ? '全部' : label}
+                </Text>
+              ))}
+            </Picker>
+          </Host>
           <View style={styles.searchField}>
             <BookstoreSearchField
               value={query}
@@ -527,7 +601,15 @@ export default function BookstoreScreen() {
         ) : null}
 
         {searching && !hasBooks ? null : result ? (
-          result.totalBooks === 0 ? (
+          retryEmpty ? (
+            <SourceEmptyState
+              symbol="arrow.clockwise"
+              title={loadingMore ? '正在重试' : '部分分类搜索失败'}
+              description="暂时没有匹配的书籍，可重试失败的分类。"
+              actionLabel={loadingMore ? undefined : '重试'}
+              onAction={loadingMore ? undefined : () => void loadNextBatch()}
+            />
+          ) : result.totalBooks === 0 ? (
             result.canceled ? (
               <SourceEmptyState
                 symbol="stop.circle"
@@ -550,22 +632,33 @@ export default function BookstoreScreen() {
           ) : matches.length === 0 ? (
             <SourceEmptyState
               symbol="magnifyingglass"
-              title={matchMode === 'exact' ? '暂未找到完全匹配的书籍' : '暂未找到包含关键词的书籍'}
+              title={
+                kindFilter !== 'all'
+                  ? `暂未找到匹配的${BOOK_KIND_LABELS[kindFilter]}`
+                  : matchMode === 'exact'
+                    ? '暂未找到完全匹配的书籍'
+                    : '暂未找到包含关键词的书籍'
+              }
               description={
-                matchMode === 'exact'
-                  ? '只记得部分书名或作者名？试试「包含关键词」'
-                  : '书名和作者中都没有找到这个关键词'
+                kindFilter !== 'all'
+                  ? '可以切换书籍类型或放宽关键词匹配条件'
+                  : matchMode === 'exact'
+                    ? '只记得部分书名或作者名？试试「包含关键词」'
+                    : '书名和作者中都没有找到这个关键词'
               }
               actionLabel="查看全部结果"
-              onAction={() => setMatchMode('all')}
+              onAction={() => {
+                setShowAllKinds(true);
+                setMatchMode('all');
+              }}
             />
           ) : (
             <BookstoreSearchResults
-              key={matchMode}
+              key={`${kindFilter}:${matchMode}`}
               items={matches}
               onOpen={openPreview}
               loadingMore={loadingMore}
-              pageFailed={nextSources.some((group) => group.pageFailed)}
+              pageFailed={nextSources.some((group) => group.pageFailed || group.error !== null)}
               onEndReached={canLoadMore && !loadingMore ? loadNextBatch : undefined}
             />
           )
@@ -658,6 +751,7 @@ const styles = StyleSheet.create({
   },
   searchField: {
     flex: 1,
+    minWidth: 0,
   },
   pane: {
     flex: 1,

@@ -1,7 +1,7 @@
 import { AppError, isScriptAbortError } from '@/utils/errors';
 
 import { encodeQueryValue, escapeEncode } from '../network/charset';
-import { resolveRuleUrl, resolveUrl } from '../network/url';
+import { resolveRuleUrl } from '../network/url';
 import { isWebViewEnabled, parseWebViewDelay } from '../network/webView';
 import { formatIntro } from '../legado-js/htmlFormat';
 import { collectJsStringContentRanges } from '../legado-js/jsScanner';
@@ -35,6 +35,7 @@ import {
   type RuleScriptRunner,
   type RuleTraceRecorder,
 } from '../rule/script';
+import { resolveOnlineBookType } from './aggregateBook';
 import { createLegadoBookContext, parseBookDetail, type SourceBookDetail } from './legadoBook';
 import type { RuleFieldOptions } from '../rule';
 import {
@@ -44,6 +45,7 @@ import {
   wordCountFormat,
 } from './legadoBookFields';
 import {
+  bookKindForType,
   matchesBookUrlPattern,
   mergeOptionHeaders,
   readLegadoSourceConfig,
@@ -124,7 +126,7 @@ export interface SourceSearchBook {
   latestChapter: string | null;
   updateTime: string | null;
   wordCount: string | null;
-  /** 书籍类型位掩码（Legado BookType，JS 源 search/explore 返回值或来源书源类型） */
+  /** 书籍类型位掩码，优先使用单本书的分类，未指定时沿用书源类型。 */
   type?: number;
 }
 
@@ -138,6 +140,14 @@ export function hasRuleBookUrl(
   book: SourceSearchBook,
 ): book is SourceSearchBook & { bookUrl: string } {
   return Boolean(book.bookUrl) && book.bookUrlFromRule !== false;
+}
+
+/** 同一书源内按类型和详情地址去重，缺失书址时才回退到书名和作者。 */
+export function searchBookKey(book: SourceSearchBook): string {
+  const key = hasRuleBookUrl(book)
+    ? `url:${book.bookUrl}`
+    : `name:${book.name}|${book.author ?? ''}`;
+  return `${bookKindForType(book.type, 0)}:${key}`;
 }
 
 function expressionReferencesPage(expression: string): boolean {
@@ -404,11 +414,12 @@ export async function buildSearchRequest(
   const urlText = renderedUrl.text !== '' ? renderedUrl.text : urlTemplate;
   let urlPart = replacePageRanges(urlText, safePage);
 
-  if (!renderedUrl.usesKey && method === 'GET') {
+  // 聚合源的脚本已将关键词和搜索模式编码进 data: 载荷，再拼接关键词会破坏 Base64。
+  if (!renderedUrl.usesKey && method === 'GET' && !/^\s*data:/i.test(urlPart)) {
     urlPart += encodedKey;
   }
 
-  let finalUrl = resolveUrl(sourceUrl, urlPart);
+  let finalUrl = resolveRuleUrl(sourceUrl, urlPart);
   const jsOption = readOptionJs(options);
 
   if (jsOption && runner) {
@@ -422,7 +433,7 @@ export async function buildSearchRequest(
       const text = scriptValueToText(result).trim();
 
       if (looksLikeUrl(text)) {
-        finalUrl = resolveUrl(finalUrl, text);
+        finalUrl = resolveRuleUrl(finalUrl, text);
       }
     } catch (error) {
       if (isScriptAbortError(error)) {
@@ -717,6 +728,11 @@ export async function parseBookList(
     );
     const bookUrlResolved = bookUrlRaw ? resolveRuleUrl(baseUrl, bookUrlRaw) : '';
     const bookUrl = bookUrlResolved || baseUrl;
+    const type = resolveOnlineBookType(
+      bookType,
+      bookUrlResolved,
+      item.kind === 'json' ? item.value : undefined,
+    );
 
     books.push({
       name,
@@ -729,7 +745,7 @@ export async function parseBookList(
       latestChapter: lastChapter,
       updateTime: (await extract('updateTime', rules.updateTime ?? ''))?.trim() || null,
       wordCount,
-      ...(typeof bookType === 'number' && bookType > 0 ? { type: bookType } : {}),
+      ...(type ? { type } : {}),
     });
   }
 

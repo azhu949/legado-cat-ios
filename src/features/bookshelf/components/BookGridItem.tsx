@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/ui/AppText';
 import type { BookWithProgress } from '@/domain';
+import { BOOK_KIND_LABELS, shelfBookKind } from '@/features/book/bookKind';
 import { useAppTheme, withReaderColorAlpha } from '@/theme';
 import { formatPercent } from '@/utils/format';
 import { BoundBookshelfCover } from './BookshelfCover';
@@ -34,6 +35,8 @@ export function BookGridItem({
   selected = false,
 }: BookGridItemProps) {
   const theme = useAppTheme();
+  const kind = shelfBookKind(book);
+  const audio = kind === 'audio';
   const coverHeight = Math.round(width * (classic ? 1.42 : 1.48));
   const shadow = withReaderColorAlpha(theme.colors.shadow, 1);
   // 打开过就算开始阅读，哪怕进度四舍五入后还是 0%
@@ -45,13 +48,14 @@ export function BookGridItem({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${book.title}，${book.author ?? '未知作者'}${started ? `，已读 ${percentText}` : ''}${updates}`}
+      accessibilityLabel={`${BOOK_KIND_LABELS[kind]}，${book.title}，${book.author ?? '未知作者'}${started ? `，${audio ? '已听' : '已读'} ${percentText}` : ''}${updates}`}
       accessibilityHint={selectionMode ? '点击选择或取消选择' : '长按显示更多操作'}
       accessibilityState={selectionMode ? { selected } : undefined}
       style={({ pressed }) => ({ width, opacity: pressed ? 0.76 : 1 })}
     >
       <BoundBookshelfCover
         book={book}
+        kind={kind}
         width={width}
         height={coverHeight}
         flat={classic}

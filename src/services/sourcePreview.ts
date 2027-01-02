@@ -3,10 +3,12 @@ import type { LegadoJsAction } from '@/engine/legado-js/types';
 import { watchRequestIdle } from '@/engine/network/requestIdle';
 import { resolveRuleUrl } from '@/engine/network/url';
 import { parseScriptRule, scriptValueToText } from '@/engine/rule/script';
+import { resolveOnlineBookType } from '@/engine/source/aggregateBook';
 import {
   createLegadoBookContext,
   createLegadoChapterContext,
   decodeSourceCover,
+  directChapterContent,
   getContentWebViewOptions,
   parseBookDetail,
   parseCatalog,
@@ -16,10 +18,11 @@ import {
   type SourceChapter,
 } from '@/engine/source/legadoBook';
 import {
+  bookKindForType,
+  bookRuleConfig,
   getLegadoBookKind,
   isJsSource,
   legadoBookTypeOf,
-  validateLegadoBookType,
   type LegadoBookKind,
 } from '@/engine/source/legadoConfig';
 import { resolveSourceHeaders } from '@/engine/source/legadoHeader';
@@ -226,7 +229,7 @@ function throwIfCancelled(options: SourcePreviewOptions): void {
 
 export interface SourceDetailPreview {
   detail: SourceBookDetail;
-  /** 书源类型：文件书源没有章节目录，上层据此禁用「加入书架」 */
+  /** 书籍类型，包含混合书源的单本听书。文件书源没有章节目录。 */
   bookKind: LegadoBookKind;
 }
 
@@ -288,12 +291,33 @@ export function loadSourceDetail(
   return loadSourcePreview(sourceId, bookUrl, options, true);
 }
 
-export function loadSourceCatalog(
+/** 有些旧聚合源只在首个非分卷章节标记听书。临时目录和最终落库共用此判断。 */
+function withCatalogType<T extends SourceCatalogPreview | PartialCatalog>(catalog: T): T {
+  if (catalog.bookKind !== 'text') return catalog;
+  const first = catalog.chapters.find((chapter) => !chapter.isVolume);
+  const type = resolveOnlineBookType(catalog.detail.type, first?.url);
+  if (type === null || bookKindForType(type, 0) !== 'audio') return catalog;
+  return { ...catalog, detail: { ...catalog.detail, type }, bookKind: 'audio' };
+}
+
+export async function loadSourceCatalog(
   sourceId: string,
   bookUrl: string,
   options: SourcePreviewOptions = {},
 ): Promise<SourceCatalogPreview> {
-  return loadSourcePreview(sourceId, bookUrl, options, false);
+  const report = options.onCatalogProgress;
+  const catalog = await loadSourcePreview(
+    sourceId,
+    bookUrl,
+    {
+      ...options,
+      onCatalogProgress: report
+        ? (count, partial) => report(count, partial && withCatalogType(partial))
+        : undefined,
+    },
+    false,
+  );
+  return withCatalogType(catalog);
 }
 
 async function loadSourcePreview(
@@ -337,8 +361,7 @@ async function loadSourcePreview(
     const runtime = preview.runtime;
     const { runner } = preview;
     const config = runtime.config;
-    const bookKind = getLegadoBookKind(config.bookSourceType);
-    const optionBookType = validateLegadoBookType(options.book?.type);
+    const optionBookType = resolveOnlineBookType(options.book?.type, bookUrl);
     const initialBook = createLegadoBookContext(
       // JS 源缺省类型需等 mainJs 的 config 加载完成后再确定。
       {
@@ -474,6 +497,7 @@ async function loadSourcePreview(
       const coverBook = createLegadoBookContext(
         {
           bookUrl: bookUrlForContext,
+          type: detail.type,
           tocUrl: detail.tocUrl,
           name: detail.name,
           author: detail.author,
@@ -521,7 +545,7 @@ async function loadSourcePreview(
         }
       }
 
-      if (detail.coverUrl !== sourceCoverUrl && bookKind !== 'file' && publishDetail) {
+      if (detail.coverUrl !== sourceCoverUrl && config.bookSourceType !== 3 && publishDetail) {
         await publishDetail(detail);
       }
       return { detail, response };
@@ -533,7 +557,8 @@ async function loadSourcePreview(
     let detailResponse = detailPage.response;
 
     // 文件书源（bookSourceType=3）没有章节目录：详情阶段取 downloadUrls，缺失时报错
-    if (bookKind === 'file' || detailOnly) {
+    if (config.bookSourceType === 3 || detailOnly) {
+      const bookKind = bookKindForType(detail.type, config.bookSourceType);
       if (bookKind === 'file' && detail.downloadUrls.length === 0) {
         throw new AppError('VALIDATION_FAILED', '文件书源没有解析到下载链接');
       }
@@ -551,6 +576,7 @@ async function loadSourcePreview(
       createLegadoBookContext(
         {
           bookUrl: currentBookUrl,
+          type: detail.type,
           tocUrl: detail.tocUrl,
           name: detail.name,
           author: detail.author,
@@ -634,6 +660,7 @@ async function loadSourcePreview(
           collector ? createRuleRunner(runtime, { signal: options.signal }) : runner,
           name,
           author,
+          bookKindForType(bookContext.type, config.bookSourceType),
           options.signal,
         );
 
@@ -691,6 +718,8 @@ async function loadSourcePreview(
       preUpdateRun !== null && preUpdateRun.baseUrl === tocUrl && preUpdateRun.input === tocHtml
         ? { body: preUpdateRun.output }
         : null;
+    const catalogConfig = bookRuleConfig(config, detail.type);
+    const bookKind = getLegadoBookKind(catalogConfig.bookSourceType);
     const reverse = !!config.ruleToc.chapterList?.trim().startsWith('-');
     const needsNextChapter = !!config.ruleContent.nextContentUrl?.trim();
     const scheduleProgress = (processed: number, snapshot: () => SourceChapter[]) => {
@@ -716,7 +745,7 @@ async function loadSourcePreview(
         progressTimer = setTimeout(publishPendingProgress, delay);
       }
     };
-    const chapters = await parseCatalog(tocHtml, config, tocUrl, tocContext, {
+    const chapters = await parseCatalog(tocHtml, catalogConfig, tocUrl, tocContext, {
       firstPageUrl: tocPageUrl,
       onChapterParsed: options.onCatalogProgress
         ? (index, chapter, fallback, snapshot) => {
@@ -839,11 +868,11 @@ export async function loadSourceContent(
       return { text, requestUrl: chapterUrl };
     }
 
-    const contentRule = (preview.runtime.config.ruleContent.content ?? '').trim();
-
-    if (!contentRule) {
-      // Legado：正文规则为空时直接把章节地址作为正文，不再请求章节页
-      const emptyRuleText = getLegadoBookKind(preview.runtime.config.bookSourceType) === 'text';
+    const type = resolveOnlineBookType(options.book?.type, chapterUrl);
+    const config = bookRuleConfig(preview.runtime.config, type);
+    const direct = directChapterContent(config, chapterUrl, options.chapter?.resourceUrl);
+    if (direct !== null) {
+      const emptyRuleText = getLegadoBookKind(config.bookSourceType) === 'text';
 
       if (emptyRuleText) {
         await appendSourceDebugLog({
@@ -855,7 +884,7 @@ export async function loadSourceContent(
       }
 
       return {
-        text: chapterUrl,
+        text: direct,
         requestUrl: chapterUrl,
         ...(emptyRuleText ? { contentFallback: true } : {}),
       };
@@ -872,12 +901,7 @@ export async function loadSourceContent(
     // 正文里的内联标签标记只服务于阅读页着色，图片占位符也只用于阅读页渲染；
     // 预览显示前统一转成纯文本，避免露出标记与图片地址
     const bookContext = createLegadoBookContext(
-      {
-        type:
-          typeof options.book?.type === 'number' && options.book.type > 0
-            ? options.book.type
-            : legadoBookTypeOf(preview.runtime.config.bookSourceType),
-      },
+      { type: type ?? legadoBookTypeOf(config.bookSourceType) },
       options.book ?? {},
     );
     const chapterBase = { bookUrl: bookContext.bookUrl, ...(options.chapter ?? {}) };
@@ -888,20 +912,20 @@ export async function loadSourceContent(
       nextChapterUrl: options.nextChapterUrl ?? '',
     };
     const contentHeaders = await resolveSourceHeaders(
-      preview.runtime.config.headerText,
-      preview.runtime.config.header,
+      config.headerText,
+      config.header,
       preview.runner,
       { ...values, baseUrl: chapterUrl },
     );
     const response = await requestRuntimeSourceContent(preview.runtime, chapterUrl, {
       headers: contentHeaders,
-      charset: preview.runtime.config.charset ?? undefined,
+      charset: config.charset ?? undefined,
       sourceUrl: preview.runtime.source.url,
-      concurrentRate: preview.runtime.config.concurrentRate,
+      concurrentRate: config.concurrentRate,
       signal: options.signal,
       runScript: preview.runner,
       scriptValues: { ...values, baseUrl: chapterUrl },
-      ...getContentWebViewOptions(preview.runtime.config),
+      ...getContentWebViewOptions(config),
     });
     throwIfCancelled(options);
     const previewRuntime = preview.runtime;
@@ -909,7 +933,7 @@ export async function loadSourceContent(
       stripTagMarks(
         await parseContent(
           response.text,
-          preview.runtime.config,
+          config,
           response.url,
           {
             runner: preview.runner,
